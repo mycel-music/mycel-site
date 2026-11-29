@@ -1859,9 +1859,9 @@ const ROLES = ['agent', 'label', 'mastering', 'press', 'promoter', 'friend', 'ot
 const PALETTE = ['#d0694a', '#5b9bd5', '#7fb069', '#b07cc6', '#d4a53c', '#4fb3a6', '#d9738f', '#8a9a5b'];
 const initials = n => String(n || '?').split(/\s[—–-]\s/).pop().trim().split(/\s+/).map(w => [...w][0] || '').join('').slice(0, 2).toUpperCase() || '?';
 const hue = n => PALETTE[[...String(n || '')].reduce((a, ch) => a + ch.codePointAt(0), 0) % PALETTE.length];
-const HOST_MARK = '<svg viewBox="0 0 100 100"><path d="M50 50L22 26M50 50L80 34M50 50L44 84" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><g fill="currentColor"><circle cx="50" cy="50" r="12"/><circle cx="22" cy="26" r="8"/><circle cx="80" cy="34" r="8"/><circle cx="44" cy="84" r="8"/></g></svg>';
+/* the artist's own messages show the site's icon (theirs, or the neutral one): a picture cut to a circle, so a logo and a photo both work */
 function avatarEl(name, color, av, host) {
-  return host ? h('span.av.host', { innerHTML: HOST_MARK, title: ART() }) : h('span.av', { style: `--pc:${color || hue(name)}`, title: name || '' }, av || initials(name));
+  return host ? h('img.av.host', { src: '/icon-192.png', alt: '', title: ART() }) : h('span.av', { style: `--pc:${color || hue(name)}`, title: name || '' }, av || initials(name));
 }
 function bubble(m, p, redraw) {
   const t = m.track_id && p.tracks.find(x => x.id === m.track_id), host = !!m.host && !m.color, own = mine(m);

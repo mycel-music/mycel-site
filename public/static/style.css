@@ -545,8 +545,7 @@ section:not(.all) .fx { display: none; }
   color: var(--fg); font: var(--fs-text)/var(--lh-text) inherit; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--pc) 60%, transparent); }
 .av { --pc: var(--mut); flex: none; width: 26px; height: 26px; border-radius: var(--r-round); border: 1.5px solid var(--pc); color: var(--pc);
   display: grid; place-items: center; font: var(--fw-semi) var(--fs-micro)/var(--lh-none) var(--mono); letter-spacing: 0; background: var(--bg); overflow: hidden; }
-.av.host { color: var(--fg); border-color: var(--fg); }
-.av.host svg { width: 15px; height: 15px; }
+.av.host { border-color: var(--fg); object-fit: cover; }
 /* the people editor on a release */
 .person { display: block !important; padding: var(--sp-2) 0; }
 .person-top { display: flex; align-items: center; gap: var(--sp-2); }
