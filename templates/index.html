@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121311">
+<script>/* pick the theme before first paint: saved choice, else the system setting */
+(function(){var t;try{t=JSON.parse(localStorage.getItem('site.theme'))}catch(e){}
+if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
+document.documentElement.dataset.theme=t;document.documentElement.classList.add('js');document.querySelector('meta[name=theme-color]').content=t==='light'?'#e9e8e0':'#121311'})()</script>
+<title>Mycel</title>
+<!--og-->
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Mycel">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="top"></header>
+<main id="app"></main>
+<footer id="foot"></footer>
+<div id="player" hidden>
+  <canvas id="wave" aria-label="Seek"></canvas>
+  <div class="pl-main">
+    <img id="pl-cover" alt="">
+    <div class="pl-ctl">
+      <button id="pl-prev" aria-label="Previous"></button>
+      <button id="pl-play" aria-label="Play"></button>
+      <button id="pl-next" aria-label="Next"></button>
+      <button id="pl-go" class="pl-mode" aria-label="Keep playing" aria-pressed="true"></button>
+      <button id="pl-shuf" class="pl-mode" aria-label="Shuffle all" aria-pressed="false"></button>
+      <button id="pl-note" aria-label="Add a note at this moment" title="Add a note at this moment" hidden></button>
+    </div>
+    <div class="pl-meta"><b id="pl-title"></b><a id="pl-ctx"></a></div>
+    <div class="pl-time"><span id="pl-cur">0:00</span> / <span id="pl-dur">0:00</span></div>
+  </div>
+</div>
+<div id="ext" hidden><div class="ext-h"><a id="ext-src" target="_blank" rel="noopener"></a><button id="ext-x" aria-label="Stop">×</button></div><div id="ext-box"></div></div>
+<div id="modal" hidden></div>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

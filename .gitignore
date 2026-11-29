@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+data/
+data.old-*/
+__pycache__/
+.env*
+
+# Local notes, transfer files, old session export (not for git)
+local-docs/
+.DS_Store

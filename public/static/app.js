@@ -1,0 +1,3340 @@
+'use strict';
+/* Mycel — an artist site's single-page front end. No build step, no dependencies. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const S = { site: null, pl: null, edit: false, lib: null };
+
+/* Typesetting for displayed text: ’ for apostrophes, “ ” for quotes, spaced – for dashes. Inputs keep what was typed. */
+const tp = v => typeof v !== 'string' ? v : v
+  .replace(/(\d)"/g, '$1″').replace(/(\d)'(?!\w)/g, '$1′').replace(/(\w)'(\w)/g, '$1’$2').replace(/(^|[\s(\[„])'/g, '$1‘').replace(/'/g, '’')
+  .replace(/(^|[\s(\[])"/g, '$1“').replace(/"/g, '”')
+  .replace(/ (?:-|—) /g, ' – ');
+function h(tag, a, ...kids) {
+  const [t, ...cls] = tag.split('.');
+  const el = document.createElement(t || 'div');
+  if (cls.length) el.className = cls.join(' ');
+  if (a != null && (typeof a !== 'object' || a instanceof Node || Array.isArray(a))) { kids.unshift(a); a = null; }
+  for (const k in a || {}) {
+    const v = a[k];
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && !k.startsWith('data-')) { try { el[k] = v; } catch { el.setAttribute(k, v); } }
+    else el.setAttribute(k, v);
+  }
+  el.append(...kids.flat(9).filter(x => x != null && x !== false && x !== '').map(x => typeof x === 'string' ? tp(x) : x));
+  // an icon before or after a label gets the right side of spacing (text nodes are invisible to CSS selectors)
+  const f = el.firstChild, l = el.lastChild;
+  if (el.childNodes.length > 1) { if (f?.classList?.contains('i')) f.classList.add('lead'); if (l?.classList?.contains('i')) l.classList.add('trail'); }
+  return el;
+}
+
+async function api(path, body, method) {
+  const opt = body !== undefined || method
+    ? { method: method || 'POST', headers: { 'Content-Type': 'application/json', 'X-Site': '1' }, body: body !== undefined ? JSON.stringify(body) : undefined }
+    : undefined;
+  const r = await fetch('/api/' + path, opt);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Something went wrong.');
+  return d;
+}
+
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('site.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('site.' + k, JSON.stringify(v)); } catch {} },
+  /* once: keys saved under an older prefix (the artist's name, lower case) move to site.* */
+  carry(name) { try {
+    const old = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '') + '.';
+    if (old === '.' || localStorage.getItem('site.carried')) return;
+    for (const k of Object.keys(localStorage)) if (k.startsWith(old) && localStorage.getItem('site.' + k.slice(old.length)) === null) localStorage.setItem('site.' + k.slice(old.length), localStorage.getItem(k));
+    localStorage.setItem('site.carried', '1');
+  } catch {} },
+};
+/* the artist's name, and whether a module is switched on (Admin → Settings → Modules) */
+const ART = () => S.site?.settings.artist || '';
+const modOn = m => S.site?.settings['mod_' + m] !== 'off';
+const escRx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const namesOf = st => [st.artist, ...String(st.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
+
+let toastT;
+function toast(msg, act) {   // act: { label, run } adds one button, e.g. Undo
+  const t = $('#toast'), hide = () => t.classList.remove('on', 'act');   // .act makes it tappable; a hidden toast must not be
+  let done = false;
+  t.replaceChildren(msg, act ? h('button', { type: 'button', onclick: () => { if (done) return; done = true; hide(); act.run(); } }, act.label) : '');
+  t.classList.toggle('act', !!act); t.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(hide, act ? 5000 : 2200);
+}
+
+const fmtTime = s => { s = Math.round(s || 0); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+const fmtDate = d => { const m = /^(\d{4})(?:-(\d\d))?(?:-(\d\d))?/.exec(d || ''); return m ? [m[3], m[2], m[1]].filter(Boolean).join('.') : (d || ''); };
+const fmtSize = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB';
+/* share-link expiry: a date in your own time zone ↔ the end of that day as a timestamp */
+const endOfDay = d => d ? new Date(d + 'T23:59:59').getTime() / 1000 : null;
+const dayOf = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const stamp = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const cover = (name, small) => name ? `/media/c/${name}${small ? '_s' : ''}.jpg` : null;
+
+/* Theme: light or dark, remembered per browser; defaults to the system setting. */
+const theme = () => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  store.set('theme', t);
+  $('meta[name=theme-color]')?.setAttribute('content', t === 'light' ? '#e9e8e0' : '#121311');
+  document.querySelectorAll('.theme button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
+  document.querySelectorAll('img[data-art]').forEach(im => { im.src = art(im.dataset.art); });
+  drawWave();
+}
+
+/* Placeholder cover, seeded by title: monoliths under a moon (dark) or under a black sun (light). */
+function art(seed) {
+  let x = 7; for (const c of String(seed)) x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  const r = () => (x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const day = theme() === 'light';
+  let s = '';
+  for (let i = 0, n = 3 + Math.floor(r() * 4); i < n; i++) {
+    const w = 24 + r() * 90, hh = 70 + r() * 250, g = day ? 150 + Math.floor(r() * 50) : 24 + Math.floor(r() * 42);
+    s += `<rect x="${Math.floor(r() * (400 - w))}" y="${Math.floor(400 - hh)}" width="${Math.floor(w)}" height="${Math.ceil(hh)}" fill="rgb(${g},${g + 2},${g - 3})"/>`;
+  }
+  const orb = `<circle cx="${Math.floor(70 + r() * 260)}" cy="${Math.floor(60 + r() * 90)}" r="${Math.floor(14 + r() * 34)}" fill="${day ? '#252926' : '#dedbd1'}"/>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><rect width="400" height="400" fill="${day ? '#dcdbd2' : '#171816'}"/>${orb}${s}</svg>`);
+}
+const coverOf = (p, small) => cover(p.cover, small) || art(p.title || p.id);
+
+const HOSTS = { spotify: 'Spotify', 'music.apple': 'Apple Music', bandcamp: 'Bandcamp', soundcloud: 'SoundCloud', youtu: 'YouTube', 'ra.co': 'RA', discogs: 'Discogs', beatport: 'Beatport', tidal: 'Tidal', deezer: 'Deezer', boomkat: 'Boomkat', hardwax: 'Hard Wax', instagram: 'Instagram', bandsintown: 'Bandsintown' };
+function parseLinks(text) {
+  return text.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    let [label, url] = l.includes('|') ? l.split('|').map(s => s.trim()) : ['', l];
+    if (url && !/^(https?:|mailto:)/.test(url)) url = 'https://' + url;
+    if (!label) { try { const host = new URL(url).hostname.replace(/^www\./, ''); label = Object.entries(HOSTS).find(([k]) => host.includes(k))?.[1] || host; } catch { label = url; } }
+    return { label, url };
+  }).filter(l => l.url);
+}
+const linksText = links => (links || []).map(l => `${l.label} | ${l.url}`).join('\n');
+/* Vector icons. Symbols like ▶ and ↗ turn into colour emoji on iPhones, so every icon is drawn as SVG. */
+const ICON = {
+  shuffle: '<g transform="translate(0 1)"><path d="M3 7h3.5c2 0 3 1 4.2 2.8l1.6 2.4C13.5 14 14.5 15 16.5 15H21M3 15h3.5c1.2 0 2-.4 2.7-1.1M13.8 8.1C14.5 7.4 15.3 7 16.5 7H21M18.5 4.5 21 7l-2.5 2.5M18.5 12.5 21 15l-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>',
+  onward: '<path d="M7.5 15.5c-2 0-3.5-1.6-3.5-3.5s1.5-3.5 3.5-3.5c3.5 0 5.5 7 9 7 2 0 3.5-1.6 3.5-3.5s-1.5-3.5-3.5-3.5c-3.5 0-5.5 7-9 7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  plus: '<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  minus: '<path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  share: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/>',
+  play: '<path d="M7.9 4.6v14.8L20.1 12z" fill="currentColor"/>',  // centroid at x=11.97: optically centred
+  pause: '<path d="M6.5 5h3.6v14H6.5zM13.9 5h3.6v14h-3.6z" fill="currentColor"/>',
+  prev: '<path d="M18.75 5.5v13L9.35 12zM5.25 5.5h2.2v13h-2.2z" fill="currentColor"/>',
+  next: '<path d="M5.25 5.5v13L14.65 12zM16.55 5.5h2.2v13h-2.2z" fill="currentColor"/>',
+  out: '<path d="M7.5 16.5 16.5 7.5M9.5 7.5h7v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',
+  down: '<path d="M12 4.5v11M7 11l5 5 5-5M5.5 19.5h13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',
+  more: '<circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/>',
+  edit: '<path d="M5 19h3.5L18.5 9 15 5.5l-10 10z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+  grip: '<path d="M5 8h14M5 12h14M5 16h14" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  note: '<path d="M5 5.5h14v10h-8.5L6.5 19v-3.5H5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 10.5h6" stroke="currentColor" stroke-width="1.6"/>',
+};
+const I = name => h('span.i', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${ICON[name]}</svg>` });
+const linkBtns = links => (links || []).length ? h('div.links', links.map(l => h('a.btn', { href: l.url, target: '_blank', rel: 'noopener' }, l.label, I('out')))) : null;
+
+/* ------------------------------------------------------------ player */
+
+/* One player bar for everything. The sound comes from one "engine" at a time: our own audio element, or an embedded
+   SoundCloud / Mixcloud / YouTube player that the bar remote-controls. Starting anything stops whatever played before. */
+const A = new Audio(); A.preload = 'metadata';
+/* iPhone: tell iOS this is music playback, so it keeps playing with the screen locked and ignores the silent switch
+   (Safari 16.4+); and keep the element in the page, which iOS's home-screen apps handle more reliably */
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+A.setAttribute('playsinline', ''); A.hidden = true; document.body.append(A);
+const Q = { list: [], i: -1, ctx: null };
+const cur = () => Q.list[Q.i];
+const native = {
+  kind: 'audio',
+  get paused() { return A.paused; }, play() { A.play().catch(() => {}); }, pause() { A.pause(); },
+  get time() { return A.currentTime; }, get dur() { return A.duration || cur()?.duration || 0; }, seek(s) { A.currentTime = s; },
+};
+let E = native;
+const onEngine = () => { syncRows(); if (!E.paused) tick(); };
+
+function playTrack(tracks, t, ctx) {
+  if (cur() && cur().id === t.id) return E.paused ? E.play() : E.pause();
+  if (t.status !== 'ready') return toast(t.status === 'error' ? 'This file could not be processed' : S.site?.admin ? 'Still processing…' : 'This track isn’t streamable here');
+  Q.list = tracks.filter(x => x.status === 'ready'); Q.i = Q.list.indexOf(t); Q.ctx = ctx;
+  if (PM.shuf && RADIO) { Q.list = [{ ...t, _ctx: ctx }]; Q.i = 0; shuffled([t.id]).then(bag => { if (cur()?.id === t.id) Q.list.push(...bag); }).catch(() => {}); }
+  load(); radio().catch(() => {});
+}
+function playMedia(list, m) {
+  if (cur() && cur().id === m.id) return E.paused ? E.play() : E.pause();
+  Q.list = list; Q.i = list.indexOf(m); Q.ctx = { title: 'Mixes & live', href: '/#mixes' };
+  load();
+}
+function showBar(t, ctxLine, href, img) {
+  const pl = $('#player'); pl.hidden = false;
+  $('#pl-title').textContent = tp(t.title);
+  const c = $('#pl-ctx'); c.textContent = ctxLine; c.href = href;
+  $('#pl-cover').src = img;
+  document.documentElement.style.setProperty('--player', pl.offsetHeight + 'px');
+}
+async function load() {
+  const t = cur(); if (!t) return;
+  if (t._ctx) Q.ctx = t._ctx;   // keep playing / shuffle: each track brings its own release (cover, link, access)
+  listenStart(t);
+  stopExternal();
+  if (t.remote) return loadExternal(t);
+  E = native;
+  A.src = streamUrl(t);
+  A.play().catch(() => {});
+  api('play/' + t.id, {}).catch(() => {});
+  tipCount();
+  showBar(t, [t.artist || Q.ctx.artist, Q.ctx.title].filter(Boolean).join(' – '), Q.ctx.href, cover(t.cover, true) || coverOf(Q.ctx, true));
+  if ('mediaSession' in navigator) {
+    const img = cover(t.cover) || cover(Q.ctx.cover);
+    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || Q.ctx.artist || '', album: Q.ctx.title || '', artwork: img ? [{ src: img, sizes: '512x512', type: 'image/jpeg' }] : [] });
+  }
+  chNow = -1; syncRows(); drawWave();
+}
+
+/* ---- external engines */
+const script = (() => { const done = {}; return src => done[src] ||= new Promise((res, rej) => document.head.append(h('script', { src, onload: res, onerror: () => { delete done[src]; rej(new Error('Could not load the player')); } }))); })();
+/* Bot check for public forms: Cloudflare Turnstile when a site key is set. Invisible; it only shows itself (class .on) for visitors it needs to ask. */
+function humanCheck() {
+  const key = S.site.settings.turnstile_site_key, box = h('div.ts');
+  let tok = '', wid = null;
+  if (key) script('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit').then(() => {
+    const go = () => box.isConnected ? (wid = turnstile.render(box, { sitekey: key, theme: theme(), size: box.clientWidth < 300 ? 'compact' : 'flexible', appearance: 'interaction-only',
+      'before-interactive-callback': () => box.classList.add('on'),
+      callback: t => { tok = t; }, 'expired-callback': () => { tok = ''; }, 'error-callback': () => { tok = ''; box.classList.add('on'); return true; } })) : requestAnimationFrame(go);
+    go();
+  }).catch(() => {});
+  // the invisible check needs a moment after the page loads: a quick submit waits up to 8 s for it
+  const token = async () => { for (let i = 0; key && !tok && i < 40; i++) await new Promise(r => setTimeout(r, 200)); return tok; };
+  return { el: box, token, reset: () => { tok = ''; try { turnstile.reset(wid); } catch {} } };
+}
+const honeypot = () => h('input.hp', { type: 'text', tabIndex: -1, autocomplete: 'off', name: 'website', 'aria-hidden': 'true' });
+
+/* Promo pool application — a modal; lands as "requested" in Admin → Promo pool */
+function openApply(pre = {}) {
+  const f = { name: h('input', { type: 'text', value: pre.name || '', autocomplete: 'name', required: true, placeholder: 'Name / alias' }),
+    email: h('input', { type: 'email', value: pre.email || '', autocomplete: 'email', required: true, placeholder: 'you@example.com' }),
+    role: h('select', ['DJ', 'Radio / podcast', 'Press / writer', 'Label', 'Promoter / venue', 'Other'].map(r => h('option', r))),
+    links: h('textarea', { rows: 3, placeholder: 'Where can we hear or read you? RA, SoundCloud, Instagram, your show, your magazine…' }),
+    note: h('textarea', { rows: 2, placeholder: 'Anything else (optional)' }) };
+  const hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
+  const form = h('form', { onsubmit: async e => {
+    e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
+    try {
+      await api('apply', { name: f.name.value, email: f.email.value, role: f.role.value, links: f.links.value, note: f.note.value, website: hp.value, ts: await hc.token() });
+      form.replaceWith(h('div', h('p', `Thank you — your application is with ${ART()}.`), h('p.mut', 'You’ll get promo links by email once it’s approved.')));
+    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
+  } },
+    h('p.mut', 'For DJs, radio, press and labels. Approved contacts get new releases ahead of time, with downloads.'),
+    h('div.two', h('label.f', h('span', 'Name'), f.name), h('label.f', h('span', 'Email'), f.email)),
+    h('label.f', h('span', 'You are'), f.role), h('label.f', h('span', 'Links'), f.links), h('label.f', h('span', 'Note'), f.note), hp,
+    h('p.consent', 'Your details are stored to review your application and send you promos. ', h('a', { href: '/legal#privacy' }, 'Privacy')),
+    hc.el, h('button.btn.solid', { type: 'submit' }, 'Apply'), msg);
+  openModal(h('h2', 'Apply for promos'), form);
+}
+
+/* Mailing list — double opt-in: the address counts once its owner confirms by email */
+function mailingList() {
+  const email = h('input', { type: 'email', required: true, autocomplete: 'email', placeholder: 'you@example.com' });
+  const hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
+  const form = h('form.sub', { onsubmit: async e => {
+    e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
+    try {
+      const r = await api('subscribe', { email: email.value, website: hp.value, ts: await hc.token() });
+      form.replaceWith(h('p.done', r.status === 'check-inbox' ? 'Almost done — please confirm with the link in the email we just sent you.'
+        : r.status === 'confirmed' ? 'You’re already on the list — thank you.' : 'You’re on the list — thank you.'));
+    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
+  } },
+    h('div.inline', email, h('button.btn.solid', { type: 'submit' }, 'Subscribe')), hp, hc.el, msg,
+    h('p.consent', 'New releases and dates, a few times a year. Unsubscribe with one click in every email. ', h('a', { href: '/legal#privacy' }, 'Privacy')));
+  return form;
+}
+const ytApi = () => window.YT?.Player ? Promise.resolve() : new Promise(res => { const prev = window.onYouTubeIframeAPIReady; window.onYouTubeIframeAPIReady = () => { prev?.(); res(); }; script('https://www.youtube.com/iframe_api'); });
+const PROVIDER = { youtube: 'YouTube', soundcloud: 'SoundCloud', mixcloud: 'Mixcloud' };
+
+function stopExternal() {
+  if (E !== native) { try { E.destroy(); } catch {} E = native; }
+  const x = $('#ext'); x.hidden = true; $('#ext-box').replaceChildren(); x.className = '';
+}
+async function loadExternal(m) {
+  A.pause();
+  const box = $('#ext-box'), x = $('#ext');
+  x.className = m.provider; x.hidden = false;
+  $('#ext-src').replaceChildren(PROVIDER[m.provider] + ' ', I('out')); $('#ext-src').href = m.url;
+  showBar(m, [m.by, m.date && fmtDate(m.date)].filter(Boolean).join(' · '), '/#mixes', m.thumb || art(m.title));
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: m.title, artist: m.by || '', artwork: m.thumb ? [{ src: m.thumb }] : [] });
+  const st = { paused: true, t: 0, d: 0 };
+  // impl may override the getters (YouTube reads time/duration live), so copy property descriptors, not values
+  const eng = impl => Object.defineProperties({ kind: m.provider, get paused() { return st.paused; }, get time() { return st.t; }, get dur() { return st.d; } },
+    Object.getOwnPropertyDescriptors(impl));
+  const playing = v => { if (E.kind === m.provider && cur() === m) { st.paused = !v; onEngine(); } };
+  // while the provider's player loads, the bar controls nothing (it must not resume the previous track)
+  E = eng({ play() {}, pause() {}, seek() {}, destroy() {} });
+  const stale = () => cur() !== m;  // the listener moved on while this was loading
+  try {
+    if (m.provider === 'youtube') {
+      await ytApi();
+      if (stale()) return;
+      /* iOS stops YouTube embeds when the screen locks; YouTube's desktop site in Safari keeps playing */
+      const yid = (/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(m.url || '') || [])[1];
+      if (IOS && yid) box.append(h('a.ext-bg', { href: `https://www.youtube.com/watch?v=${yid}&app=desktop`, target: '_blank', rel: 'noopener',
+        onclick: e => { const t = Math.floor(E.time || 0); e.currentTarget.href = `https://www.youtube.com/watch?v=${yid}&app=desktop${t ? '&t=' + t + 's' : ''}`; E.pause(); } },
+        'Keep playing with the screen locked: open on YouTube’s desktop site ', I('out')));
+      const div = h('div'); box.append(div);
+      let p;
+      E = eng({
+        play() { p?.playVideo(); }, pause() { p?.pauseVideo(); }, seek(s) { p?.seekTo(s, true); st.t = s; },
+        get time() { try { return p.getCurrentTime() || 0; } catch { return 0; } }, get dur() { try { return p.getDuration() || 0; } catch { return 0; } },
+        destroy() { p?.destroy(); },
+      });
+      p = new YT.Player(div, { host: 'https://www.youtube-nocookie.com', videoId: m.embed, width: '100%', height: '100%', playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
+        events: { onReady: e => e.target.playVideo(), onStateChange: e => { if (e.data === 0) { playing(false); step(1); } else playing(e.data === 1); } } });
+    } else if (m.provider === 'soundcloud') {
+      await script('https://w.soundcloud.com/player/api.js');
+      if (stale()) return;
+      const f = h('iframe', { allow: 'autoplay', frameBorder: 0, width: '100%', height: 120,
+        src: `https://w.soundcloud.com/player/?url=${encodeURIComponent(m.embed)}&auto_play=true&visual=false&show_artwork=true&hide_related=true&show_comments=false&show_teaser=false&show_user=true&color=%23888888` });
+      box.append(f);
+      const w = SC.Widget(f), ev = SC.Widget.Events;
+      w.bind(ev.READY, () => { w.getDuration(d => { st.d = d / 1000; }); w.play(); });
+      w.bind(ev.PLAY, () => playing(true)); w.bind(ev.PAUSE, () => playing(false));
+      w.bind(ev.FINISH, () => { playing(false); step(1); });
+      w.bind(ev.PLAY_PROGRESS, e => { st.t = e.currentPosition / 1000; if (!st.d) w.getDuration(d => { st.d = d / 1000; }); });
+      E = eng({ play() { w.play(); }, pause() { w.pause(); }, seek(s) { w.seekTo(s * 1000); st.t = s; }, destroy() { f.remove(); } });
+    } else if (m.provider === 'mixcloud') {
+      await script('https://widget.mixcloud.com/media/js/widgetApi.js');
+      if (stale()) return;
+      const f = h('iframe', { allow: 'autoplay', frameBorder: 0, width: '100%', height: 60,
+        src: `https://player-widget.mixcloud.com/widget/iframe/?hide_cover=1&mini=1&hide_artwork=1&autoplay=1&feed=${encodeURIComponent(m.embed)}` });
+      box.append(f);
+      const w = Mixcloud.PlayerWidget(f);
+      w.ready.then(() => {
+        w.events.progress.on((pos, dur) => { st.t = pos; st.d = dur; });
+        w.events.play.on(() => playing(true)); w.events.pause.on(() => playing(false));
+        w.events.ended.on(() => { playing(false); step(1); });
+        w.play();
+      });
+      E = eng({ play() { w.ready.then(() => w.play()); }, pause() { w.ready.then(() => w.pause()); }, seek(s) { w.ready.then(() => w.seek(s)); st.t = s; }, destroy() { f.remove(); } });
+    }
+  } catch (e) { toast(e.message); }
+  syncRows(); drawWave();
+}
+$('#pl-note').replaceChildren(I('note')); $('#pl-prev').replaceChildren(I('prev')); $('#ext-x').replaceChildren(I('close')); $('#pl-next').replaceChildren(I('next')); syncRows();
+$('#ext-x').onclick = () => { stopExternal(); syncRows(); };
+
+const step = d => { const n = Q.i + d; if (n >= 0 && n < Q.list.length) { Q.i = n; load(); } else if (d > 0 && n >= Q.list.length && (PM.go || PM.shuf)) onward(); };
+
+/* After the last track. "Keep playing" (on unless you switch it off) goes to the next release in the home page's
+   order; "shuffle" plays everything you may hear in random order, every track once before any repeats, and with
+   "with mixes" also the mixes from SoundCloud, Mixcloud and YouTube. The choice is kept in this browser. */
+/* keep playing is on at every visit (switching it off lasts for this visit only); shuffle and mixes are remembered */
+const PM = { go: true, shuf: store.get('pmShuf', false), mixes: store.get('pmMixes', false) };
+let RADIO = null;
+const radio = () => RADIO ||= api('radio').then(r => r.playlists).catch(e => { RADIO = null; throw e; });
+const rCtx = p => ({ title: p.title, artist: p.artist, cover: p.cover, id: p.id, slug: p.slug, href: '/p/' + p.slug, chapters: chaptersOf(p) });
+const rTracks = p => p.tracks.map(t => ({ ...t, status: 'ready', formats: ['mp3'], _ctx: rCtx(p) }));
+async function shuffled(skip = []) {
+  const seen = new Set(skip), all = [];
+  for (const p of await radio()) for (const t of rTracks(p)) if (!seen.has(t.id)) { seen.add(t.id); all.push(t); }
+  if (PM.mixes) all.push(...mediaItems(S.site.media, 'listen').map(m => ({ ...m, _ctx: { title: 'Mixes & live', href: '/#mixes' } })));
+  for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+  return all;
+}
+async function onward() {
+  try {
+    if (PM.shuf) { const bag = await shuffled(); if (!bag.length) return; Q.list = bag; Q.i = 0; return load(); }
+    const r = await radio(); if (!r.length) return;
+    const k = r.findIndex(p => p.slug === (cur()?._ctx || Q.ctx)?.slug), next = r[(k + 1) % r.length];
+    Q.list = rTracks(next); Q.i = 0; load(); toast(`Keep playing: ${next.title}`);
+  } catch {}
+}
+function syncModes() {
+  for (const [id, on] of [['#pl-go', PM.go], ['#pl-shuf', PM.shuf]]) { const b = $(id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  $('#pl-go').title = PM.go ? 'Keep playing is on: when a release ends, the next one starts' : 'Keep playing is off: the music stops at the end of a release';
+  $('#pl-shuf').title = PM.shuf ? `Shuffle is on: random across all the music${PM.mixes ? ', mixes included' : ''}` : 'Shuffle all the music';
+  document.querySelectorAll('.shuf-all').forEach(b => b.classList.toggle('on', PM.shuf));
+}
+async function setShuffle(on) {
+  PM.shuf = on; store.set('pmShuf', on); syncModes();
+  const t = cur(); if (!t) return;
+  try {
+    if (on) { Q.list = [t, ...await shuffled([t.id])]; Q.i = 0; toast(PM.mixes ? 'Shuffle: everything, mixes too' : 'Shuffle: everything'); }
+    else { const p = (await radio()).find(x => x.slug === (t._ctx || Q.ctx)?.slug); if (p) { Q.list = rTracks(p); Q.i = Math.max(0, Q.list.findIndex(x => x.id === t.id)); } toast('Shuffle off'); }
+  } catch {}
+}
+async function shuffleAll() {
+  PM.shuf = true; store.set('pmShuf', true); syncModes();
+  try { const bag = await shuffled(); if (!bag.length) return toast('Nothing to play yet'); Q.list = bag; Q.i = 0; load(); } catch (e) { toast(e.message); }
+}
+function syncRows() {
+  const id = cur()?.id;
+  setTimeout(() => document.querySelectorAll('section[id]').forEach(sec => { const r = sec.querySelector('.row.on');
+    sec.classList.toggle('playing', !!r && (sec.classList.contains('closed') || (r.classList.contains('fx') && !sec.classList.contains('all')))); }));
+  $('#pl-note').hidden = !canNote();
+  document.querySelectorAll('.row[data-tid]').forEach(r => r.classList.toggle('on', r.dataset.tid === String(id)));
+  const want = E.paused ? 'play' : 'pause';
+  if ($('#pl-play').dataset.icon !== want) { $('#pl-play').dataset.icon = want; $('#pl-play').replaceChildren(I(want)); $('#pl-play').setAttribute('aria-label', E.paused ? 'Play' : 'Pause'); }
+}
+function drawWave() {
+  const c = $('#wave'), t = cur(); if (!t || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, hgt = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hgt * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const cs = getComputedStyle(document.documentElement), css = { on: cs.getPropertyValue('--wave-on').trim(), off: cs.getPropertyValue('--wave').trim() };
+  const dur = E.dur || t.duration || 0, prog = dur ? E.time / dur : 0;
+  if (!t.peaks?.length) {  // embedded sources have no waveform: a plain progress line
+    g.fillStyle = css.off; g.fillRect(0, hgt / 2 - 1, w, 2);
+    g.fillStyle = css.on; g.fillRect(0, hgt / 2 - 1, w * prog, 2); g.fillRect(w * prog - 1, hgt / 2 - 6, 2, 12);
+  } else {
+    const n = Math.floor(w / 3), pk = t.peaks;
+    for (let i = 0; i < n; i++) {
+      const bh = Math.max(2, pk[Math.floor(i / n * pk.length)] / 100 * (hgt - 10));
+      g.fillStyle = i / n < prog ? css.on : css.off;
+      g.fillRect(i * 3, (hgt - bh) / 2, 2, bh);
+    }
+  }
+  const ns = dur ? notesFor(t) : [];
+  if (ns.length) {   // timestamped notes: a small accent marker at the top of the waveform
+    g.fillStyle = cs.getPropertyValue('--acc').trim();
+    for (const n of ns) { const x = Math.round(n.at / dur * w); g.beginPath(); g.moveTo(x - 4, 0); g.lineTo(x + 4, 0); g.lineTo(x, 6); g.closePath(); g.fill(); g.fillRect(x - .5, 0, 1, hgt); }
+  }
+  $('#pl-cur').textContent = fmtTime(E.time); $('#pl-dur').textContent = fmtTime(dur);
+}
+function tick() { drawWave(); if (!E.paused) requestAnimationFrame(tick); }
+
+/* Listening stats (see apiListen on the server): seconds actually heard (seeking doesn't count), the furthest point,
+   and whether the track was finished. Sent on pause, track change, leaving the page, and once a minute. */
+const L = { cur: null, last: null };
+function listenStart(t) {
+  listenFlush();
+  L.cur = Q.ctx?.slug && !t.remote && !S.site?.admin
+    ? { id: crypto.randomUUID().replace(/-/g, '').slice(0, 24), slug: Q.ctx.slug, track: t.id, sec: 0, max: 0, dur: t.duration || 0, done: 0, sent: -1 } : null;
+  L.last = null;
+}
+function listenFlush() {
+  const p = L.cur; if (!p || p.sec < 3 || p.sent === p.sec + p.done) return;
+  p.sent = p.sec + p.done;
+  fetch('/api/listen?' + qsOf(p.slug), { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Site': '1' },
+    body: JSON.stringify({ id: p.id, slug: p.slug, track: p.track, sec: Math.round(p.sec), max: Math.round(p.max), dur: Math.round(p.dur), done: p.done }) }).catch(() => {});
+}
+A.addEventListener('timeupdate', () => {
+  const p = L.cur; if (!p || E !== native) return;
+  const at = A.currentTime;
+  if (L.last !== null && !A.paused) { const d = at - L.last; if (d > 0 && d < 1.5) p.sec += d; }
+  L.last = at; p.max = Math.max(p.max, at); if (A.duration) p.dur = A.duration;
+});
+A.addEventListener('seeking', () => { L.last = null; });
+setInterval(() => { if (!A.paused) listenFlush(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') listenFlush(); });
+window.addEventListener('pagehide', listenFlush);
+A.addEventListener('play', () => { if (E === native) onEngine(); });
+A.addEventListener('pause', () => { listenFlush(); if (E === native) syncRows(); });
+/* iPhone, screen locked (above all the home-screen app): once a track has ended, iOS shuts the sound off and the next
+   track "plays" in silence. So the next track starts a moment before the end, while the sound is still on; and coming
+   back to the app, a track that claims to play but doesn't move is restarted where it is. */
+let ending = false;
+const finish = () => { if (ending) return; ending = true; if (L.cur) { L.cur.done = 1; listenFlush(); } if (E === native) step(1); setTimeout(() => { ending = false; }, 1500); };
+const hasNext = () => Q.i + 1 < Q.list.length || PM.go || PM.shuf;
+A.addEventListener('timeupdate', () => { if (E === native && document.hidden && A.duration > 5 && A.duration - A.currentTime < .4 && !A.paused && hasNext()) finish(); });
+A.addEventListener('ended', finish);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || E !== native || A.paused || !A.src) return;
+  const at = A.currentTime;
+  setTimeout(() => { if (!A.paused && A.currentTime === at) { const src = A.src; A.src = src; A.currentTime = at; A.play().catch(() => {}); } }, 1200);
+});
+if ('mediaSession' in navigator) { A.addEventListener('play', () => { navigator.mediaSession.playbackState = 'playing'; }); A.addEventListener('pause', () => { navigator.mediaSession.playbackState = 'paused'; }); }
+A.addEventListener('loadedmetadata', drawWave);
+/* the chapter playing now: marked on the release page, and the title in the player and on the lock screen */
+let chNow = -1;
+A.addEventListener('timeupdate', () => {
+  const ch = Q.ctx?.chapters, t = cur(); if (!ch || !t || E !== native) { chNow = -1; return; }
+  let k = -1; ch.forEach((c, i) => { if (c.at != null && A.currentTime >= c.at) k = i; });
+  document.querySelectorAll(`.ch-l[data-tid="${t.id}"] li`).forEach((li, i) => li.classList.toggle('on', i === k));
+  if (k === chNow) return;
+  chNow = k; const c = ch[k], title = c ? c.title : t.title;
+  $('#pl-title').textContent = title;
+  if ('mediaSession' in navigator) { const img = cover(t.cover) || cover(Q.ctx.cover);
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist: t.artist || Q.ctx.artist || '', album: Q.ctx.title || '', artwork: img ? [{ src: img, sizes: '512x512', type: 'image/jpeg' }] : [] }); }
+});
+A.addEventListener('seeked', drawWave);
+A.addEventListener('error', () => { if (A.src && E === native) toast('Could not play this track'); });
+$('#pl-play').onclick = () => E.paused ? E.play() : E.pause();
+$('#pl-prev').onclick = () => E.time > 3 ? E.seek(0) : step(-1);
+$('#pl-next').onclick = () => step(1);
+$('#pl-go').replaceChildren(I('onward')); $('#pl-shuf').replaceChildren(I('shuffle'));
+$('#pl-go').onclick = () => { PM.go = !PM.go; syncModes(); toast(PM.go ? 'Keep playing: on' : 'Keep playing: off'); };
+$('#pl-shuf').onclick = () => setShuffle(!PM.shuf);
+syncModes();
+$('#pl-note').onclick = () => openNote();
+{
+  const c = $('#wave'); let seeking = false;
+  const seek = e => { const r = c.getBoundingClientRect(), d = E.dur || cur()?.duration; if (d) E.seek(Math.min(d - .1, Math.max(0, (e.clientX - r.left) / r.width * d))); drawWave(); };
+  c.addEventListener('pointerdown', e => { seeking = true; c.setPointerCapture(e.pointerId); seek(e); });
+  c.addEventListener('pointermove', e => seeking && seek(e));
+  c.addEventListener('pointerup', () => seeking = false);
+  c.addEventListener('pointercancel', () => seeking = false);
+  window.addEventListener('resize', drawWave);
+}
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  ms.setActionHandler('previoustrack', () => step(-1)); ms.setActionHandler('nexttrack', () => step(1));
+  ms.setActionHandler('play', () => E.play()); ms.setActionHandler('pause', () => E.pause());
+  try { ms.setActionHandler('seekto', e => E.seek(e.seekTime)); } catch {}
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,select,button,a') || !cur() || e.metaKey || e.ctrlKey) return;
+  if (e.key === ' ') { e.preventDefault(); E.paused ? E.play() : E.pause(); }
+  if (e.key === 'ArrowRight') E.seek(E.time + 10);
+  if (e.key === 'ArrowLeft') E.seek(Math.max(0, E.time - 10));
+});
+
+/* ------------------------------------------------------------ shell + routing */
+
+const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>';
+
+function shell() {
+  const s = S.site, st = s.settings, home = location.pathname === '/';
+  const items = [['music', 'Music', s.playlists.length], ['mixes', 'Mixes', (s.media || []).some(m => m.kind === 'listen')], ['live', 'Live', s.shows.length],
+    ['press', 'Press', (s.media || []).some(m => m.kind === 'press')], ['merch', 'Merch', s.merch.length],
+    ['bio', 'Bio', st.bio || st.socials.length || st.contact]].filter(i => i[2]);
+  const sw = h('div.theme', { role: 'group', 'aria-label': 'Colour theme' },
+    [['light', SUN, 'Light'], ['dark', MOON, 'Dark']].map(([t, icon, label]) =>
+      h('button', { type: 'button', 'data-t': t, title: label, 'aria-label': label, 'aria-pressed': String(theme() === t), innerHTML: icon, onclick: () => setTheme(t) })));
+  /* Back: in the header beside the name; once the header has scrolled away it floats top left (see the scroll listener) */
+  const back = !home && h('span.back-w', h('button.back', { type: 'button', 'aria-label': 'Back', title: 'Back', onclick: () => history.state?.n ? history.back() : go('/'),
+    innerHTML: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 3.2L5 8l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' }));
+  $('#top').replaceChildren(h('div.wrap.hd',
+    h('div.brand-w', back, h('a.brand', { href: '/' }, h('b', st.artist), h('small', st.tagline))),
+    h('nav.pill', items.map(i => h('a', { href: (home ? '' : '/') + '#' + i[0], 'data-sec': i[0] }, i[1]))),
+    h('div.hd-r', (s.admin || s.member) && h('a', { href: '/admin', className: location.pathname.startsWith('/admin') ? 'on' : '' }, s.admin ? 'admin' : 'team',
+        s.member?.inbox ? h('span.inbox', { title: `${s.member.inbox} new from ${st.artist}` }, String(s.member.inbox)) : null),
+      s.fan && !s.admin && !s.member && h('a', { href: '#', onclick: e => { e.preventDefault(); openFanAccount(); } }, 'superfan'),
+      h('button.find', { type: 'button', 'aria-label': 'Search', title: 'Search', onclick: openSearch, innerHTML: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>' }), sw)));
+  $('#foot').replaceChildren(h('div.wrap', h('span.foot-l', st.credit_name && h('span', 'Made by ', st.credit_url ? h('a', { href: st.credit_url, target: '_blank', rel: 'noopener' }, st.credit_name) : st.credit_name), h('a', { href: '/legal#impressum' }, 'Impressum'), h('a', { href: '/legal#privacy' }, 'Privacy')),
+    s.fan && !s.admin && !s.member ? h('a', { href: '#', onclick: e => { e.preventDefault(); openFanAccount(); } }, 'superfan') : h('a', { href: '/admin' }, s.admin ? 'admin' : s.member ? 'team' : 'login')));
+  spy();
+}
+/* Highlight the section you are looking at in the pill nav. */
+function spy() {
+  const links = [...document.querySelectorAll('.pill a')];
+  let cur = null;
+  if (location.pathname === '/') {
+    for (const a of links) { const el = document.getElementById(a.dataset.sec); if (el && el.getBoundingClientRect().top < innerHeight * .4) cur = a; }
+    cur = cur || links[0];
+  }
+  links.forEach(a => a.classList.toggle('on', a === cur));
+}
+addEventListener('scroll', () => requestAnimationFrame(spy), { passive: true });
+addEventListener('scroll', () => { const w = document.querySelector('.back-w'); if (w) w.classList.toggle('float', w.getBoundingClientRect().bottom < 0); }, { passive: true });
+
+async function loadSite() { S.site = await api('site'); store.carry(S.site.settings.artist); shell(); }
+
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // route() puts you back where you were
+/* each step inside the site is counted, so the back button knows whether Back stays on this site */
+function go(url, replace) { replace ? history.replaceState(history.state, '', url) : history.pushState({ n: (history.state?.n || 0) + 1 }, '', url); return route(); }
+/* where you were on each page: a redraw of the same page, Back, or returning to an admin page keeps your place */
+const scrollAt = {}; let lastPath = null, popped = false;
+async function route() {
+  closeModal();
+  const path = location.pathname, key = path === '/admin' ? '/admin/library' : path; let m;
+  if (lastPath) scrollAt[lastPath] = window.scrollY;
+  const keep = key === lastPath ? window.scrollY : (popped || path.startsWith('/admin')) && scrollAt[key] != null ? scrollAt[key] : null;
+  popped = false; lastPath = key;
+  try {
+    if (!S.site) await loadSite(); else shell();
+    if ((m = /^\/p\/([^/]+)/.exec(path))) await viewPlaylist(decodeURIComponent(m[1]));
+    else if (path.startsWith('/admin')) await viewAdmin(path.split('/')[2] || 'library');
+    else if (path === '/legal') viewLegal();
+    else if (path === '/why' && S.site.settings.why !== 'off') viewWhy();
+    else if (path === '/signin') await viewSignin();
+    else if ((m = /^\/order\/([\w-]+)/.exec(path))) await viewOrder(m[1]);
+    else await viewHome();
+  } catch (e) { $('#app').replaceChildren(h('div.wrap', h('p.empty', e.message))); }
+  if (location.hash && path === '/') { openSec(location.hash.slice(1)); $(location.hash)?.scrollIntoView(); }
+  else window.scrollTo({ top: keep ?? 0, behavior: 'instant' });
+  spy();
+  syncRows();
+}
+document.addEventListener('click', e => {
+  const a = e.target.closest('a');
+  if (e.defaultPrevented) return;   // the link handled the click itself (e.g. a locked card opening its popup)
+  // a file to save (a WAV made in the browser is a blob: link, which counts as this origin) is not a page to open
+  if (!a || a.origin !== location.origin || !/^https?:$/.test(a.protocol) || a.hasAttribute('download') || a.target || e.metaKey || e.ctrlKey || e.shiftKey || /^\/(dl|api|media)\//.test(a.pathname)) return;
+  e.preventDefault();
+  if (a.pathname === location.pathname && a.search === location.search) { history.replaceState(null, '', a.href); if (a.hash) openSec(a.hash.slice(1)); return a.hash ? $(a.hash)?.scrollIntoView() : window.scrollTo(0, 0); }
+  go(a.href);
+});
+window.addEventListener('popstate', () => { popped = true; route(); });
+document.addEventListener('click', async e => {
+  const a = e.target.closest('a[href^="/dl/"]');
+  if (!a || e.defaultPrevented) return;
+  const u = new URL(a.href), fmt = u.searchParams.get('fmt');
+  if (/\/zip$/.test(u.pathname) || !['wav', 'aiff'].includes(fmt)) return toast('Starting download…');  // the browser downloads it directly
+  e.preventDefault();
+  const t = [...(S.pl?.tracks || []), ...(S.order?.tracks || [])].find(x => x.id === u.pathname.split('/').pop());
+  try { await convertDownload(u, t, fmt); } catch (er) { toast(er.message || 'Could not make the file — try FLAC'); }
+});
+
+/* WAV / AIFF: fetch the FLAC, decode it at its own sample rate and write the PCM back out — the same samples as the master. */
+async function convertDownload(u, t, fmt) {
+  toast(`Making ${FMT[fmt]} in your browser…`);
+  u.searchParams.set('fmt', 'flac'); u.searchParams.set('as', fmt);
+  const r = await fetch(u);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Download failed');
+  const name = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
+  const audio = await new OfflineAudioContext(1, 1, t?.rate || 48000).decodeAudioData(await r.arrayBuffer());
+  const blob = pcmFile(audio, (t?.bits || 24) > 16 ? 24 : 16, fmt);
+  const file = (name ? decodeURIComponent(name[1]) : (t?.title || 'track') + '.flac').replace(/\.flac$/, '.' + fmt);
+  saveBlob(blob, file, `${FMT[fmt]} ready`);
+}
+/* Save a file made in the browser. iPhone and iPad save only straight from a tap, and making the file took too long
+   for that, so there the file waits in a dialog for one. */
+function saveBlob(blob, file, title) {
+  const href = URL.createObjectURL(blob);
+  setTimeout(() => URL.revokeObjectURL(href), 15 * 60000);
+  const mb = blob.size / 1048576;
+  if (IOS) return openModal(h('h2', title), h('p', file), h('p.mut', `${mb < 10 ? mb.toFixed(1) : mb.toFixed(0)} MB · it lands in Downloads (Files app).`),
+    h('a.btn.solid', { href, download: file, onclick: () => setTimeout(closeModal, 400) }, 'Save file'));
+  const a = h('a', { href, download: file });
+  document.body.append(a); a.click(); a.remove();
+  toast('Saved');
+}
+/* A zip of files made in the browser, stored without compression (sticker files, already compressed) */
+let CRC_T;
+function zipBlob(files) {   // [{ name, bytes: Uint8Array }]
+  CRC_T ||= Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const te = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  for (const f of files) {
+    const name = te.encode(f.name), cs = crc(f.bytes), n = f.bytes.length;
+    const lh = new Uint8Array(30 + name.length), lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(12, 0x21, true);
+    lv.setUint32(14, cs, true); lv.setUint32(18, n, true); lv.setUint32(22, n, true); lv.setUint16(26, name.length, true); lh.set(name, 30);
+    const cd = new Uint8Array(46 + name.length), cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(14, 0x21, true);
+    cv.setUint32(16, cs, true); cv.setUint32(20, n, true); cv.setUint32(24, n, true); cv.setUint16(28, name.length, true); cv.setUint32(42, off, true); cd.set(name, 46);
+    parts.push(lh, f.bytes); central.push(cd); off += lh.length + n;
+  }
+  const size = central.reduce((a, b) => a + b.length, 0), end = new Uint8Array(22), ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true); ev.setUint32(12, size, true); ev.setUint32(16, off, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+function pcmFile(a, bits, fmt) {
+  const ch = a.numberOfChannels, n = a.length, B = bits / 8, len = n * ch * B, aiff = fmt === 'aiff', head = aiff ? 54 : 44, pad = aiff ? len % 2 : 0;
+  const buf = new ArrayBuffer(head + len + pad), v = new DataView(buf), u8 = new Uint8Array(buf);
+  const str = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+  if (aiff) {
+    str(0, 'FORM'); v.setUint32(4, 46 + len + pad); str(8, 'AIFF'); str(12, 'COMM'); v.setUint32(16, 18); v.setUint16(20, ch); v.setUint32(22, n);
+    v.setUint16(26, bits);
+    const e = Math.floor(Math.log2(a.sampleRate)), m = a.sampleRate / 2 ** e;  // 80-bit extended float sample rate
+    v.setUint16(28, 16383 + e); v.setUint32(30, Math.floor(m * 2 ** 31) >>> 0); v.setUint32(34, Math.floor((m * 2 ** 31 % 1) * 2 ** 32) >>> 0);
+    str(38, 'SSND'); v.setUint32(42, 8 + len); v.setUint32(46, 0); v.setUint32(50, 0);
+  } else {
+    str(0, 'RIFF'); v.setUint32(4, 36 + len, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, ch, true); v.setUint32(24, a.sampleRate, true); v.setUint32(28, a.sampleRate * ch * B, true); v.setUint16(32, ch * B, true);
+    v.setUint16(34, bits, true); str(36, 'data'); v.setUint32(40, len, true);
+  }
+  const chans = Array.from({ length: ch }, (_, c) => a.getChannelData(c)), scale = 2 ** (bits - 1), max = scale - 1;
+  let o = head;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    let x = Math.round(chans[c][i] * scale); x = x > max ? max : x < -scale ? -scale : x;
+    if (bits === 16) { if (aiff) { u8[o] = x >> 8; u8[o + 1] = x; } else { u8[o] = x; u8[o + 1] = x >> 8; } o += 2; }
+    else { if (aiff) { u8[o] = x >> 16; u8[o + 1] = x >> 8; u8[o + 2] = x; } else { u8[o] = x; u8[o + 1] = x >> 8; u8[o + 2] = x >> 16; } o += 3; }
+  }
+  return new Blob([buf], { type: aiff ? 'audio/aiff' : 'audio/wav' });
+}
+
+function openModal(...kids) {
+  const m = $('#modal');
+  m.replaceChildren(h('div.sheet', h('button.ic.x', { onclick: closeModal, 'aria-label': 'Close' }, I('close')), ...kids));
+  /* the backdrop closes only a click that also started on it: a drag that ends outside (a slider, selecting text) doesn't */
+  let downOnBackdrop = false;
+  m.onpointerdown = e => { downOnBackdrop = e.target === m; };
+  m.hidden = false; m.onclick = e => { if (e.target === m && downOnBackdrop) closeModal(); downOnBackdrop = false; };
+}
+/* closing the editor any way (Done, ×, Escape, click outside) redraws the page if something was saved in it */
+function closeModal() {
+  if (S.askDone) { const f = S.askDone; S.askDone = null; f(null); }
+  const wasOpen = !$('#modal').hidden;
+  $('#modal').hidden = true; $('#modal').replaceChildren();
+  if (wasOpen && S.dirty) { S.dirty = false; S.lib = null; Promise.resolve(S.pending).catch(() => {}).finally(route); }
+}
+document.addEventListener('keydown', e => e.key === 'Escape' && closeModal());
+
+/* in-page dialogs instead of the browser's confirm/prompt. ask() resolves the clicked button's value
+   ({value, reason} when there is a reason field), or null on Cancel / × / Escape / click outside */
+function ask({ title, lead, body, reason, buttons, cancel = 'Cancel' }) {
+  return new Promise(done => {
+    const why = reason ? h('input', { type: 'text', placeholder: reason }) : null;
+    const pick = v => { S.askDone = null; closeModal(); done(why ? { value: v, reason: why.value.trim() } : v); };
+    openModal(h('div.dlg', h('h2', title), lead && h('p.dlg-lead', lead), body,
+      why && h('label.f', h('span', 'Why? (optional, goes into the Removed log)'), why),
+      h('div.dlg-btns', h('button.btn', { onclick: () => closeModal() }, cancel),
+        buttons.map(b => h('button.btn' + (b.danger ? '.danger' : '') + (b.solid ? '.solid' : ''), { onclick: () => pick(b.value) }, b.label)))));
+    $('#modal .sheet').classList.add('sheet-dlg');
+    S.askDone = done;
+    setTimeout(() => (why || $('#modal .dlg-btns .btn:last-child'))?.focus(), 30);
+  });
+}
+const sure = async (title, lead, label = 'Delete') => !!await ask({ title, lead, buttons: [{ label, value: true, danger: true }] });
+/* a track list for dialogs: each track, and under it the other playlists it is in */
+const dlgTracks = (ts, here) => h('ul.dlg-list', ts.map(t => {
+  const other = (t.appears || []).filter(a => a.slug !== here);
+  return h('li', h('b', t.title), other.length > 0 && h('ul', other.map(a => h('li', 'also in ', h('i', a.title)))));
+}));
+const elsewhereOf = (ts, here) => ts.filter(t => (t.appears || []).some(a => a.slug !== here));
+async function delTracks(ts, here) {   // delete from the library, one by one; returns how many went
+  let n = 0;
+  for (const t of ts) {
+    try { await api('admin/track/' + t.id + '?reason=' + encodeURIComponent(ts.reason || ''), undefined, 'DELETE'); n++; }
+    catch (e) { toast(`${t.title}: ${e.message}`); }
+  }
+  return n;
+}
+
+async function delPlaylist(p) {
+  const ts = p.tracks, shared = elsewhereOf(ts, p.slug), only = ts.filter(t => !shared.includes(t));
+  const nn = n => `${n} track${n === 1 ? '' : 's'}`;
+  const r = await ask({ title: `Delete “${p.title}”?`,
+    lead: ts.length ? 'Its share links stop working. Choose what happens to its tracks.' : 'It has no tracks. Its share links stop working.',
+    body: [shared.length > 0 && h('div.dlg-warn', h('h5', `${nn(shared.length)} also in other playlists`), dlgTracks(shared, p.slug),
+        h('p.mut', 'Keep these, so those playlists stay complete.')),
+      only.length > 0 && h('div', h('h5', `${nn(only.length)} only in this playlist`), dlgTracks(only, p.slug))],
+    reason: ts.length ? 'e.g. old drafts, duplicates' : null,
+    buttons: [{ label: ts.length ? 'Playlist only — keep all tracks' : 'Delete playlist', value: 'none', danger: !ts.length },
+      ts.length && shared.length && only.length && { label: `Playlist + ${nn(only.length)} found only here`, value: 'only', danger: true },
+      ts.length && { label: shared.length ? `Playlist + all ${nn(ts.length)}` : `Playlist + its ${nn(ts.length)}`, value: 'all', danger: true }].filter(Boolean) });
+  if (!r) return;
+  const v = r.value ?? r, go_ = v === 'all' ? ts : v === 'only' ? only : [];
+  go_.reason = r.reason || '';
+  const n = go_.length ? await delTracks(go_) : 0;
+  await api('admin/playlist/' + p.id, undefined, 'DELETE');
+  toast(n ? `Deleted the playlist and ${nn(n)}` : 'Deleted the playlist'); S.lib = null; S.edit = false; await loadSite(); go('/admin');
+}
+
+/* ------------------------------------------------------------ home */
+
+/* mixes / live recordings from SoundCloud, Mixcloud, YouTube — played through the same player bar */
+const mediaItems = (media, kind) => (media || []).filter(m => m.kind === kind && m.provider !== 'link')
+  .map(m => ({ ...m, mid: m.id, id: 'm' + m.id, remote: true, peaks: [] }));
+const mediaRow = (m, i, list) => h('div.row', { 'data-tid': m.id, onclick: e => { if (!e.target.closest('a')) playMedia(list, m); } },
+  m.thumb ? h('img.th', { src: m.thumb, alt: '', loading: 'lazy' }) : h('span.n', String(i + 1).padStart(2, '0')),
+  h('span.tt', h('b', m.title, m.provider === 'youtube' && h('span.tag', 'video'), m.artist && m.artist !== ART() && h('span.tag', m.artist)),
+    h('i', [m.by, PROVIDER[m.provider]].filter(Boolean).join(' · '))),
+  h('span.d', fmtDate(m.date)),
+  h('span.ops', h('a.ic', { href: m.url, target: '_blank', rel: 'noopener', title: 'Open on ' + PROVIDER[m.provider] }, I('out'))));
+
+
+function card(p) {
+  const soon = p.visibility === 'teaser', fan = p.visibility === 'fan';
+  if (p.locked) return h('a.card.locked', { href: '/p/' + p.slug },
+    h('img.cv', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
+    h('h3', p.title), h('div.meta', h('span.tag.hot', 'Superfan'), ' locked'));
+  return h('a.card' + (soon ? '.soon' : ''), { href: '/p/' + p.slug },
+    h('img.cv', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
+    h('h3', p.title, p.visibility !== 'public' && !soon && h('span.tag' + (fan ? '.hot' : ''), fan ? 'Superfan' : p.visibility)),
+    h('div.meta', soon ? [p.label, p.catno].filter(Boolean).join(' · ') : [p.label, p.catno, (p.date || '').slice(0, 4), !p.label && !p.catno && p.count ? p.count + ' tracks' : ''].filter(Boolean).join(' · '),
+      soon && h('span.tag.soon-t', p.soon || 'coming soon')));
+}
+const showRow = (s, past) => h('div.show' + (past ? '.past' : ''), h('span.dt', fmtDate(s.date)),
+  h('div', h('b', s.city || s.venue), ' ', h('span', [s.city && s.venue, s.note].filter(Boolean).join(' – '))),
+  s.url ? h('a.btn.sm', { href: s.url, target: '_blank', rel: 'noopener' }, past ? 'Info' : 'Tickets', I('out')) : h('span'));
+
+/* Home sections fold. Every section title collapses its section (chevron); long lists show a preview and a
+   "Show more" row. Each visitor's choices are remembered in this browser. A link to a section (nav, #press, the
+   next-gig link) always opens it before scrolling there, so it never lands on something closed. */
+const secState = () => store.get('secs', {});
+function setSec(id, v) { const st = secState(); if (v) st[id] = v; else delete st[id]; store.set('secs', st); }
+function folding(id, title, count, body) {
+  const st = secState()[id];
+  const el = h('section', { id, className: st === 'closed' ? 'closed' : st === 'all' ? 'all' : '' });
+  const btn = h('button.sec-t', { type: 'button', 'aria-expanded': String(st !== 'closed'), onclick: () => {
+    const closed = el.classList.toggle('closed'); btn.setAttribute('aria-expanded', String(!closed));
+    setSec(id, closed ? 'closed' : el.classList.contains('all') ? 'all' : ''); syncRows(); spy();
+  } }, h('b', title), count ? h('span', String(count)) : null, h('i.chev', { 'aria-hidden': 'true' }));
+  el.append(h('div.wrap', h('h2.sec-h', btn), h('div.sec-b', ...body)));
+  return el;
+}
+function preview(list, n, what) {
+  const items = [...list.children];
+  if (items.length <= n) return list;
+  // grids show whole rows: 4 cards at 2 or 4 columns, 6 at 3; lists show n rows
+  const fit = () => {
+    const cols = list.classList.contains('grid') && list.isConnected ? getComputedStyle(list).gridTemplateColumns.split(' ').length : 0;
+    const k = cols ? cols * Math.ceil(n / cols) : n;
+    items.forEach((x, i) => x.classList.toggle('fx', i >= k));
+    toggle.parentElement && (toggle.parentElement.hidden = items.length <= k);
+  };
+  if (window.ResizeObserver) new ResizeObserver(() => list.isConnected && fit()).observe(list);
+  const toggle = h('button.btn.more-all', { type: 'button', onclick: () => {
+    const sec = list.closest('section'), all = sec.classList.toggle('all');
+    setSec(sec.id, all ? 'all' : ''); label(); syncRows();
+    if (!all) sec.scrollIntoView({ block: 'start' });
+  } });
+  const label = () => { toggle.textContent = list.closest('section')?.classList.contains('all') ? 'Show less' : `Show more ${what}`; };
+  setTimeout(() => { label(); fit(); }); label(); items.slice(n).forEach(x => x.classList.add('fx'));
+  return [list, h('div.more-row', toggle)];
+}
+function openSec(id) {
+  const el = id && document.getElementById(id); if (!el) return;
+  const sec = el.closest('section') || el;
+  if (sec.classList.contains('closed')) { sec.classList.remove('closed'); sec.querySelector('.sec-t')?.setAttribute('aria-expanded', 'true'); setSec(sec.id, ''); }
+}
+
+async function viewHome() {
+  await loadSite();
+  const s = S.site, st = s.settings;
+  document.title = st.artist;
+  const rel = s.playlists.filter(p => p.kind === 'release'), pls = s.playlists.filter(p => p.kind !== 'release');
+  const listen = mediaItems(s.media, 'listen'), press = (s.media || []).filter(m => m.kind === 'press');
+  /* the highlighted release: a different one on each visit (never the one shown last time), kept for the whole visit so
+     going back to the home page doesn't reshuffle it under you. It draws from what this visitor can play: the public
+     releases, plus what is unlocked for them — superfan playlists for superfans, releases shared with a team member,
+     and private links opened in this browser (those are only known here, so they are checked when picked). */
+  const playable = p => p.playable ?? p.count;
+  const unlocked = s.admin ? [] : [...s.playlists.filter(p => p.visibility === 'fan' && !p.locked), ...(s.shared || [])].filter(playable);
+  const known = new Set([...s.playlists, ...(s.shared || [])].map(p => p.slug));
+  const linked = s.admin ? [] : Object.keys(store.get('keys', {})).filter(sl => !known.has(sl)).map(sl => ({ id: 'k:' + sl, slug: sl, linked: true }));
+  const pub = rel.filter(p => playable(p) && p.visibility === 'public' && p.cover);   // releases with a cover first, else anything public
+  const pool2 = [...(pub.length ? pub : [...rel, ...pls].filter(p => playable(p) && p.visibility === 'public')), ...unlocked, ...linked];
+  const draw = () => {
+    if (!pool2.some(p => p.id === S.featId)) {
+      const last = store.get('lastFeat', ''), pick = pool2.filter(p => p.id !== last);
+      S.featId = (pick.length ? pick : pool2)[Math.floor(Math.random() * (pick.length || pool2.length))]?.id;
+      if (S.featId) store.set('lastFeat', S.featId);
+    }
+    return pool2.find(p => p.id === S.featId);
+  };
+  const feat = draw();
+  const up = s.shows.filter(x => x.date >= s.today), past = s.shows.filter(x => x.date < s.today).reverse();
+  const sec = (id, title, count, ...body) => folding(id, title, count, body);
+  const app = $('#app');
+  const featEl = h('div');
+  radio().catch(() => {});   // ready before the first press, so the play stays inside the tap (phones block sound started later)
+  app.replaceChildren(...[  // empty sections are null; leave them out instead of printing "null"
+    h('div.wrap.hero', h('div.hero-l', h('p.crumb', `${st.artist.toLowerCase()} / ${rel.length ? rel.length + ' releases' : 'music'}`),
+      h('h1', st.tagline || st.artist),
+      h('p.intro', introText(st)),   // the bio has its own section below; the card beside (or below) the hero leads to /why
+      up.length ? h('a.next', { href: up[0].url || '#live', target: up[0].url ? '_blank' : null, rel: 'noopener' }, h('span.mono', fmtDate(up[0].date)), `${up[0].city} — ${up[0].venue}`) : null,
+      [...rel, ...pls].some(p => p.count && !p.locked && !p.teaser) ? h('div.hero-play',
+        h('button.btn.shuf-all' + (PM.shuf ? '.on' : ''), { type: 'button', onclick: shuffleAll }, I('shuffle'), 'Shuffle all'),
+        h('label.inline.mono', { title: 'Mixes and live sets from SoundCloud, Mixcloud and YouTube join the shuffle. On a locked phone they may not start by themselves.' },
+          h('input', { type: 'checkbox', checked: PM.mixes, onchange: e => { PM.mixes = e.target.checked; store.set('pmMixes', PM.mixes); syncModes(); } }), 'with mixes')) : null),
+      st.why !== 'off' && whyCard()),
+    h('div', { id: 'music' }, featEl,
+      s.shared?.length ? sec('shared', 'Shared with you', s.shared.length, ex(h('div.grid.ex-grid', s.shared.map(card)), null, 'shared')) : null,
+      rel.length ? sec('releases', 'Releases', rel.length, preview(h('div.grid', rel.map(card)), 4, 'releases')) : null,
+      pls.length ? sec('playlists', 'Playlists', pls.length, preview(h('div.grid', pls.map(card)), 4, 'playlists')) : null),
+    listen.length ? sec('mixes', 'Mixes & live', listen.length, preview(h('div.tracks.media', listen.map((m, i) => mediaRow(m, i, listen))), 4, 'mixes & sets')) : null,
+    s.shows.length ? sec('live', 'Live', 0,
+      up.length ? up.map(x => showRow(x)) : h('p.empty', 'No dates announced.'),
+      past.length ? h('details', h('summary.mono', 'Past dates'),
+        past.map((x, i) => [x.date.slice(0, 4) !== (past[i - 1]?.date || '').slice(0, 4) && h('h3.yr.mono', x.date.slice(0, 4)), showRow(x, true)])) : null) : null,
+    press.length ? sec('press', 'Press', press.length, preview(h('div.tracks.press', press.map(m => h('a.row', { href: m.url, target: '_blank', rel: 'noopener' },
+      h('span.d', fmtDate(m.date)), h('span.tt', h('b', m.title, m.artist && m.artist !== ART() && h('span.tag', m.artist)), h('i', m.by)), h('span.ic', I('out'))))), 4, 'articles')) : null,
+    s.merch.length ? sec('merch', 'Merch', 0, h('div.grid', s.merch.map(m => h('a.card', { href: m.url || '#', target: m.url ? '_blank' : null, rel: 'noopener' },
+      h('img.cv', { src: cover(m.image, true) || art(m.title), 'data-art': m.image ? null : m.title, alt: '', loading: 'lazy' }), h('h3', m.title), h('div.meta', m.price))))) : null,
+    sec('list', 'Mailing list', 0, h('div.split', h('div', mailingList()), modOn('promo') && h('div', h('span.label', 'For DJs, radio and press'), h('p.mut.small', 'Get new releases ahead of time, with downloads.'), h('button.btn', { onclick: () => openApply() }, 'Apply for promos')))),
+    (st.bio || st.socials.length || st.contact) ? sec('bio', 'Bio', 0, h('div.split',
+      h('div', st.bio && h('p.bio', st.bio), st.contact && h('div.contact', h('span.label', 'Booking & all enquiries'),
+        st.contact_name && h('p.who', st.contact_name), h('a.btn.solid', { href: 'mailto:' + st.contact }, st.contact))),
+      st.socials.length ? h('div', h('span.label', 'Elsewhere'), linkBtns(st.socials)) : null)) : null,
+    !s.playlists.length && h('div.wrap', h('p.empty', s.admin ? 'Nothing here yet — open Admin to add music.' : 'Nothing here yet.'))].filter(Boolean));
+  let p = null;
+  for (let f = feat, tries = 0; f && !p && tries < 4; tries++) {   // a private link can have run out: then pick again
+    p = await fetchPl(f.slug).catch(() => null);
+    if (!p || p.locked || p.teaser || !p.tracks?.some(t => t.status === 'ready')) { p = null; pool2.splice(pool2.indexOf(f), 1); S.featId = null; f = draw(); }
+  }
+  if (p) {
+    const ctx = ctxOf(p), only = p.visibility !== 'public';   // unlocked for this visitor: marked like elsewhere on the site
+    /* Picked for you: what it is and Play sit next to the cover; a short look at the tracks below (one track too, so you
+       see what you would play); a long release shows its first few. */
+    const url = '/p/' + p.slug, first = p.tracks.find(t => t.status === 'ready'), FEAT_N = 6;
+    const facts = [p.artist || st.artist, p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
+    /* A compilation or split lists every track in its written tracklist, but only the artist's are on the site: show the
+       whole tracklist in order, the tracks that are here playable in their place, the rest greyed out. */
+    const written = !chaptersOf(p) && String(p.tracklist || '').split('\n').map(l => l.replace(/^\s*\d+[.)]?\s+/, '').trim()).filter(Boolean);
+    let rows;
+    if (written && written.length > p.tracks.length) {
+      const left = [...p.tracks];
+      rows = written.map((l, i) => {
+        const [who, what] = l.split(/\s+[–—-]\s+(.+)/), lc = x => String(x || '').toLowerCase().replace(/’/g, "'");
+        let k = left.findIndex(t => lc(t.title) === lc(what || l));   // the exact title first, so "Sige" doesn't take "Sige (Name Remix)"
+        if (k < 0) k = left.findIndex(t => t.title && lc(l).includes(lc(t.title)));
+        if (k >= 0) { const t = left.splice(k, 1)[0]; return trackRow(t, i, p, ctx, { brief: true, sub: what ? who : '' }); }
+        return h('div.row.off', h('span.n', String(i + 1).padStart(2, '0')), h('span.tt', h('b', what || l), what && h('i', who)));
+      });
+      rows.push(...left.map((t, i) => trackRow(t, written.length + i, p, ctx, { brief: true })));   // here but not in the written list
+    } else if (p.tracks.length > 1 || (p.tracks.length && !chaptersOf(p))) rows = p.tracks.map((t, i) => trackRow(t, i, p, ctx, { brief: true }));
+    const n = rows ? rows.length : p.tracks.length, here = p.tracks.filter(t => t.status === 'ready').length;
+    const size = !n ? '' : n > p.tracks.length ? `${n} tracks · ${here} to play here`
+      : n > 1 ? `${n} tracks · ${fmtTime(p.duration)}` : `1 track · ${fmtTime(p.tracks[0].duration)}`;
+    /* a long list shows its first rows; a playable track further down (the artist's on a big compilation) still shows,
+       after a gap, so the list never hides the one thing you can play */
+    let shown = rows && rows.slice(0, FEAT_N);
+    if (rows && rows.length > FEAT_N) {
+      const late = rows.slice(FEAT_N).filter(r => !r.classList.contains('off'));
+      if (late.length && !shown.some(r => !r.classList.contains('off'))) {
+        const keep = late.slice(0, FEAT_N - 3);
+        shown = [...rows.slice(0, FEAT_N - 1 - keep.length), h('div.row.off.gap', h('span.n', '···')), ...keep];
+      }
+    }
+    const list = rows ? h('div.tracks', shown) : chaptersOf(p) ? tracklistEl(p) : null;
+    const note = p.visibility === 'fan' ? 'superfans only' : p.viewer === 'link' ? 'on your private link' : only ? 'shared with you' : '';
+    featEl.replaceWith(h('section', h('div.wrap', h('div.feat',
+      h('a.f-cv', { href: url, tabindex: -1 }, h('img.cv', { src: coverOf(p), 'data-art': p.cover ? null : (p.title || p.id), alt: p.title })),
+      h('div.f-hd', h('p.eyebrow', 'Picked for you', note && h('span.ex-note', ' · ' + note)), h('h2', h('a', { href: url }, p.title)), h('div.meta', facts), size && h('div.meta', size)),
+      h('div.actions.f-act',
+        first && (only ? x => ex(x, p, 'play') : x => x)(h('button.btn.solid', { onclick: () => playTrack(p.tracks, first, ctx) }, I('play'), 'Play')),
+        p.shop && h('button.btn', { onclick: () => openBuy(p) }, p.shop.whole ? `Buy · ${eur(p.shop.whole.mp3)}` : 'Buy tracks'),
+        h('a.btn', { href: url }, 'Open release')),
+      list && h('div.f-list', list, n > FEAT_N && h('a.f-more', { href: url }, `All ${n} tracks →`))))));
+    syncRows();
+  }
+}
+
+/* ------------------------------------------------------------ why this page exists */
+
+/* Mycel's home until it has an address of its own: where a site without the invite form sends artists who want one */
+const MYCEL_URL = 'https://music.ericoake.com/why#mycel';
+const shopOn = () => S.site.settings.shop === 'on';
+/* The way into /why from the home page: a card set on the hero's lines (label on the crumb's line, top level with the
+   headline, bottom level with the last row on the left), with a mycelium growing on it (below). */
+function whyCard() {
+  const card = h('a.why-card', { href: '/why' }, h('span.wc-art', { 'aria-hidden': 'true' }),
+    h('span.wc-txt', h('b', 'Why this page exists'), h('span.wc-sub', 'Free streams, downloads you own, no platform in between.'), h('span.wc-go', '→')));
+  setTimeout(() => card.isConnected && mycelium(card, {   // once the hero is in the page (not rAF: that waits for a visible tab)
+    zones: [['b', 0, 1], ['r', 0, 1], ['l', .45, 1]], food: { x0: .25, x1: .9, y0: .45, y1: .9 }, dim: '.wc-txt b, .wc-sub, .wc-go' }));   // in from the bottom, the right or the lower left: away from the words
+  return h('div.why-col', h('span.wc-label', 'About this site'), card);
+}
+
+/* ------------------------------------------------------------ mycelium on the /why card
+   A small growth simulator, after the individual-based models of fungal colonies:
+   - Growth happens only at hyphal tips (apical extension). Tips meander a little (a correlated random walk) and steer
+     away from mycelium they sense ahead of them: negative autotropism, as in the Neighbour-Sensing model (Meškauskas,
+     Fricker & Moore 2004), strongest at the sparse margin.
+   - Branches form just behind the tip once a stretch of hypha has grown without one (a hyphal growth unit), on
+     alternating sides, at ~72° ± 13° (lateral branching angles measured in Podospora anserina are 70–80°). Now and then
+     a tip splits in two: an "operating" hypha at the wider angle and an "exploratory" one at the narrow angle.
+   - Apical dominance: branches start slowly, stay thinner and grow slower than the hypha they came from.
+   - Foraging: a few invisible nutrient patches per colony. On them it branches densely and slowly (exploitation);
+     between them it sends fast, sparse explorers.
+   - In the mature colony, tips that meet older hyphae can fuse (anastomosis), so the tree becomes a network; crowded
+     tips stall. When growth stops, the oldest main hyphae thicken a little, as cords do.
+   - Each growing tip glows faintly (the Spitzenkörper, the tip's growth centre).
+   The colony grows in from the card's edges, as if from the substrate around it. Behind the words it is drawn at a
+   quarter of its strength, so the text stays readable.
+   Each visit gets its own colony: a random number mixed with what the browser can say about this visit (local time,
+   time zone, language, screen size, pixel density). Nothing of it leaves the browser. The local hour also sets a
+   gentle "humidity" (damp before dawn, dry in the afternoon) that nudges growth speed and branching.
+   It grows while the card is in view; with reduced motion it appears fully grown.
+   Hidden in it: rest the pointer on the card for a few seconds (or, on a touch screen, leave the card in view until a
+   spore appears in its corner) and the Mycelium lab opens: this visit's seed and the simulator's controls. */
+let MYC_SEED = 0;
+function myceliumSeed() {
+  if (MYC_SEED) return MYC_SEED;
+  const rnd = new Uint32Array(1); crypto.getRandomValues(rnd);
+  const visit = [rnd[0], Date.now(), new Date().getTimezoneOffset(), navigator.language, screen.width, screen.height, devicePixelRatio, navigator.hardwareConcurrency || 0].join('|');
+  let x = 2166136261; for (const c of visit) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0;   // FNV-1a
+  return (MYC_SEED = x || 1);
+}
+const mycHumid = () => { const d = new Date(), hr = d.getHours() + d.getMinutes() / 60; return +(1 + .14 * Math.cos((hr - 5) / 24 * 2 * Math.PI)).toFixed(2); };   // 1.14 at 5 am, 0.86 at 5 pm
+/* the knobs, as the lab shows them */
+const MYC_DEFAULTS = () => ({ humid: mycHumid(), angle: 72, unit: 34, avoid: 5, fuse: 35, entries: 2, patches: 3, speed: 1 });
+const MYC_KNOBS = [
+  ['humid', 'Humidity', .6, 1.4, .01, v => v.toFixed(2) + '×'],
+  ['angle', 'Branch angle', 20, 120, 1, v => v + '°'],
+  ['unit', 'Growth unit', 8, 80, 1, v => v + '\u00a0px'],   // hypha grown per branch
+  ['avoid', 'Self-avoidance', 0, 20, 1, v => String(v)],
+  ['fuse', 'Fusion chance', 0, 100, 1, v => v + '%'],
+  ['entries', 'Entry points', 1, 6, 1, v => String(v)],
+  ['patches', 'Nutrient patches', 0, 8, 1, v => String(v)],
+  ['speed', 'Speed', 1, 16, 1, v => v + '×']];
+
+/* the colony itself: pure simulation, no drawing. dim: rectangles (the text) where hyphae are drawn faint */
+function mycColony(W, H, seed, P, dim = [], zones = null, box = null, most = 12000) {
+  let x = seed >>> 0 || 1; const rand = () => (x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const gauss = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const CELL = 5, gw = Math.ceil(W / CELL) + 1, gh = Math.ceil(H / CELL) + 1;
+  const C = { W, H, tips: [], segs: [], len: 0, steps: 0, done: false, maxLen: Math.min(W * H * .09, most),   // larger areas get an airier colony (each place sets its own most)
+    count: new Uint8Array(gw * gh), owner: new Int32Array(gw * gh).fill(-1), when: new Int32Array(gw * gh), nextId: 0 };
+  const m = Math.min(W, H);
+  const fb = box || { x0: .12, x1: .88, y0: .12, y1: .88 };   // where the nutrient patches may lie (fractions of the area)
+  const food = Array.from({ length: P.patches }, () => ({ x: W * (fb.x0 + rand() * (fb.x1 - fb.x0)), y: H * (fb.y0 + rand() * (fb.y1 - fb.y0)), r: m * (.16 + rand() * .18) }));
+  const onFood = (px, py) => food.some(f => (px - f.x) ** 2 + (py - f.y) ** 2 < f.r * f.r);
+  /* how strongly to draw at a point: a quarter right on the words, rising in steps to full strength ~26 px away */
+  const dimAt = (px, py) => {
+    let d = 1e9;
+    for (const b of dim) { const dx = Math.max(b.x - px, 0, px - b.x - b.w), dy = Math.max(b.y - py, 0, py - b.y - b.h); d = Math.min(d, Math.hypot(dx, dy)); if (!d) break; }
+    if (d >= MYC_FADE) return 1;
+    const k = d / MYC_FADE, f = MYC_DIM + (1 - MYC_DIM) * k * k * (3 - 2 * k);   // smoothstep
+    return MYC_LEVELS.reduce((a, l) => Math.abs(l - f) < Math.abs(a - f) ? l : a);   // a few steps, so drawing can batch them
+  };
+  const out = (px, py) => px < .5 || py < .5 || px > W - .5 || py > H - .5;
+  const cellAt = (px, py) => { const cx = Math.floor(px / CELL), cy = Math.floor(py / CELL); return cx < 0 || cy < 0 || cx >= gw || cy >= gh ? -1 : cy * gw + cx; };
+  const density = (px, py, id) => { const c = cellAt(px, py); return c < 0 ? 0 : C.owner[c] === id ? 0 : C.count[c]; };
+  const tip = (px, py, a, order, parent) => C.tips.push({ id: C.nextId++, x: px, y: py, a, order, age: 0, since: 0, side: rand() < .5 ? 1 : -1, trail: [[px, py]], parent, alive: true });
+  /* entry points on the edges, only along the given stretches (edge t/r/b/l, from, to as fractions), weighted by
+     their length; tips head inwards, a little fanned out */
+  const Z = (zones || [['t', 0, 1], ['r', 0, 1], ['b', 0, 1], ['l', 0, 1]]).map(([e, f, t]) => ({ e, f, t, n: (e === 't' || e === 'b' ? W : H) * (t - f) }));
+  const zsum = Z.reduce((a, z) => a + z.n, 0);
+  for (let i = 0; i < P.entries; i++) {
+    let pick = rand() * zsum, z = Z[0]; for (const zz of Z) { if (pick < zz.n) { z = zz; break; } pick -= zz.n; }
+    const along = z.f + (z.t - z.f) * (.06 + rand() * .88);
+    const [px, py, a] = z.e === 't' ? [W * along, 1, Math.PI / 2] : z.e === 'r' ? [W - 1, H * along, Math.PI] : z.e === 'b' ? [W * along, H - 1, -Math.PI / 2] : [1, H * along, 0];
+    tip(px, py, a + gauss() * .35, 0, -1);
+    if (rand() < .5) tip(px, py, a + gauss() * .6, 0, -1);
+  }
+  const ang = P.angle * Math.PI / 180, avoid = P.avoid / 100, fuse = P.fuse / 100;
+  C.step = () => {
+    if (C.done) return [];
+    const segs = [], born = [];
+    C.steps++;
+    for (const t of C.tips) {
+      if (!t.alive) continue;
+      t.age++;
+      const fill = C.len / C.maxLen;   // how grown the colony is; near the end, tips stall one by one
+      if (fill > .8 && rand() < (fill - .8) * .04) { t.alive = false; continue; }
+      const food = onFood(t.x, t.y);
+      const sd = 7, sl = density(t.x + Math.cos(t.a - .45) * sd, t.y + Math.sin(t.a - .45) * sd, t.id), sr = density(t.x + Math.cos(t.a + .45) * sd, t.y + Math.sin(t.a + .45) * sd, t.id);
+      t.a += gauss() * .07 + Math.max(-.14, Math.min(.14, (sl - sr) * avoid));
+      const v = .62 * P.humid * Math.pow(.72, t.order) * (t.parent === -1 ? 1 : Math.min(1, .3 + t.age / 40)) * (food ? .75 : 1.2);   // germ tubes go at once; branches start slowly
+      let nx = t.x + Math.cos(t.a) * v, ny = t.y + Math.sin(t.a) * v;
+      if (out(nx, ny)) {   // the card's edge: most tips turn back along it, some stop there (small cards would empty out otherwise)
+        if (t.age < 20 || rand() < .35) { t.alive = false; continue; }
+        t.a += (rand() < .5 ? 1 : -1) * (1.2 + rand() * .8); nx = t.x + Math.cos(t.a) * v; ny = t.y + Math.sin(t.a) * v;
+        if (out(nx, ny)) { t.alive = false; continue; }
+      }
+      const c = cellAt(nx, ny);
+      if (c >= 0 && C.owner[c] !== -1 && C.owner[c] !== t.id && C.owner[c] !== t.parent) {
+        if (C.steps - C.when[c] > 60 && C.steps > 160 && rand() < fuse) { segs.push([t.x, t.y, nx, ny, t.order, dimAt(nx, ny)]); t.alive = false; continue; }   // anastomosis
+        if (C.count[c] > 3 && rand() < .25) { t.alive = false; continue; }   // too crowded: the tip stalls
+      }
+      segs.push([t.x, t.y, nx, ny, t.order, dimAt((t.x + nx) / 2, (t.y + ny) / 2)]);
+      C.len += v; t.x = nx; t.y = ny; t.since += v;
+      if (c >= 0) { if (C.count[c] < 255) C.count[c]++; C.owner[c] = t.id; C.when[c] = C.steps; }
+      t.trail.push([nx, ny]); if (t.trail.length > 14) t.trail.shift();
+      const unit = (food ? P.unit * .42 : P.unit) / P.humid * (.7 + rand() * .6);
+      const room = C.tips.length + born.length < 480 && rand() > Math.max(0, C.len / C.maxLen - .6) * 2.5;   // branching thins out as the colony matures
+      if (room && t.order < 4 && t.since > unit) {   // a lateral branch just behind the tip, alternating sides
+        const [bx, by] = t.trail[Math.max(0, t.trail.length - 9)];
+        born.push([bx, by, t.a + t.side * (ang + gauss() * .22), t.order + 1, t.id]);
+        t.side = -t.side; t.since = 0;
+      } else if (room && t.age > 30 && rand() < .0016) {   // an apical split: operating hypha (wide) and exploratory (narrow)
+        born.push([t.x, t.y, t.a - (ang * .42 + gauss() * .1), t.order, t.id]); t.a += ang * .15 + gauss() * .06;
+      }
+    }
+    for (const b of born) tip(...b);
+    if (!C.tips.some(t => t.alive) || C.len >= C.maxLen * 1.5) C.done = true;
+    if (C.tips.length > 700) C.tips = C.tips.filter(t => t.alive);
+    for (const sg of segs) C.segs.push(sg);
+    return segs;
+  };
+  C.dimAt = dimAt;
+  return C;
+}
+
+/* drawing a colony on two canvases (hyphae, and the growing tips), in the theme's ink */
+const mycInk = () => getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#e6e4dc';
+const mycRgba = (hex, a) => { const n = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+const MYC_STYLE = [[1, .26], [.8, .2], [.66, .16], [.56, .13], [.48, .1]];
+const MYC_DIM = .25, MYC_FADE = 26, MYC_LEVELS = [.25, .4, .55, .7, .85, 1];   // on the words; fade distance; the steps in between
+function mycSize(cv, W, H) { const d = Math.min(2, devicePixelRatio || 1); cv.width = W * d; cv.height = H * d; cv.getContext('2d').setTransform(d, 0, 0, d, 0, 0); }
+function mycDraw(cv, segs) {
+  const ctx = cv.getContext('2d'), col = mycInk();
+  ctx.lineCap = 'round';
+  for (const lv of MYC_LEVELS) for (let o = 0; o < MYC_STYLE.length; o++) {
+    ctx.beginPath(); let any = false;
+    for (const s of segs) if (s[4] === o && s[5] === lv) { ctx.moveTo(s[0], s[1]); ctx.lineTo(s[2], s[3]); any = true; }
+    if (!any) continue;
+    ctx.lineWidth = MYC_STYLE[o][0]; ctx.strokeStyle = mycRgba(col, MYC_STYLE[o][1] * lv); ctx.stroke();
+  }
+}
+function mycTips(cv, C) {
+  const ctx = cv.getContext('2d'), col = mycInk();
+  ctx.clearRect(0, 0, C.W, C.H);
+  if (C.done) return;
+  for (const t of C.tips) if (t.alive) {
+    const k = C.dimAt(t.x, t.y);
+    ctx.fillStyle = mycRgba(col, .1 * k); ctx.beginPath(); ctx.arc(t.x, t.y, 2.6, 0, 7); ctx.fill();
+    ctx.fillStyle = mycRgba(col, .6 * k); ctx.beginPath(); ctx.arc(t.x, t.y, .9, 0, 7); ctx.fill();
+  }
+}
+function mycCords(cv, C) {   // once growth stops, the oldest main hyphae thicken a little
+  const ctx = cv.getContext('2d'), col = mycInk();
+  for (const lv of MYC_LEVELS) {
+    ctx.beginPath(); for (const s of C.segs) if (s[4] === 0 && s[5] === lv) { ctx.moveTo(s[0], s[1]); ctx.lineTo(s[2], s[3]); }
+    ctx.lineWidth = 1.6; ctx.strokeStyle = mycRgba(col, .08 * lv); ctx.stroke();
+  }
+}
+function mycRedraw(base, tips, C) { base.getContext('2d').clearRect(0, 0, C.W, C.H); mycDraw(base, C.segs); if (C.done) mycCords(base, C); mycTips(tips, C); }
+/* grow a colony on two canvases: animated while `run()` says so, or at once */
+function mycGrower(base, tips, C, P, run) {
+  let raf = 0, last = 0, owe = 0;
+  const frame = now => {
+    raf = 0; if (!base.isConnected || C.done || !run()) { last = 0; return; }
+    /* time, not frames, sets the pace: 15 steps a second at speed 1, on any screen (catching up at most a few steps) */
+    owe += last ? Math.min(6, (now - last) / (1000 / 15)) * P.speed : P.speed / 4; last = now;
+    const segs = []; for (; owe >= 1 && !C.done; owe--) segs.push(...C.step());
+    mycDraw(base, segs); mycTips(tips, C);
+    if (C.done) { mycCords(base, C); mycTips(tips, C); return; }
+    raf = requestAnimationFrame(frame);
+  };
+  return { go: () => { if (!raf && !C.done) { last = 0; raf = requestAnimationFrame(frame); } }, stop: () => { cancelAnimationFrame(raf); raf = 0; },
+    finish: () => { while (!C.done) C.step(); mycRedraw(base, tips, C); } };
+}
+
+/* grow a colony on any element (the /why card, the Mycel section on /why). o.zones: the edge stretches it enters
+   from; o.food: where its nutrient patches lie; o.dim: the text it grows faintly behind; o.quiet: parts of the host
+   (text, form fields) where a resting pointer doesn't count towards the easter egg */
+function mycelium(card, o = {}) {
+  const base = h('canvas.wc-myc', { 'aria-hidden': 'true' }), tipsCv = h('canvas.wc-myc', { 'aria-hidden': 'true' });
+  card.prepend(base, tipsCv);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let C = null, grow = null, visible = false, W = 0, H = 0;
+  const state = card._myc = { seed: myceliumSeed(), P: { ...MYC_DEFAULTS(), ...o.P } };   // o.P: this place's own defaults
+  const grow0 = (fast = 0) => {
+    grow?.stop();
+    const r = card.getBoundingClientRect(); W = Math.round(r.width); H = Math.round(r.height);
+    mycSize(base, W, H); mycSize(tipsCv, W, H);
+    /* where the words are: each line of text as the browser lays it out (not the whole block, which runs the full
+       width), and fields and buttons as their boxes */
+    const dim = [];
+    for (const e of o.dim ? card.querySelectorAll(o.dim) : []) {
+      let rects;
+      if (e.matches('input, textarea, select, button, .btn')) rects = [e.getBoundingClientRect()];
+      else { const rg = document.createRange(); rg.selectNodeContents(e); rects = [...rg.getClientRects()]; }
+      for (const b of rects) if (b.width > 1 && b.height > 1) dim.push({ x: b.left - r.left - 2, y: b.top - r.top - 1, w: b.width + 4, h: b.height + 2 });
+    }
+    C = state.C = mycColony(W, H, state.seed, state.P, dim, o.zones, o.food, o.most);
+    grow = mycGrower(base, tipsCv, C, state.P, () => visible && card.isConnected);
+    while (!C.done && C.steps < fast) C.step();
+    if (still) grow.finish(); else { mycRedraw(base, tipsCv, C); grow.go(); }
+  };
+  state.regrow = (seed, P) => { state.seed = seed; state.P = { ...P }; grow0(); };
+  grow0();
+  const io = new IntersectionObserver(es => { visible = es[0].isIntersecting; if (!card.isConnected) return io.disconnect(); if (visible) grow.go(); });
+  io.observe(card);
+  new MutationObserver((m, mo) => { if (!card.isConnected) return mo.disconnect(); mycRedraw(base, tipsCv, C); })   // the other theme: redraw in its ink
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  let rz = 0;
+  new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => {
+    if (!card.isConnected) return;
+    const r = card.getBoundingClientRect();
+    if (Math.abs(r.width - W) > 2 || Math.abs(r.height - H) > 2) grow0(C.steps);   // the same colony, regrown at once to where it was
+  }, 250); }).observe(card);
+
+  /* the easter egg: a pointer resting on the card for six seconds opens the lab; on touch screens, a spore appears
+     in the card's corner once the card has sat still in view for a while */
+  let dwell = 0, on = false;
+  const start = () => { clearTimeout(dwell); dwell = setTimeout(() => card.isConnected && mycLab(card), 6000); };
+  card.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    const ok = !(o.quiet && e.target.closest(o.quiet));   // over the text or a field: not resting on the mycelium
+    if (ok && !on) { on = true; start(); } else if (!ok && on) { on = false; clearTimeout(dwell); }
+  });
+  card.addEventListener('pointerleave', () => { on = false; clearTimeout(dwell); });
+  card.addEventListener('pointerdown', () => { on = false; clearTimeout(dwell); });
+  card.addEventListener('keydown', () => { on = false; clearTimeout(dwell); });
+  if (matchMedia('(hover: none)').matches) {
+    const spore = h('button.wc-spore', { type: 'button', 'aria-label': 'Something is growing here', title: 'Something is growing here',
+      onclick: e => { e.preventDefault(); e.stopPropagation(); mycLab(card); } });
+    let idle = 0, seen = false;
+    const arm = () => { clearTimeout(idle); if (seen && !spore.isConnected) idle = setTimeout(() => card.isConnected && seen && card.append(spore), 12000); };
+    addEventListener('scroll', arm, { passive: true });
+    new IntersectionObserver(es => { seen = es[0].isIntersecting; seen ? arm() : clearTimeout(idle); }).observe(card);
+  }
+}
+
+/* the Mycelium lab: this visit's seed and the simulator's controls, with a colony to try them on.
+   Wide screens: the colony and how it grows on the left, the controls in a column on the right. Narrow: stacked. */
+const MYC_GROUPS = [['Growth', ['speed', 'humid']], ['Form', ['angle', 'unit', 'avoid', 'fuse']], ['Place', ['entries', 'patches']]];
+function mycLab(card) {
+  if (!$('#modal').hidden) return;
+  const st = card._myc; if (!st) return;
+  let seed = st.seed, P = { ...st.P };
+  const base = h('canvas.lab-cv'), tipsCv = h('canvas.lab-cv'), stage = h('div.lab-stage', base, tipsCv);
+  const seedIn = h('input.lab-seed', { type: 'text', inputMode: 'numeric', value: String(seed), 'aria-label': 'Seed', spellcheck: false });
+  let C = null, grow = null;
+  const run = () => {
+    grow?.stop();
+    const W = Math.round(stage.clientWidth) || 560, H = Math.round(stage.clientHeight) || Math.round(W * .62);
+    mycSize(base, W, H); mycSize(tipsCv, W, H);
+    C = mycColony(W, H, seed, P, []); grow = mycGrower(base, tipsCv, C, P, () => stage.isConnected);
+    mycRedraw(base, tipsCv, C);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) grow.finish(); else grow.go();
+  };
+  let t = 0; const soon = () => { clearTimeout(t); t = setTimeout(run, 120); };
+  const knob = {};
+  for (const [k, label, min, max, stp, fmt] of MYC_KNOBS) {
+    const out = h('output', fmt(P[k]));
+    const inp = h('input', { type: 'range', min, max, step: stp, value: P[k], 'aria-label': label,
+      oninput: () => { P[k] = +inp.value; out.textContent = fmt(P[k]); if (k !== 'speed') soon(); } });
+    knob[k] = { el: h('label.lab-k', h('span.lab-kl', h('span', label), out), inp), inp, out, fmt };
+  }
+  const setSeed = v => { seed = (Number(v) >>> 0) || 1; seedIn.value = String(seed); run(); };
+  seedIn.onchange = () => setSeed(seedIn.value.replace(/\D/g, ''));
+  const defaults = () => { P = MYC_DEFAULTS(); for (const k in knob) { knob[k].inp.value = P[k]; knob[k].out.textContent = knob[k].fmt(P[k]); } run(); };
+  const group = (title, ...kids) => h('section.lab-g' + (kids.flat().length === 2 ? '.pair' : ''), h('h3', title), ...kids);   // two controls: side by side on wide screens
+  openModal(h('div.lab',
+    h('header.lab-hd', h('p.eyebrow', 'You found it'), h('h2', 'Mycelium lab'),
+      h('p.lab-intro', 'The colony you were resting on grew from this seed: a random number mixed with what your browser knows about this visit (local time, time zone, language, screen). Nothing of it left your browser. The same seed with the same settings always grows the same colony.')),
+    h('div.lab-body',
+      h('div.lab-view', stage,
+        h('p.lab-note', 'It grows only at the tips, which steer away from mycelium they sense ahead of them (the Neighbour-Sensing model). After each growth unit of hypha a branch forms behind the tip, at the branch angle; branches start slowly and stay thinner. On nutrient patches it branches densely, between them it explores. Older hyphae fuse with tips that meet them. Humidity follows your clock: damp before dawn, dry in the afternoon.')),
+      h('div.lab-ctl',
+        group('Seed', h('div.lab-seedrow', seedIn,
+          h('button.btn', { type: 'button', onclick: () => setSeed(crypto.getRandomValues(new Uint32Array(1))[0]) }, 'New'),
+          h('button.btn', { type: 'button', onclick: run }, 'Regrow'))),
+        MYC_GROUPS.map(([title, keys]) => group(title, keys.map(k => knob[k].el))),
+        h('div.lab-act',
+          h('button.btn.solid', { type: 'button', onclick: () => { st.regrow(seed, P); closeModal(); } }, 'Grow it there'),
+          h('button.btn', { type: 'button', onclick: defaults }, 'Defaults'))))));
+  $('#modal .sheet').classList.add('sheet-lab');
+  requestAnimationFrame(run);
+}
+
+/* the line under the tagline: the site's own text, or the deal in two or three sentences */
+const introText = st => st.intro?.trim() || ['Everything I’ve released streams here, free and in full. No account, no ads, no algorithm picking what you hear next.',
+  shopOn() && 'If something stays with you, buy the download and it’s yours.', modOn('superfan') && 'Superfans get the unreleased tracks.'].filter(Boolean).join(' ');
+
+/* The page that says why the site exists: the deal for listeners, the toolbox behind it, and Mycel. Each part of the
+   toolbox comes with a screenshot (demo data) that slides in as it scrolls into view; parts whose module is off are left out. */
+function viewWhy() {
+  const st = S.site.settings, invite = st.mycel_invite === 'on';
+  document.title = 'Why this page exists – ' + st.artist;
+  /* screenshots are taken at 2x and shown at half size, so they stay sharp on high-resolution screens. Each comes in a
+     dark and a light version; CSS shows the one for the current theme, and a hidden lazy image is never downloaded. */
+  const shot = (name, alt, w, ht) => h('figure.shot', ['', '-light'].map(v => h('img.sh' + (v ? '-l' : '-d'),
+    { src: `/static/why/${name}${v}.jpg`, alt, width: w / 2, height: ht / 2, loading: 'lazy', decoding: 'async' })));
+  let n = 0;
+  const row = (title, body, img) => h('section.w-row' + (n % 2 ? '.flip' : ''), h('div.w-txt.rv-t', h('p.eyebrow', String(++n).padStart(2, '0')), h('h3', title), ...[body].flat().map(t => h('p', t))),
+    img && h('div.w-img.rv' + (n % 2 ? '' : '.from-l'), img));
+  const deal = [
+    row('Free and in full', 'Every release, every track, as often as you like. No account and no ads. Nobody but me sees what you play.', shot('listen', 'A release with its tracks, Play, Buy and prices', 1448, 986)),
+    shopOn() && row('Buy it, own it', ['MP3 or lossless: FLAC, WAV or AIFF. The file is yours, and it doesn’t disappear when a licence runs out or a platform changes its mind.',
+      'The money comes straight to me, and you can pay more than the price if you want to.'], shot('buy', 'The buy dialog: release or single track, format, your price', 1040, 1372)),
+    modOn('superfan') && row('Hear it first', 'There’s a superfan pass: twelve months of the music that isn’t out yet, streaming here before anyone else hears it. With a chat with me and the other superfans.',
+      shot('fans', 'A superfan playlist of sketches, with the superfan chat below', 1488, 1656))];
+  n = 0;
+  const tools = [
+    row('Private links', 'One link per person: a label, a DJ, my mastering engineer, a friend. Each one can run out on a date and allow downloads or not. It works while the release is still private.', shot('links', 'Private links, each with a role, colour, download switch and end date', 1440, 766)),
+    row('Control over every release', 'Public, unlisted, private, superfans only, or a teaser with no music yet. Streaming and downloads are set separately, and the page says who can hear what. The people I share with vote in, maybe or out on each track.', shot('access', 'An unreleased EP: who sees it, votes and notes per track', 1504, 1324)),
+    row('Who listened, and how far', 'Every play through a private link shows up: who it was, which track, and whether they made it to the end.', shot('stats', 'Plays per track and each play by link', 1440, 895)),
+    modOn('promo') && row('Promo pool', 'DJs, radio and press apply here and I approve them. Approved contacts get new music early, with downloads, and leave feedback pinned to the second.', shot('promo', 'Promo pool contacts, two waiting for approval', 1448, 805)),
+    modOn('team') && row('Team and roles', 'My label, agent, management and mastering engineer get their own sign-in. Each role decides what they can hear, download, share or see.', shot('roles', 'Roles and what each may do', 1170, 456)),
+    row('Mailing list', 'Double opt-in, so the addresses are real. And they’re mine, not a platform’s: export them whenever I want.', shot('list', 'Mailing list subscribers', 1448, 806))];
+  const f = { name: h('input', { type: 'text', autocomplete: 'name', required: true, placeholder: 'Name or artist name' }), email: h('input', { type: 'email', autocomplete: 'email', required: true, placeholder: 'you@example.com' }),
+    link: h('input', { type: 'url', placeholder: 'https://… Bandcamp, SoundCloud, your site' }), note: h('textarea', { rows: 3, placeholder: 'A few words about your music and what you’d need' }) };
+  const hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
+  let panel = null;
+  const form = invite && h('form.w-form', { onsubmit: async e => {
+    e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
+    try {
+      await api('mycel', { name: f.name.value, email: f.email.value, link: f.link.value, note: f.note.value, website: hp.value, ts: await hc.token() });
+      form.replaceWith(h('div.w-done', h('p', 'Thank you. We’ll get back to you by email.')));
+    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
+  } },
+    h('div.two', h('label.f', h('span', 'Name'), f.name), h('label.f', h('span', 'Email'), f.email)), h('label.f', h('span', 'Your music'), f.link), h('label.f', h('span', 'Note'), f.note), hp,
+    h('p.consent', 'We keep these details to answer you about Mycel, nothing else. ', h('a', { href: '/legal#privacy' }, 'Privacy')), hc.el, h('button.btn.solid', { type: 'submit' }, 'Send'), msg);
+  $('#app').replaceChildren(h('div.why',
+    h('header.wrap.w-hero', h('p.eyebrow', 'Why this page exists'), h('div.w-hero-g', h('h1.rv-t', 'A stream pays almost nothing. So here, it’s free.'), h('div.w-hero-r',
+      h('p.w-lead.rv-t', 'On Spotify, Apple Music, YouTube, Amazon or Deezer, a stream pays an artist a fraction of a cent. Spotify doesn’t pay at all for a track with fewer than 1,000 streams a year. For music like mine that’s close enough to nothing that I’d rather just give it to you.'),
+      h('div.actions', h('a.btn.solid', { href: '/' }, I('play'), 'Start listening'), h('a.btn', { href: '#mycel' }, 'Want a page like this?'))))),
+    h('div.wrap.w-part', h('h2.w-h', 'The deal'), deal.filter(Boolean)),
+    h('div.wrap.w-quote.rv-t', h('p', 'None of this depends on a platform. If a service shuts down tomorrow, this page is still here, and so is everything on it.')),
+    h('div.wrap.w-part', h('h2.w-h', 'The toolbox behind it'), h('p.w-sub', 'From the outside it’s a player and a shop. Behind it is everything I used to need five services for.'), tools.filter(Boolean)),
+    h('section.wrap.w-mycel', { id: 'mycel' }, panel = h('div.w-mycel-in',
+      h('p.eyebrow', 'Mycel'), h('h2', invite ? 'Want a page like this?' : 'This page runs on Mycel'),
+      h('p', invite ? 'This site started as mine, and then other artists asked for one. So we’re turning it into Mycel, named after mycelium: lots of separate roots, one network underneath. Every artist runs their own copy, with their own music, buyers and mailing list, and no platform in the middle.'
+        : 'Mycel is named after mycelium: lots of separate roots, one network underneath. Every artist runs their own copy, with their own music, buyers and mailing list, and no platform in the middle.'),
+      h('p', 'You keep full control of the costs. They depend on where it’s hosted, how much music you store and how many people listen. For most artists it’s somewhere between about €1 a month (just the domain) and €10 a month for a big catalogue with lots of listeners.'),
+      invite ? [h('p', 'We’re starting with a few artists now. If you want a page like this, tell us about your music.'), form] : h('a.btn', { href: MYCEL_URL }, 'Find out about Mycel →')))));
+  /* the same mycelium as on the home page's card, here growing in from the right, beside the text and the form
+     (resting the pointer on it, not on the text or the fields, opens the lab) */
+  setTimeout(() => panel?.isConnected && mycelium(panel, { zones: [['r', 0, 1], ['t', .55, 1], ['b', .55, 1]], food: { x0: .6, x1: .92, y0: .1, y1: .9 }, P: { entries: 3 }, most: 30000,
+    dim: '.w-mycel-in > p, .w-mycel-in > h2, .w-form label > span, .w-form input, .w-form textarea, .w-form button, .w-form .consent, .w-done p, .w-mycel-in > .btn', quiet: 'p, h2, form, .w-done, a, button, input, textarea, select, label' }));
+  /* slide in as they scroll into view; with reduced motion the CSS shows everything at once */
+  const io = 'IntersectionObserver' in window && new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -12% 0px' });
+  document.querySelectorAll('.why .rv, .why .rv-t').forEach(el => io ? io.observe(el) : el.classList.add('in'));
+}
+
+/* ------------------------------------------------------------ playlist page */
+
+const metaLine = p => [p.kind === 'release' ? 'Release' : 'Playlist', p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
+const keyOf = slug => { const k = new URLSearchParams(location.search).get('k'); const ks = store.get('keys', {}); if (k) { ks[slug] = k; store.set('keys', ks); } return ks[slug]; };
+const qsOf = slug => { const q = new URLSearchParams(); const k = keyOf(slug), g = store.get('grants', {})[slug]; if (k) { q.set('k', k); q.set('d', devId()); } if (g) q.set('g', g); return q; };
+const ctxOf = p => ({ title: p.title, artist: p.artist, cover: p.cover, id: p.id, slug: p.slug, href: '/p/' + p.slug + (keyOf(p.slug) ? '?k=' + keyOf(p.slug) : ''), chapters: chaptersOf(p) });
+/* the stream names the playlist it plays from (and the private link, if any) so the server can check access */
+function streamUrl(t) { const slug = Q.ctx?.slug, q = slug ? qsOf(slug) : new URLSearchParams(); if (slug) q.set('p', slug); q.delete('d'); const qs = q.toString(); return '/media/s/' + t.id + (qs ? '?' + qs : ''); }
+/* a random id for this browser, sent only together with a private link, so the sender can see on how many devices it is open */
+const devId = () => { let d = store.get('dev', ''); if (!d) { d = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); store.set('dev', d); } return d; };
+const curFmt = () => store.get('fmt', 'flac');
+function dlUrl(p, t) { const q = qsOf(p.slug), f = curFmt(); q.set('p', p.slug); q.set('fmt', t ? (t.formats.includes(f) ? f : 'mp3') : (f === 'mp3' ? 'mp3' : 'flac')); return (t ? '/dl/' + t.id : '/dl/zip') + '?' + q; }
+const FMT = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3 320' };
+const isOrig = (t, f) => ({ aif: 'aiff', wave: 'wav' }[t.ext] || t.ext) === f;
+
+/* a replaced track is flagged for three weeks, so listeners see what changed (not on the first upload) */
+const isNew = t => t.audio_at && t.audio_at - (t.created || t.audio_at) > 3600 && Date.now() / 1000 - t.audio_at < 21 * 86400;
+/* "(Name Remix)" after the title when a remixer is set and the title does not already name them */
+const rmx = t => t.remixer && !(t.title || '').toLowerCase().includes(t.remixer.toLowerCase()) ? `(${t.remixer} Remix)` : '';
+function trackRow(t, i, p, ctx, o = {}) {
+  const sub = [t.artist && t.artist !== p.artist ? t.artist : '', t.bpm && t.bpm + ' BPM', t.key].filter(Boolean).join(' · ');
+  const off = t.status !== 'ready', why = off && (S.site.admin ? t.status : 'not streamable');   // no audio on the site (yet)
+  if (o.brief) return h('div.row' + (off ? '.off' : ''), { 'data-tid': t.id, onclick: e => { if (!e.target.closest('button,a')) playTrack(p.tracks, t, ctx); } },
+    h('span.n', String(i + 1).padStart(2, '0')),
+    h('span.tt', h('b', t.title, rmx(t) && h('span.rmx', ' ' + rmx(t))), (why || o.sub) && h('i', [why, o.sub].filter(Boolean).join(' · '))),
+    h('span.d', t.duration ? fmtTime(t.duration) : ''),
+    h('span.ops', p.shop?.tracks[t.id] && h('button.btn.sm.buy-t', { title: 'Buy this track', onclick: () => openBuy(p, t) }, eur(p.shop.tracks[t.id].mp3)),
+      h('button.ic', { title: 'Details', onclick: () => openTrack(t, p) }, I('more'))));
+  return h('div.row' + (off ? '.off' : ''), { 'data-tid': t.id, onclick: e => { if (!e.target.closest('button,a,.grip,input,label')) playTrack(p.tracks, t, ctx); } },
+    (o.edit || o.own) && h('span.grip', { title: 'Drag to reorder' }, I('grip')),
+    h('span.n', String(i + 1).padStart(2, '0')),
+    h('span.tt', h('b', t.title, rmx(t) && h('span.rmx', ' ' + rmx(t)), t.stage && h('span.tag' + (/pre|idea|sketch|wip|demo/i.test(t.stage) ? '.hot' : ''), t.stage),
+      T.slug === p.slug && T.team && h('span.tag.vt', { 'data-tid': t.id, hidden: !tally(t.id) }, tally(t.id))),
+      t.notes && h('i.note', ...linkify(t.notes)),   // track notes: on every playlist, for everyone
+      (sub || isNew(t) || why) && h('i', [why, sub, isNew(t) && `new version ${fmtDate(new Date(t.audio_at * 1000).toISOString())}`].filter(Boolean).join(' · '))),
+    h('span.d', t.duration ? fmtTime(t.duration) : ''),
+    h('span.ops',
+      !o.edit && modOn('chat') && T.slug === p.slug && (T.team || S.site.admin) && exIc(p, 'chat', 'button.ic.chat-b', { title: 'Team chat about this track', onclick: () => openThread(p, t) },
+        I('note'), h('small.chat-n-c', { 'data-tid': t.id }, String(T.msgs.filter(m => m.track_id === t.id).length || ''))),
+      !o.edit && p.shop?.tracks[t.id] && h('button.btn.sm.buy-t', { title: 'Buy this track', onclick: () => openBuy(p, t) }, eur(p.shop.tracks[t.id].mp3)),
+      !o.edit && S.site.admin && !p.teaser && exIc(p, 'move', 'button.ic', { title: 'Move or copy to another release or playlist', onclick: () => moveCopy(t, p) }, I('plus')),
+      !o.edit && p.member?.rights.playlists && !o.own && exIc(p, 'add', 'button.ic', { title: 'Add to one of your playlists', onclick: () => addToList(t) }, I('plus')),
+      o.own && h('button.ic', { title: 'Take it out of this playlist', onclick: async () => { try { await api('team/playlist/' + p.id, { remove: t.id }); toast(`Took out “${t.title}”`); route(); } catch (e) { toast(e.message); } } }, I('minus')),
+      !p.teaser && (S.site.admin || p.member?.rights.share) && exIc(p, o.edit ? '' : 'share', 'button.ic', { title: 'Share this track — a private link to just this track', onclick: () => shareTrack(t, p) }, I('share')),
+      h('button.ic', { title: 'Details', onclick: () => openTrack(t, p) }, I(o.edit ? 'edit' : 'more')),
+      p.can_download && !o.edit && t.status === 'ready' && exIc(p, p.download === 'free' ? '' : 'download', 'a.ic', { href: dlUrl(p, t), title: 'Download', onclick: e => { e.currentTarget.href = dlUrl(p, t); } }, I('down')),
+      o.edit && h('button.ic', { title: 'Remove from playlist', onclick: o.remove }, I('close'))));
+}
+
+function sortable(list, done) {
+  let drag = null;
+  list.addEventListener('pointerdown', e => {
+    const g = e.target.closest('.grip'); if (!g) return;
+    drag = g.closest('.row'); drag.classList.add('dragging'); e.preventDefault();
+    try { list.setPointerCapture(e.pointerId); } catch {}  // capture on the list: the row itself is re-inserted while dragging, which would drop it
+  });
+  list.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const rows = [...list.querySelectorAll('.row')].filter(r => r !== drag);
+    const next = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    if (next) { if (next !== drag.nextElementSibling) list.insertBefore(drag, next); } else if (list.lastElementChild !== drag) list.append(drag);
+  });
+  const end = () => { if (!drag) return; drag.classList.remove('dragging'); drag = null; done([...list.querySelectorAll('.row')].map(r => r.dataset.tid)); };
+  list.addEventListener('pointerup', end); list.addEventListener('pointercancel', end); list.addEventListener('lostpointercapture', end);
+}
+
+/* Covers: the browser makes a 1400px and a 480px JPEG and stores both, then links them. */
+async function jpeg(file, max) {
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error('Can’t read this image here — use JPG, PNG or WebP (not TIFF)'); });
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = h('canvas', { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
+  const g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  // JPEG has no transparency (see-through parts would turn black). For a logo on a transparent background, put it on
+  // paper: light paper under a dark logo, dark under a light one, so it reads in both site themes.
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  let clear = 0, lum = 0, solid = 0;
+  for (let i = 0; i < px.length; i += 16) {
+    if (px[i + 3] < 250) clear++;
+    if (px[i + 3] > 128) { solid++; lum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]; }
+  }
+  if (clear > px.length / 16 * 0.02) {
+    const side = Math.min(max, Math.round(Math.max(c.width, c.height) * 1.3));   // square, with a margin round the logo
+    const out = h('canvas', { width: side, height: side }), o = out.getContext('2d');
+    o.fillStyle = solid && lum / solid > 140 ? '#121311' : '#e9e8e0';   // the site's dark / light background
+    o.fillRect(0, 0, side, side);
+    const f = side / 1.3 / Math.max(c.width, c.height), w = c.width * f, hh = c.height * f;
+    o.drawImage(c, (side - w) / 2, (side - hh) / 2, w, hh);
+    return new Promise(r => out.toBlob(r, 'image/jpeg', 0.9));
+  }
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
+}
+async function uploadCover(kind, id, file) {
+  const name = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'[b & 63]).join('');
+  for (const [suffix, px] of [['', 1400], ['_s', 480]]) {
+    const r = await fetch(`/api/admin/img/${name}${suffix}.jpg`, { method: 'PUT', headers: { 'X-Site': '1' }, body: await jpeg(file, px) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Upload failed');
+  }
+  return (await api('admin/cover', { kind, id, name })).cover;
+}
+function pickImage(url, after) {
+  const [kind, id] = url.split('/').slice(-2);
+  const i = h('input', { type: 'file', accept: 'image/*' });
+  i.onchange = async () => {
+    toast('Uploading image…');
+    try { after(await uploadCover(kind, id, i.files[0])); } catch (e) { toast(e.message); }
+  };
+  i.click();
+}
+/* Bulk covers: drop many images, each is matched to a release by its file name (cat. no., title or page name); check, then upload. */
+const norm = x => String(x || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+function guessRelease(name, pls) {
+  const n = norm(name.replace(/\.[^.]+$/, ''));
+  let best = null, score = 0;
+  for (const p of pls) for (const k of [p.catno, p.slug, p.title]) {
+    const v = norm(k);
+    if (v.length >= 3 && n.includes(v) && v.length > score) { best = p; score = v.length; }
+  }
+  return best;
+}
+function coverBatch(pls, done) {
+  const items = [], rows = h('div.list'), msg = h('div.msg'), send = h('button.btn.solid', { hidden: true });
+  const input = h('input', { type: 'file', multiple: true, accept: 'image/*', hidden: true });
+  const update = () => { const n = items.filter(i => i.sel.value).length; send.hidden = !items.length; send.disabled = !n; send.textContent = `Upload ${n} cover${n === 1 ? '' : 's'}`; };
+  const addFiles = files => {
+    for (const f of files) {
+      if (!/^image\//.test(f.type) && !/\.(jpe?g|png|webp|gif|tiff?)$/i.test(f.name)) continue;
+      const sel = h('select', { onchange: update }, h('option', { value: '' }, '— skip —'), pls.map(p => h('option', { value: p.id }, p.title + (p.catno ? ' · ' + p.catno : ''))));
+      sel.value = guessRelease(f.name, pls)?.id || '';
+      const it = { f, sel };
+      it.row = h('div', h('img.fit', { src: URL.createObjectURL(f), width: 40, height: 40, alt: '' }),
+        h('div.g', h('b', f.name), h('small', sel.value ? 'matched by file name — check it' : 'no match — pick a release')),
+        sel, h('button.ic', { title: 'Remove', onclick: () => { items.splice(items.indexOf(it), 1); it.row.remove(); update(); } }, I('close')));
+      items.push(it);
+      rows.append(it.row);
+    }
+    update();
+  };
+  send.onclick = async () => {
+    send.disabled = true;
+    let ok = 0;
+    for (const it of items.filter(i => i.sel.value)) {
+      msg.textContent = `Uploading ${it.f.name}…`;
+      try {
+        await uploadCover('playlist', it.sel.value, it.f);
+        ok++; it.row.remove(); items.splice(items.indexOf(it), 1);
+      } catch (e) { it.row.querySelector('small').textContent = e.message; }
+    }
+    msg.textContent = `${ok} cover${ok === 1 ? '' : 's'} saved.`;
+    update();
+    if (ok) setTimeout(done, 900);
+  };
+  input.onchange = () => { addFiles(input.files); input.value = ''; };
+  const z = h('div.drop', { onclick: () => input.click() }, 'Drop cover images here, or click to pick several. Each one is matched to a release by its file name (title or catalogue number).', input);
+  z.ondragover = e => { e.preventDefault(); z.classList.add('over'); };
+  z.ondragleave = () => z.classList.remove('over');
+  z.ondrop = e => { e.preventDefault(); z.classList.remove('over'); addFiles(e.dataTransfer.files); };
+  return h('div', z, rows, h('div.actions', send), msg);
+}
+const syncHint = where => h('p.msg', `New tracks come from your laptop: put the bounce in a synced folder and run `, h('code', 'python3 tools/mycel.py sync'),
+  where === 'library' ? ' on the laptop — each folder becomes a private playlist.' : ', then add it here from your library.');
+
+function fld(label, obj, key, save, o = {}) {
+  const el = h(o.area ? 'textarea' : o.opts ? 'select' : 'input', { placeholder: o.ph });
+  if (!o.area && !o.opts) el.type = o.type || 'text';
+  (o.opts || []).forEach(([v, l]) => el.append(h('option', { value: v }, l)));
+  el.value = o.get ? o.get(obj[key]) : obj[key] ?? '';
+  if (o.rows) el.rows = o.rows;
+  el.onchange = async () => {
+    const v = o.set ? o.set(el.value) : el.value;
+    S.dirty = true;
+    const pending = S.pending = save({ [key]: v }, key);
+    try { await pending; obj[key] = v; toast('Saved'); } catch (e) { toast(e.message); }
+  };
+  return h('label.f', h('span', label), el);
+}
+
+async function fetchPl(slug) { return api('p/' + encodeURIComponent(slug) + '?' + qsOf(slug)); }
+
+async function viewPlaylist(slug) {
+  const p = S.pl = await fetchPl(slug);
+  if (p.moved) return go(`/p/${p.moved}?k=${encodeURIComponent(keyOf(slug) || '')}`, true);   // an old one-track page, now a track link on its release
+  if (p.stale_key) { const ks = store.get('keys', {}); delete ks[slug]; store.set('keys', ks); if (new URLSearchParams(location.search).get('k')) history.replaceState(history.state, '', '/p/' + slug); }
+  if (p.locked) return viewLocked(p);
+  if (p.teaser) return viewTeaser(p);
+  await loadThread(p.slug);
+  if (!S.site.admin) S.edit = false;
+  if (S.edit && !S.lib) S.lib = (await api('admin/all')).tracks;
+  document.title = `${p.title} – ${p.artist || S.site.settings.artist}`;
+  const ctx = ctxOf(p), edit = S.edit, admin = S.site.admin;
+  const save = async (body, key) => { const r = await api('admin/playlist/' + p.id, body); if (r.slug !== p.slug) { const ks = store.get('keys', {}); ks[r.slug] = ks[p.slug]; store.set('keys', ks); go('/p/' + r.slug, true); } };
+  const reload = async () => {
+    if (S.pl !== p && S.pl?.id !== p.id) return;
+    const np = await fetchPl(p.slug); p.tracks = np.tracks; p.count = np.count; p.duration = np.duration; drawTracks();
+    if (p.tracks.some(t => t.status === 'processing')) setTimeout(() => location.pathname === '/p/' + p.slug && reload(), 1500);
+  };
+  const setOrder = async ids => { await api('admin/playlist/' + p.id, { tracks: ids }); await reload(); };
+
+  const own = !edit && !!p.member?.owner;
+  const list = h('div.tracks' + (edit || own ? '.edit' : ''));
+  const stat = h('div.meta.mono');
+  const sel = new Set();   // edit mode: tracks ticked for deleting from the library
+  const selBar = h('div.sel-bar');
+  function drawSel() {
+    for (const id of [...sel]) if (!p.tracks.some(t => t.id === id)) sel.delete(id);
+    selBar.replaceChildren(!edit || !p.tracks.length ? '' : h('div.inline',
+      h('label.inline', h('input', { type: 'checkbox', checked: sel.size > 0 && sel.size === p.tracks.length,
+        onchange: e => { sel.clear(); if (e.target.checked) p.tracks.forEach(t => sel.add(t.id)); drawTracks(); } }), sel.size ? `${sel.size} of ${p.tracks.length} selected` : `Select all ${p.tracks.length}`),
+      sel.size > 0 && h('span.sel-acts',
+        h('button.btn.sm', { title: 'A private link that opens only the ticked tracks', onclick: () => shareTracks(p.tracks.filter(t => sel.has(t.id)), p) }, 'Share…'),
+        h('button.btn.sm', { title: 'Take them out of this playlist; they stay in your library and on their other playlists', onclick: removeSelected }, 'Remove'),
+        h('button.btn.sm', { title: 'Put them into another playlist and take them out of this one', onclick: () => moveSelected(true) }, 'Move to…'),
+        h('button.btn.sm', { title: 'Also put them into another playlist', onclick: () => moveSelected(false) }, 'Copy to…'),
+        h('button.btn.sm.danger', { title: 'Delete their audio for good, everywhere', onclick: delSelected }, 'Delete…'))));
+  }
+  /* take the ticked tracks out of this playlist only: the audio stays in the library and on its other playlists,
+     and track links to them move to a playlist that still has them */
+  async function removeSelected() {
+    const ts = p.tracks.filter(t => sel.has(t.id)), nn = n => `${n} track${n === 1 ? '' : 's'}`;
+    const nowhere = ts.filter(t => !(t.appears || []).some(a => a.slug !== p.slug));
+    const r = await ask({ title: `Remove ${nn(ts.length)} from “${p.title}”?`,
+      lead: 'They stay in your library and on their other playlists. Nothing is deleted.',
+      body: [h('ul.dlg-list', ts.map(t => h('li', h('b', t.title)))),
+        nowhere.length > 0 && h('div.dlg-warn', h('h5', `${nn(nowhere.length)} on no other playlist`), h('p', 'They stay in the library (Admin → Library) but nobody can hear them anywhere until you add them to a playlist again.'))],
+      buttons: [{ label: `Remove ${nn(ts.length)}`, value: true, solid: true }] });
+    if (!r) return;
+    await setOrder(p.tracks.filter(t => !sel.has(t.id)).map(t => t.id));
+    ts.forEach(t => sel.delete(t.id)); toast(`Removed ${nn(ts.length)} from “${p.title}”`);
+  }
+  /* put the ticked tracks into another playlist (or a new one); move = also take them out of this one */
+  async function moveSelected(move) {
+    const ts = p.tracks.filter(t => sel.has(t.id)), nn = n => `${n} track${n === 1 ? '' : 's'}`;
+    const pls = S.site.playlists.filter(x => x.id !== p.id).sort((a, b) => a.title.localeCompare(b.title));
+    const NEW = '__new';
+    const pick = h('select', h('option', { value: NEW }, '+ New playlist…'),
+      h('optgroup', { label: 'Releases' }, pls.filter(x => x.kind === 'release').map(x => h('option', { value: x.id }, `${x.title} (${x.count})`))),
+      h('optgroup', { label: 'Playlists' }, pls.filter(x => x.kind !== 'release').map(x => h('option', { value: x.id }, `${x.title} (${x.count})`))));
+    const name = h('input', { type: 'text', placeholder: 'Name of the new playlist' });
+    const nameRow = h('label.f', h('span', 'New playlist name'), name);
+    pick.onchange = () => { nameRow.hidden = pick.value !== NEW; };
+    const r = await ask({ title: `${move ? 'Move' : 'Copy'} ${nn(ts.length)}`,
+      lead: move ? `They go into the playlist you pick and leave “${p.title}”.` : `They stay here and are added to the playlist you pick.`,
+      body: [h('ul.dlg-list', ts.map(t => h('li', h('b', t.title)))), h('label.f', h('span', 'Into'), pick), nameRow],
+      buttons: [{ label: move ? 'Move' : 'Copy', value: true, solid: true }] });
+    if (!r) return;
+    try {
+      let target;
+      if (pick.value === NEW) {
+        if (!name.value.trim()) return toast('Give the new playlist a name');
+        target = await api('admin/playlist', { title: name.value.trim(), kind: 'playlist' });
+        target.tracks = [];
+      } else target = await fetchPl(pls.find(x => x.id === pick.value).slug);
+      const have = new Set(target.tracks.map(t => t.id));
+      await api('admin/playlist/' + target.id, { tracks: [...target.tracks.map(t => t.id), ...ts.map(t => t.id).filter(id => !have.has(id))] });
+      if (move) await api('admin/playlist/' + p.id, { tracks: p.tracks.filter(t => !sel.has(t.id)).map(t => t.id) });
+      ts.forEach(t => sel.delete(t.id));
+      toast(`${move ? 'Moved' : 'Copied'} ${nn(ts.length)} to “${target.title}”`);
+      await loadSite();
+      if (move && ts.length === p.tracks.length && await emptyNow()) return go('/p/' + target.slug);   // nothing left here
+      S.lib = null; await reload();
+    } catch (e) { toast(e.message); }
+  }
+  async function delSelected() {
+    const ts = p.tracks.filter(t => sel.has(t.id)), shared = elsewhereOf(ts, p.slug), only = ts.filter(t => !shared.includes(t));
+    const nn = n => `${n} track${n === 1 ? '' : 's'}`;
+    const r = await ask({ title: `Delete ${nn(ts.length)}?`,
+      lead: 'Their audio is deleted for good and the sync tool won’t upload them again.',
+      body: [shared.length > 0 && h('div.dlg-warn', h('h5', `${nn(shared.length)} also in other playlists — they disappear there too`), dlgTracks(shared, p.slug)),
+        only.length > 0 && h('div', h('h5', shared.length ? `${nn(only.length)} only in this playlist` : 'Tracks'), dlgTracks(only, p.slug))],
+      reason: 'e.g. duplicate, early version',
+      buttons: [shared.length && only.length && { label: `Delete only the ${only.length} found just here`, value: 'only' }, { label: `Delete ${nn(ts.length)}`, value: 'all', danger: true }].filter(Boolean) });
+    if (!r) return;
+    const go = r.value === 'only' ? only : ts; go.reason = r.reason;
+    const n = await delTracks(go);
+    go.forEach(t => sel.delete(t.id));
+    toast(`Deleted ${nn(n)}`); S.lib = null; await reload();
+    if (!p.tracks.length) emptyNow();
+  }
+  async function emptyNow() {   // a move or delete left nothing here: keep it for later, or delete it
+    const del = await ask({ title: `“${p.title}” is empty now`, lead: 'Delete the empty playlist, or keep it for later?', cancel: 'Keep it',
+      buttons: [{ label: 'Delete playlist', value: true, danger: true }] });
+    if (!del) return false;
+    await api('admin/playlist/' + p.id, undefined, 'DELETE'); await loadSite(); toast('Deleted the empty playlist'); return true;
+  }
+  function drawTracks() {
+    list.replaceChildren(...p.tracks.map((t, i) => {
+      const r = trackRow(t, i, p, ctx, { edit, own, remove: () => setOrder(p.tracks.filter(x => x !== t).map(x => x.id)) });
+      if (edit) r.querySelector('.n').prepend(h('input.sel', { type: 'checkbox', checked: sel.has(t.id), title: 'Select to delete from the library',
+        onchange: e => { e.target.checked ? sel.add(t.id) : sel.delete(t.id); drawSel(); } }));
+      return r;
+    }));
+    drawSel();
+    if (!p.tracks.length) list.append(h('p.empty', edit ? 'No tracks yet — drop some below.' : 'No tracks yet.'));
+    stat.textContent = p.tracks.length ? `${p.tracks.length} track${p.tracks.length > 1 ? 's' : ''} · ${fmtTime(p.duration)}` : '';
+    syncRows();
+  }
+  if (edit) sortable(list, setOrder);
+  if (own) sortable(list, async ids => { try { await api('team/playlist/' + p.id, { tracks: ids }); p.tracks = ids.map(id => p.tracks.find(t => t.id === id)); drawTracks(); } catch (e) { toast(e.message); } });
+
+  const img = h('img.cv', { src: coverOf(p), 'data-art': p.cover ? null : (p.title || p.id), alt: p.title });
+  let side;
+  if (edit) {
+    const others = S.lib.filter(t => !p.tracks.some(x => x.id === t.id));
+    side = h('div.side',
+      h('div.head', img, h('div.actions', h('button.btn.sm', { onclick: () => pickImage('/api/admin/cover/playlist/' + p.id, c => { p.cover = c; img.src = coverOf(p); toast('Cover saved'); }) }, 'Replace cover'),
+        h('button.btn.sm.solid', { onclick: () => { S.edit = false; route(); } }, 'Done'))),
+      h('div.more',
+        fld('Title', p, 'title', save),
+        h('div.two', fld('Type', p, 'kind', save, { opts: [['release', 'Release'], ['playlist', 'Playlist']] }), fld('Artist', p, 'artist', save)),
+        fld('Credits — shown under the notes, e.g. Cover photo: Attila Kenyeres', p, 'credit', save),
+        h('div.two', fld('Who can see it', p, 'visibility', save, { opts: [['private', 'Private — only me + share links'], ['unlisted', 'Unlisted — anyone with the link'], ['teaser', 'Teaser — on the home page, no music yet'], ['fan', 'Superfan — locked on the home page, opens with a pass'], ['public', 'Public — on the home page']] }),
+          fld('Downloads', p, 'download', save, { opts: [['off', 'Off'], ['promo', 'Promo pool (feedback gate)'], ['free', 'Free for everyone']] })),
+        h('div.three', fld('Label', p, 'label', save), fld('Cat. no.', p, 'catno', save), fld('Release date — sorts the list', p, 'date', save, { ph: '2025 or 2025-04-16' })),
+        fld('Notes', p, 'notes', save, { area: true }),
+        fld('Links — one per line: Spotify, Apple Music, Bandcamp, articles…', p, 'links', save, { area: true, get: linksText, set: parseLinks, ph: 'https://name.bandcamp.com/album/…\nReview | https://…' }),
+        fld('Page address  /p/…', p, 'slug', save),
+        fld('Stems — a shared folder link (Dropbox, Drive…); only mastering links and links with “stems” see it', p, 'stems', save, { ph: 'https://www.dropbox.com/scl/fo/…' }),
+        h('div.two', fld('Teaser: when it’s coming', p, 'soon', save, { ph: 'Early 2027' }), fld('Teaser: mood images (names)', p, 'mood', save, { ph: 'set by mycel.py' })),
+        fld('Tracklist — for mixes and sets, one track per line', p, 'tracklist', save, { area: true, rows: 6, ph: 'Artist – Title [Label]' }),
+        fld('Teaser: public text — shown instead of the notes while it’s a teaser (blank line = new paragraph)', p, 'blurb', save, { area: true }),
+      sharePanel(p),
+      h('div.actions', h('button.btn.sm', { title: 'A private copy with the same tracks, cover and texts. The tracks themselves are shared, not copied.', onclick: async () => {
+          try { const r = await api('admin/playlist/' + p.id + '/duplicate', {}); await loadSite(); toast('Copy made — it is private'); go('/p/' + r.slug); } catch (e) { toast(e.message); } } }, 'Duplicate playlist'),
+        h('button.btn.sm.danger', { onclick: () => delPlaylist(p) }, 'Delete playlist…'))));
+    var extra = [syncHint('playlist'), others.length ? h('div.f.mt-4', h('span.label.mb-2', 'Add from library'),
+      picker(others.map(t => ({ value: t.id, label: t.title, sub: [t.artist, t.duration && fmtTime(t.duration)].filter(Boolean).join(' · '), img: cover(t.cover, true) })), 'Search the library…',
+        async v => { await setOrder([...p.tracks.map(t => t.id), v]); S.lib = null; route(); })) : null];
+  } else {
+    side = h('div.side', !admin && T.slug === p.slug && T.team && T.me && h('p.greet', { style: T.meta?.color ? `--pc:${T.meta.color}` : null }, greeting(T.me)), h('div.head.top', img,
+      h('div.meta', metaLine(p), p.visibility !== 'public' && h('span.tag', p.visibility)),
+      h('h1', p.title),
+      p.artist && h('div.mono', p.artist),
+      h('div.actions',
+        p.tracks.length ? (p.visibility === 'fan' ? x => ex(x, p, 'play') : x => x)(h('button.btn.solid', { onclick: () => playTrack(p.tracks, p.tracks.find(t => t.status === 'ready') || p.tracks[0], ctx) }, I('play'), 'Play')) : null,
+        p.shop && h('button.btn', { onclick: () => openBuy(p) }, p.shop.whole ? `Buy · ${eur(p.shop.whole.mp3)}` : 'Buy tracks'),
+        admin && h('button.btn', { onclick: () => { S.edit = true; route(); } }, 'Edit'),
+        own && h('button.btn', { onclick: () => editOwn(p) }, 'Rename & notes'),
+        admin && p.visibility !== 'private' && h('button.btn', { onclick: () => navigator.clipboard.writeText(location.origin + '/p/' + p.slug).then(() => toast('Link copied')) }, 'Copy link')),
+      stat, accessEl(p)), h('div.more', p.notes && h('p.notes', ...linkify(p.notes)), p.credit && h('p.credit', p.credit), linkBtns(p.links),
+      gate(p)));
+  }
+  drawTracks();
+  const playId = new URLSearchParams(location.search).get('play');
+  const sentEl = !edit && p.sent?.length ? h('div.panel.ex-panel.sent', h('h4', `${S.site.settings.artist} sent you`),
+    [...new Map(p.sent.map(x => [x.track_id, x])).values()].slice(0, 3).map(x => { const t = p.tracks.find(y => y.id === x.track_id); return t && h('div.sent-i',
+      h('button.btn.solid.sm', { onclick: () => playTrack(p.tracks, t, ctx) }, I('play'), t.title), x.note && h('p', `“${x.note}”`), h('small.mut', ago(x.created))); })) : null;
+  $('#app').replaceChildren(h('div.wrap.pl-page', h('div.pl', side, h('div.main', sentEl, edit && selBar, list, !edit && tracklistEl(p), !edit && modOn('chat') && p.visibility === 'fan' && (admin || S.site.fan?.active) && fanChat(p), extra || null))));
+  if (p.tracks.some(t => t.status === 'processing')) setTimeout(reload, 1500);
+  const pr = playId && list.querySelector(`.row[data-tid="${CSS.escape(playId)}"]`);
+  if (pr) { pr.classList.add('sent-hl'); setTimeout(() => pr.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150); }
+}
+
+/* Admin → Settings: how many people came through the QR stickers (counted at /q, no personal data) */
+function qrPanel() {
+  const el = h('div.qr-panel', h('h2', 'QR stickers'), h('p.mut', 'Loading…'));
+  api('admin/scans').then(d => {
+    const top = Math.max(1, ...d.days.map(x => x.n)), last30 = d.days.reduce((a, x) => a + x.n, 0);
+    const byDay = Object.fromEntries(d.days.map(x => [x.day, x.n]));
+    const days = Array.from({ length: 30 }, (_, i) => new Date(Date.now() - (29 - i) * 864e5).toISOString().slice(0, 10));
+    el.replaceChildren(...[h('h2', 'QR stickers'),
+      h('p.msg', `The stickers point at ${location.host}/q. Each scan is counted here (day and batch only, nothing about the person), then forwards to the home page. For a separate count, print a batch with its own address, e.g. /q/fest.`),
+      h('div.tiles', h('div.tile', h('small', 'All scans'), h('b', String(d.total))), h('div.tile', h('small', 'Last 30 days'), h('b', String(last30)))),
+      h('div.chart.qr-chart', days.map(day => h('span.cbar', { title: `${day}: ${byDay[day] || 0}`, style: `--v:${Math.round((byDay[day] || 0) / top * 100)}` }))),
+      d.tags.length > 1 ? h('div.qr-tags', d.tags.map(t => h('span', h('b', '/q' + (t.tag === 'sticker' ? '' : '/' + t.tag)), ` ${t.n}`))) : null,
+      stickerFiles(d.files || [])].filter(Boolean));   // replaceChildren would print null and false as text
+  }).catch(e => el.replaceChildren(h('h2', 'QR stickers'), h('p.msg', e.message)));
+  return el;
+}
+
+/* The sticker files: the first design as a dark and a light preview, and everything in one zip. Previews stay in the
+   page: opening a file on its own strands the home-screen app, which has no back button. */
+function stickerFiles(files) {
+  if (!files.length) return h('p.msg', 'Put your sticker files (SVG, PDF, PNG) in a folder and upload them with ', h('code', 'python3 tools/mycel.py brand --qr <folder>'), '.');
+  const svg = files.filter(n => n.endsWith('.svg')), base = (svg[0] || files[0]).replace(/-(dark|light)\.\w+$/, '');
+  const pick = tone => files.find(n => n === `${base}-${tone}.svg`) || files.find(n => n.startsWith(`${base}-${tone}.`));
+  const shots = ['dark', 'light'].map(tone => [tone, pick(tone)]).filter(x => x[1]);
+  const all = h('button.btn.solid', { type: 'button', onclick: async () => {
+    all.disabled = true; all.textContent = 'Packing…';
+    try {
+      const got = await Promise.all(files.map(async n => { const r = await fetch('/qr/' + n); if (!r.ok) throw new Error('Could not load ' + n); return { name: n, bytes: new Uint8Array(await r.arrayBuffer()) }; }));
+      saveBlob(zipBlob(got), `${S.site.settings.artist} QR stickers.zip`.replace(/[\\/:*?"<>|]/g, ''), 'Zip ready');
+    } catch (e) { toast(e.message); }
+    all.disabled = false; all.textContent = `Download all (${files.length} files, zip)`; } }, `Download all (${files.length} files, zip)`);
+  return h('div.qr-files', h('div.qr-shots', shots.map(([tone, n]) => h('figure.qr-shot' + (tone === 'dark' ? '.dark' : ''), h('img', { src: '/qr/' + n, alt: `QR sticker, ${tone}`, loading: 'lazy' }),
+    h('figcaption.t-meta.mut', tone === 'dark' ? 'Dark' : 'Light')))), h('div.actions', all));
+}
+
+/* Web addresses in notes become short links ("boomkat.com/…"), so a long address never runs past the screen */
+function linkify(text) {
+  const out = [], re = /\bhttps?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]]/g; let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    let u; try { u = new URL(m[0]); } catch { out.push(m[0]); last = re.lastIndex; continue; }
+    const host = u.hostname.replace(/^www\./, ''), more = (u.pathname + u.search).length > 1;
+    out.push(h('a.note-link', { href: u.href, target: '_blank', rel: 'noopener', title: u.href }, host + (more ? '/…' : '')));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/* Exclusive things: whatever a visitor would not get here is drawn in one colour with a dim dotted outline; hovering
+   (or the first tap on a phone) says why this person has it. */
+const ROLE_AS = { agent: 'an agent', label: 'the label', management: 'management', press: 'press', promoter: 'a promoter', mastering: 'mastering', friend: 'a friend' };
+function exWhy(p, kind) {
+  const v = p?.viewer || (S.site.admin ? 'admin' : S.site.member ? 'member' : S.site.fan?.active ? 'fan' : 'visitor');
+  if (v === 'visitor') return '';
+  const role = p?.member?.role || S.site.member?.role || '';
+  const tail = { play: 'everyone else sees it locked.', download: 'visitors can only listen.', share: 'make private links for people.',
+    add: 'collect tracks in your own playlists.', move: 'move or copy tracks between releases and playlists.', chat: 'talk with the team about this track.', vote: 'say which tracks belong on the record.',
+    stems: 'the studio stems.', stats: 'see who listened through the links.', fanchat: `talk with ${ART()} and the other superfans.`,
+    shared: 'releases that are not on the public site.', access: '' }[kind];
+  if (tail == null) return '';
+  if (v === 'admin') return { play: 'Visitors see this locked; superfans and the team can play it.', fanchat: 'Only superfans and you see this chat.' }[kind] || 'Visitors don’t see this.';
+  const who = v === 'member' ? `Only for you as ${ROLE_AS[role] || role || 'part of the team'}` : v === 'link' ? 'Only on your private link' : 'Only for superfans like you';
+  return tail ? `${who} — ${tail}` : who + '.';
+}
+const exIc = (p, kind, sel, attrs, ...kids) => { const el = h(sel, attrs, ...kids); return kind ? ex(el, p, kind) : el; };
+function ex(el, p, kind) {
+  const why = el && exWhy(p, kind);
+  if (why) { el.classList.add('ex'); el.dataset.ex = el.title ? `${el.title}\n${why}` : why; el.dataset.exk = kind; el.removeAttribute('title'); if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', el.dataset.ex); }
+  return el;
+}
+/* a panel that only this person gets: dotted frame and a small tag in its heading */
+function exPanel(el, p, kind) {
+  const why = el && exWhy(p, kind);
+  if (!why) return el;
+  el.classList.add('ex-panel');
+  const v = p?.viewer || (S.site.admin ? 'admin' : S.site.fan?.active ? 'fan' : 'member');
+  el.querySelector('h4')?.append(h('button.ex-tag', { type: 'button', 'data-ex': why, 'data-exk': kind, onclick: () => toast(why) }, v === 'admin' ? 'not public' : v === 'fan' ? 'superfans' : 'only you'));
+  return el;
+}
+/* on a phone there is no hover: the first tap on each kind of exclusive thing also shows why, once */
+document.addEventListener('click', e => {
+  const el = e.target.closest?.('.ex[data-ex]');
+  if (!el || !matchMedia('(hover: none)').matches) return;
+  const seen = store.get('exSeen', {});
+  if (seen[el.dataset.exk]) return;
+  seen[el.dataset.exk] = 1; store.set('exSeen', seen); toast(el.dataset.ex);
+}, true);
+
+/* "Who sees this": who can open and play this release and who can download it, written for the person looking */
+function accessEl(p) {
+  const a = p.access;
+  if (!a) return null;
+  return h('div.access.ex-panel' + (a.mode === 'public' ? '' : '.closed'), h('span.access-h', I(a.mode === 'public' ? 'out' : 'lock'), S.site.admin ? 'Who sees this' : 'Just so you know'),
+    a.who && h('p', a.who), a.dl && h('p', a.dl));
+}
+
+/* a written tracklist (mixes and sets): one line per track; the artist's own tracks (name or alias) stand out */
+/* Chapters: a release that is one file can list its parts in the tracklist with start times ("12:40 Strolling
+   Corona"). Each becomes a button that plays from there; while it plays, the current chapter is marked here and is
+   the title in the player and on the phone's lock screen. Lines without a time stay plain text. */
+const CH_RE = /^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—·.]?\s+(.+)$/;
+const secOf = s => s.split(':').reduce((a, x) => a * 60 + +x, 0);
+function chaptersOf(p) {
+  if ((p.tracks || []).length !== 1) return null;
+  const ch = String(p.tracklist || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = CH_RE.exec(l); return m ? { at: secOf(m[1]), time: m[1], title: m[2].trim() } : { title: l }; });
+  return ch.some(c => c.at != null) ? ch : null;
+}
+function playAt(p, t, at) {
+  if (cur()?.id === t.id) { E.seek(at); if (E.paused) E.play(); return; }
+  playTrack(p.tracks, t, ctxOf(p));
+  const go = () => { A.removeEventListener('loadedmetadata', go); A.currentTime = at; };
+  A.addEventListener('loadedmetadata', go);
+}
+function tracklistEl(p) {
+  const ch = chaptersOf(p);
+  if (ch) return h('div.tl.ch-l', { 'data-tid': p.tracks[0].id }, h('h4', 'Chapters'), h('ol', ch.map(c => c.at == null ? h('li', h('span.ch-t', '–:––'), c.title)
+    : h('li', { 'data-at': c.at }, h('button.ch-b', { type: 'button', title: `Play from ${c.time}`, onclick: () => playAt(p, p.tracks[0], c.at) }, h('span.ch-t', c.time), h('span', c.title))))));
+  const ls = String(p.tracklist || '').split('\n').map(l => l.replace(/^\s*\d+[.)]?\s+/, '').trim()).filter(Boolean);
+  const own = new RegExp(`^(?:${namesOf(S.site.settings).map(escRx).join('|') || '(?!)'})\\b`, 'i');
+  return ls.length ? h('div.tl', h('h4', 'Tracklist'), h('ol', ls.map(l => h('li' + (own.test(l) ? '.own' : ''), l)))) : null;
+}
+/* Private share links for a release: you on any release (Edit), a team member on the releases you gave them —
+   they see and change only their own links, and can't hand out the stems. */
+function sharePanel(p) {
+  const owner = S.site.admin;
+  const shareList = h('div.list');
+  const drawShares = async () => {
+    const fp = await fetchPl(p.slug), sh = fp.shares || [];
+    shareList.replaceChildren(...sh.map((s, i) => { const url = `${location.origin}/p/${p.slug}?k=${s.token}`, sm = listenSummary((fp.listens || []).filter(r => r.share === s.token));
+      const set = async patch => { await api('team/share/' + s.token, patch); drawShares(); };
+      const col = s.person_color || s.color || PALETTE[i % PALETTE.length], gone = s.expires && s.expires < Date.now() / 1000, name = s.person || s.label;
+      return h('div.person' + (gone ? '.gone' : ''), h('div.person-top', avatarEl(name, col, s.avatar),
+        h('div.g', h('b', s.person ? h('button.linkname', { type: 'button', title: `${s.person} is on your team: rename them in Admin → Team`, onclick: () => toast(`${s.person} is on your team — rename them in Admin → Team, and their links follow.`) }, s.person)
+          : h('button.linkname', { type: 'button', title: 'Rename', onclick: e => {   // click the name to change it
+            const b = e.currentTarget, inp = h('input.linkname-in', { type: 'text', value: s.label || '', maxLength: 200 });
+            const done = async ok => { if (ok && inp.value.trim() && inp.value.trim() !== s.label) { await set({ label: inp.value.trim() }); toast('Renamed'); } else inp.replaceWith(b); };
+            inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); done(true); } if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(false); } });
+            inp.addEventListener('blur', () => done(true));
+            b.replaceWith(inp); inp.focus(); inp.select(); } }, s.label || 'Untitled link'), s.person && h('span.tag', { title: 'This link belongs to their team account; their own plays and this link’s count together' }, 'team'), s.track_id && (ids => h('span.tag', { title: 'This link opens only ' + ids.map(id => p.tracks.find(x => x.id === id)?.title || 'a track').join(', ') },
+          '♪ ' + (ids.length > 1 ? `${ids.length} tracks` : p.tracks.find(x => x.id === ids[0])?.title || 'one track')))(String(s.track_id).split(',')), gone && h('span.tag', 'expired'), s.devs >= 4 && h('span.tag.hot', { title: 'Opened in four or more browsers — it may have been passed on' }, 'widely used')), h('small', `${s.role || 'other'} · ${s.download ? 'listen + download' : 'listen only'}${owner && (s.stems || s.role === 'mastering') ? ' + stems' : ''} · opened ${s.hits}×${s.devs ? ` on ${s.devs} device${s.devs > 1 ? 's' : ''}` : ''}` + (owner && s.by_name ? ` · by ${s.by_name}` : '') + (sm.played ? ` · played ${sm.played}, finished ${sm.finished}` : '') + (s.expires && !gone ? ` · until ${fmtDate(dayOf(s.expires))}` : ''))),
+        h('button.btn.sm', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy'),
+        h('button.btn.sm.danger', { onclick: async () => { if (await sure(`Revoke ${s.label || 'this link'}?`, 'It stops working at once.', 'Revoke')) { await api('team/share/' + s.token, undefined, 'DELETE'); drawShares(); } } }, 'Revoke')),
+        h('div.person-edit',
+          h('select', { title: 'Role', onchange: e => set({ role: e.target.value, ...(e.target.value === 'mastering' ? { stems: 1 } : {}) }) }, ROLES.map(r => h('option', { value: r, selected: (s.role || 'other') === r }, r))),
+          h('span.swatches', PALETTE.map(c => h('button.sw' + (c === col ? '.on' : ''), { type: 'button', title: c, style: `--pc:${c}`, onclick: () => set({ color: c }) }))),
+          h('input.av-in', { type: 'text', value: s.avatar || '', placeholder: initials(s.label), maxLength: 4, title: 'Avatar: one character or emoji (empty = initials)', onchange: e => set({ avatar: e.target.value }) }),
+          h('label.inline.mono', h('input', { type: 'checkbox', checked: !!s.download, onchange: e => set({ download: e.target.checked }) }), 'download'),
+          owner && h('label.inline.mono', h('input', { type: 'checkbox', checked: !!(s.stems || s.role === 'mastering'), onchange: e => set({ stems: e.target.checked }) }), 'stems'),
+          h('label.inline.mono', { title: 'The link stops working after this day. Empty = no end.' }, 'until',
+            h('input.exp', { type: 'date', value: s.expires ? dayOf(s.expires) : '', onchange: e => set({ expires: endOfDay(e.target.value) }) })))); }));
+  };
+  drawShares();
+  const shLabel = h('input', { type: 'text', placeholder: owner ? 'Their first name, e.g. Paola' : 'Club or person, e.g. Berghain — Pablo' }), shDl = h('input', { type: 'checkbox', checked: true });
+  const shRole = h('select', { title: 'Role' }, ROLES.map(r => h('option', { value: r, selected: !owner && r === 'promoter' }, r)));
+  const shExp = h('input.exp', { type: 'date', title: 'The link stops working after this day. Empty = it never ends.' });
+  const exp90 = () => { shExp.value = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10); }; exp90();   // new links end after 90 days unless you change it
+  let shPick = null;
+  const shHint = h('div');
+  whoField(shLabel, { onPick: pr => { shPick = pr; if (pr && ROLES.includes(pr.role)) shRole.value = pr.role; } }).then(([l, hn]) => { shLabel.after(l); shHint.replaceChildren(hn); });
+  return h('div.panel', h('h4', owner ? 'Private share links' : 'Your private links'),
+    h('p', owner ? 'A personal link for a label, mastering engineer or journalist. Works even while the playlist is private.'
+      : 'Make one link per club, promoter or podcast and copy it into your mail. You see when each was opened and what was played; “Revoke” switches a link off.'),
+        shareList, h('div.inline.mt-3', shLabel, shRole, h('label.inline.mono', shDl, 'can download'), h('label.inline.mono', 'until', shExp),
+          h('button.btn.sm', { onclick: async () => { await api('team/share', { playlist: p.id, label: shLabel.value, download: shDl.checked, role: shRole.value, color: shPick?.color, expires: endOfDay(shExp.value) }); shLabel.value = ''; shPick = null; shHint.firstChild?.replaceChildren(); exp90(); drawShares(); } }, 'Create link')), shHint);
+}
+
+/* A teaser: the release is announced but its music isn't out. Visitors see the cover (for now a blurred mood shot),
+   the metadata, when it's coming, the blurb and the mood shots — and can join the mailing list to hear when it's out.
+   The team, on their private links, still see the full release. */
+function viewTeaser(p) {
+  document.title = `${p.title} — ${p.artist || S.site.settings.artist}`;
+  const side = h('div.side', h('div.head',
+    h('img.cv', { src: coverOf(p), 'data-art': p.cover ? null : (p.title || p.id), alt: p.title }),
+    h('div.meta', metaLine({ ...p, date: '' })),
+    h('h1', p.title),
+    p.artist && h('div.mono', p.artist),
+    h('p.soon-l', p.soon || 'Coming soon')),
+    h('div.more', ...String(p.blurb || '').split(/\n\s*\n/).filter(x => x.trim()).map(x => h('p.notes', x.trim())), p.credit && h('p.credit', p.credit), linkBtns(p.links),
+      h('div.panel', h('h4', 'Hear it first'), h('p', 'News and exclusive previews, and a mail the day it’s out.'), mailingList())));
+  const mood = (p.mood || []).map(n => h('img.mood-i', { src: cover(n), alt: `${p.artist || ''} — mood for “${p.title}”`,
+    onload: e => e.target.classList.toggle('tall', e.target.naturalHeight > e.target.naturalWidth) }));
+  const main = h('div.main', mood.length && h('div.mood', mood), tracklistEl(p) || h('p.mut.tba', 'Tracklist to be announced.'));
+  $('#app').replaceChildren(h('div.wrap.pl-page.teaser', h('div.pl', side, main)));
+}
+
+/* Notes and team chat.
+   - On a release opened through a private link (or by you), the team talks in threads: one per track and one for
+     the whole release. The player's note button posts into the playing track's thread with the moment attached.
+   - On a public release, the note button pins a private note to the moment; the listener sees their own notes
+     (kept in this browser), you see everyone's.
+   Notes with a moment show as markers on the waveform; clicking a moment plays it. */
+var T = { slug: null, team: false, me: '', msgs: [], votes: [] };          // the thread of the release on screen
+function canNote() { const t = cur(); return !!(t && !t.remote && Q.ctx?.slug); }
+function myNotes(slug) { return store.get('notes', {})[slug] || []; }
+function mine(m) { return m.mine != null ? !!m.mine : store.get('posted', []).includes(m.id); }
+async function loadThread(slug) {
+  if (!S.site.admin && !S.site.member && !keyOf(slug)) { Object.assign(T, { slug, team: false, me: '', msgs: [] }); return T; }
+  try { const r = await api('thread/' + encodeURIComponent(slug) + '?' + qsOf(slug)); Object.assign(T, { slug, team: r.team, me: r.me || '', meta: r.meta || {}, msgs: r.messages, votes: r.votes || [] }); }
+  catch { Object.assign(T, { slug, team: false, msgs: [] }); }
+  return T;
+}
+function notesFor(t) {
+  const slug = Q.ctx?.slug; if (!slug || !t) return [];
+  const all = T.slug === slug && (T.team || S.site?.admin) ? T.msgs : myNotes(slug);
+  return all.filter(n => n.track_id === t.id && n.at != null);
+}
+async function post(slug, body) {
+  const me = store.get('me', {});
+  const r = await api('feedback?' + qsOf(slug), { slug, name: me.name || '', chat: 1, ...body });
+  store.set('posted', [...store.get('posted', []).slice(-500), r.id]);
+  T.msgs.push({ id: r.id, track_id: body.track || '', at: body.at ?? null, name: r.name, text: body.text.trim(), created: r.created, mine: 1, ...(T.meta || {}) });
+  drawWave(); refreshThreads();
+}
+function openNote() {
+  if (!canNote()) return;
+  const t = cur(), slug = Q.ctx.slug, at = Math.floor(E.time), was = !E.paused;
+  E.pause();
+  if (T.slug === slug && (T.team || S.site.admin)) return openThread(S.pl, t, at, was);
+  const me = store.get('me', {});
+  const text = h('textarea', { rows: 3, required: true, placeholder: 'What happens here? “Hi-hats too loud”, “love this break”…' });
+  const email = h('input', { type: 'email', required: true, value: me.email || '', autocomplete: 'email', placeholder: 'you@example.com' });
+  const name = h('input', { type: 'text', value: me.name || '', autocomplete: 'name', placeholder: 'Name / alias' });
+  const ask = !me.email, hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
+  const f = h('form', { onsubmit: async e => {
+    e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Saving…';
+    try {
+      store.set('me', { email: email.value, name: name.value });
+      await api('feedback?' + qsOf(slug), { slug, track: t.id, at, text: text.value, email: email.value, name: name.value, website: hp.value, ts: await hc.token() });
+      const all = store.get('notes', {}); (all[slug] ||= []).push({ track_id: t.id, at, text: text.value.trim(), created: Date.now() / 1000 }); store.set('notes', all);
+      closeModal(); toast(`Note saved at ${fmtTime(at)}`); drawWave(); refreshThreads();
+      if (was) E.play();
+    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
+  } },
+    h('p.mut', `${t.title} · ${fmtTime(at)}`), h('label.f', h('span', 'Note'), text),
+    ask && h('div.two', h('label.f', h('span', 'Email'), email), h('label.f', h('span', 'Name'), name)), hp,
+    ask && h('p.consent', `Your email and notes are stored so ${ART()} can read and answer them. `, h('a', { href: '/legal#privacy' }, 'Privacy')),
+    hc.el, h('button.btn.solid', { type: 'submit' }, 'Save note'), msg);
+  openModal(h('h2', 'Note at ' + fmtTime(at)), f);
+  setTimeout(() => text.focus(), 60);
+}
+
+const ago = sec => { const d = Date.now() / 1000 - sec; return d < 60 ? 'just now' : d < 3600 ? Math.floor(d / 60) + ' min' : d < 86400 ? Math.floor(d / 3600) + ' h' : fmtDate(new Date(sec * 1000).toISOString()); };
+/* people: everyone on a link has a role, a colour and an avatar (one character or emoji; their initials when empty) */
+const ROLES = ['agent', 'label', 'mastering', 'press', 'promoter', 'friend', 'other'];
+const PALETTE = ['#d0694a', '#5b9bd5', '#7fb069', '#b07cc6', '#d4a53c', '#4fb3a6', '#d9738f', '#8a9a5b'];
+const initials = n => String(n || '?').split(/\s[—–-]\s/).pop().trim().split(/\s+/).map(w => [...w][0] || '').join('').slice(0, 2).toUpperCase() || '?';
+const hue = n => PALETTE[[...String(n || '')].reduce((a, ch) => a + ch.codePointAt(0), 0) % PALETTE.length];
+const HOST_MARK = '<svg viewBox="0 0 100 100"><path d="M50 50L22 26M50 50L80 34M50 50L44 84" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><g fill="currentColor"><circle cx="50" cy="50" r="12"/><circle cx="22" cy="26" r="8"/><circle cx="80" cy="34" r="8"/><circle cx="44" cy="84" r="8"/></g></svg>';
+function avatarEl(name, color, av, host) {
+  return host ? h('span.av.host', { innerHTML: HOST_MARK, title: ART() }) : h('span.av', { style: `--pc:${color || hue(name)}`, title: name || '' }, av || initials(name));
+}
+function bubble(m, p, redraw) {
+  const t = m.track_id && p.tracks.find(x => x.id === m.track_id), host = !!m.host && !m.color, own = mine(m);
+  const text = h('p', m.text);
+  const changed = () => { redraw?.(); drawWave(); refreshThreads(); };
+  const edit = () => {   // the text turns into a box in place: Enter saves, Esc cancels
+    const box = h('textarea.bub-e', { rows: 1, value: m.text });
+    const done = async save => {
+      const v = box.value.trim();
+      if (save && v && v !== m.text) {
+        try { const r = await api('msg/' + m.id + '?' + qsOf(p.slug), { slug: p.slug, text: v }); m.text = r.text; m.edited = r.edited; }
+        catch (e) { return toast(e.message); }
+      }
+      changed();
+    };
+    box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } });
+    box.addEventListener('input', () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; });
+    text.replaceWith(box); box.focus(); box.setSelectionRange(box.value.length, box.value.length); box.dispatchEvent(new Event('input'));
+  };
+  const del = async () => {
+    if (!await sure(own ? 'Delete your message?' : `Delete ${m.name || 'this'}’s message?`, own ? null : 'It disappears for everyone.')) return;
+    try { await api('msg/' + m.id + '?' + qsOf(p.slug) + '&slug=' + encodeURIComponent(p.slug), undefined, 'DELETE'); }
+    catch (e) { return toast(e.message); }
+    T.msgs = T.msgs.filter(x => x.id !== m.id); changed();
+  };
+  const tools = (own || S.site.admin) && h('span.bub-x', own && h('button', { type: 'button', onclick: edit }, 'edit'), h('button', { type: 'button', onclick: del }, 'delete'));
+  return h('div.bub' + (own ? '.me' : ''), { style: `--pc:${host ? 'var(--fg)' : m.color || hue(m.name)}` },
+    avatarEl(m.name, m.color, m.avatar, host),
+    h('div.bub-c', h('div.bub-m', h('b', m.name || 'Someone'), m.role && m.role !== 'other' && h('span.role', m.role),
+      m.at != null && t && h('button.at', { type: 'button', title: 'Play this moment', onclick: () => jump(p, t, m.at) }, '@ ' + fmtTime(m.at)),
+      h('span', ago(m.created) + (m.edited ? ' · edited' : '')), tools),
+      text));
+}
+/* a thread as a chat: messages, then a box at the bottom (Enter sends, Shift+Enter for a new line) */
+function chat(p, t, at = null, onSent) {
+  const me = store.get('me', {});
+  const list = h('div.chat-l'), name = h('input.chat-n', { type: 'text', value: me.name || '', placeholder: 'Your name', autocomplete: 'name' });
+  const box = h('textarea', { rows: 1, placeholder: t ? 'Message about this track…' : 'Message to the team…' });
+  let moment = at;
+  const chip = h('button.at.chip', { type: 'button', title: 'Remove the moment', onclick: () => { moment = null; chip.remove(); } });
+  const draw = () => {
+    const ms = T.msgs.filter(m => (m.track_id || '') === (t ? t.id : ''));
+    list.replaceChildren(...ms.map(m => bubble(m, p, draw)), ...(ms.length ? [] : [h('p.mut.chat-0', t ? 'No messages on this track yet.' : 'No messages yet. Tracklist ideas, what to cut, what to swap…')]));
+    list.scrollTop = list.scrollHeight;
+  };
+  const send = async () => {
+    const text = box.value.trim(); if (!text) return;
+    if (!S.site.admin && !name.value.trim() && !T.me) { name.focus(); return toast('Add your name first'); }
+    if (!S.site.admin && name.value.trim()) store.set('me', { ...store.get('me', {}), name: name.value.trim() });
+    box.disabled = true;
+    try { await post(p.slug, { track: t ? t.id : '', at: moment, text }); box.value = ''; moment = null; chip.remove(); draw(); onSent?.(); }
+    catch (e) { toast(e.message); }
+    box.disabled = false; box.focus();
+  };
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  box.addEventListener('input', () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 160) + 'px'; });
+  if (moment != null) chip.textContent = '@ ' + fmtTime(moment) + ' ×';
+  const el = h('div.chat', list, h('div.chat-c', !S.site.admin && !me.name && !T.me && name, h('div.chat-row', moment != null && chip, box, h('button.btn.solid.sm', { type: 'button', onclick: send }, 'Send'))));
+  el.draw = draw; draw();
+  return { el, box };
+}
+/* The greeting on a private link, by the listener's own clock: "Good evening, Maya." The name is the link's label;
+   for labels like "Label — Name" only the part after the dash. */
+function greeting(label) {
+  const name = String(label).split(/\s[—–-]\s/).pop().trim();
+  const hr = new Date().getHours();
+  const timely = hr < 5 ? `Still up, ${name}?` : `${hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'}, ${name}.`;
+  /* team members get a different line each visit (the same one while they click around); after a long break, it says how long */
+  const v = S.site?.member?.visit;
+  if (!v) return timely;
+  const away = v.prev ? (v.start - v.prev) / 86400 : null;
+  if (away != null && away >= 3) {
+    const d = Math.round(away), w = Math.round(away / 7);
+    return away >= 13 ? `${w} weeks, ${name}! Welcome back — we missed you.` : `${d} days without you, ${name}. Good to have you back.`;
+  }
+  const lines = [timely,
+    `You look great today, ${name}.`,
+    `Hope nobody gave you a hard time today, ${name}.`,
+    `${name}! The tracks have been waiting for you.`,
+    `Hey ${name}. Hope the day’s been kind to you.`,
+    `Welcome back, ${name}. Anyone bothering you? Send them our way.`,
+    `There you are. Hi ${name}.`,
+    `${name}, you’re the best thing that happened to this page today.`,
+    `Good to see you, ${name}. Take your time in here.`,
+    away != null && away < 0.5 ? `Back already, ${name}? We like that.` : `Hi ${name}. Grab a coffee, press play.`];
+  let k = 0; for (const ch of String(v.start) + name) k = (k * 31 + ch.charCodeAt(0)) >>> 0;
+  return lines[k % lines.length];
+}
+
+/* tracklist votes: in / maybe / out per person and track */
+const VOTES = [['in', 'In'], ['maybe', 'Maybe'], ['out', 'Out']];
+function tally(tid) {
+  const vs = T.votes.filter(v => v.track_id === tid);
+  return VOTES.map(([k]) => [k, vs.filter(v => v.v === k).length]).filter(x => x[1]).map(([k, n]) => `${k} ${n}`).join(' · ');
+}
+function voteBar(p, t) {
+  const el = h('div.vote');
+  const draw = () => {
+    const mineV = T.votes.find(v => v.track_id === t.id && v.mine)?.v || '';
+    const vs = T.votes.filter(v => v.track_id === t.id);
+    const who = vs.length ? vs.map(v => h('span.pc', { style: `--pc:${v.host ? 'var(--fg)' : v.color || hue(v.who)}` }, `${v.who}: ${v.v}`)) : null;
+    el.replaceChildren(h('span.mut', 'On the album?'), ...VOTES.map(([k, label]) => h('button.btn.sm' + (mineV === k ? '.solid' : ''), { type: 'button', onclick: async () => {
+      const v = mineV === k ? '' : k;
+      try { await api('vote?' + qsOf(p.slug), { slug: p.slug, track: t.id, v }); } catch (e) { return toast(e.message); }
+      T.votes = T.votes.filter(x => !(x.track_id === t.id && x.mine));
+      if (v) T.votes.push({ track_id: t.id, v, who: T.me || 'You', mine: true });
+      draw(); refreshThreads();
+    } }, label)), who && h('small.vote-w', who));
+  };
+  draw();
+  return el;
+}
+function openThread(p, t, at = null, resume = false) {
+  const c = chat(p, t, at);
+  openModal(h('h2', t ? t.title : 'Team chat'), t ? voteBar(p, t) : null, h('p.mut', t ? `Track ${p.tracks.indexOf(t) + 1} of “${p.title}” · visible to everyone with a link to this release` : `“${p.title}” · visible to everyone with a link to this release`), c.el);
+  setTimeout(() => c.box.focus(), 60);
+  const poll = setInterval(async () => {   // new messages from the others while the thread is open
+    if (!c.el.isConnected) { clearInterval(poll); if (resume) E.play(); return; }
+    if (c.el.querySelector('.bub-e')) return;   // not while you're editing a message
+    const sig = () => T.msgs.map(m => m.id + ':' + (m.edited || '')).join();
+    const n = sig(); await loadThread(p.slug); if (sig() !== n) { c.el.draw(); drawWave(); refreshThreads(); }
+  }, 15000);
+}
+/* under the release: the team chat for the whole release, or (public releases) the listener's own notes */
+function notesPanel(p) {
+  const el = h('div.panel', { id: 'notes-panel' });
+  if (T.slug === p.slug && (T.team || S.site.admin)) {
+    const counts = p.tracks.map(t => T.msgs.filter(m => m.track_id === t.id).length);
+    el.append(h('h4', 'Team chat'), chat(p, null, null).el);
+    if (counts.some(Boolean)) el.append(h('div.nt-h', 'On tracks'), ...p.tracks.map((t, i) => counts[i] && h('button.nt', { type: 'button', onclick: () => openThread(p, t) },
+      h('span.nt-t', String(i + 1).padStart(2, '0')), h('span.nt-x', t.title, h('small', ` — ${counts[i]} message${counts[i] > 1 ? 's' : ''}`)))).filter(Boolean));
+    return el;
+  }
+  const order = new Map(p.tracks.map((t, i) => [t.id, i]));
+  const ns = myNotes(p.slug).filter(n => order.has(n.track_id)).sort((a, b) => order.get(a.track_id) - order.get(b.track_id) || a.at - b.at);
+  el.append(h('h4', 'Your notes'));
+  if (!ns.length) el.append(h('p.mut', 'While a track plays, press the note button in the player to pin a note to that moment.'));
+  let last = null;
+  for (const n of ns) {
+    const t = p.tracks[order.get(n.track_id)];
+    if (n.track_id !== last) { el.append(h('div.nt-h', `${order.get(n.track_id) + 1}. ${t.title}`)); last = n.track_id; }
+    el.append(h('button.nt', { type: 'button', onclick: () => jump(p, t, n.at) }, h('span.nt-t', fmtTime(n.at)), h('span.nt-x', n.text)));
+  }
+  return el;
+}
+function refreshThreads() {
+  const old = $('#notes-panel'); if (old && S.pl && !old.contains(document.activeElement)) old.replaceWith(notesPanel(S.pl));
+  document.querySelectorAll('.row[data-tid] .vt').forEach(b => { const x = tally(b.dataset.tid); b.textContent = x; b.hidden = !x; });
+  document.querySelectorAll('.row[data-tid] .chat-n-c').forEach(b => { const n = T.msgs.filter(m => m.track_id === b.dataset.tid).length; b.textContent = n || ''; });
+}
+function jump(p, t, at) {
+  if (cur()?.id === t.id) { E.seek(at); if (E.paused) E.play(); return drawWave(); }
+  playTrack(p.tracks, t, ctxOf(p));
+  A.addEventListener('loadedmetadata', () => { A.currentTime = at; }, { once: true });
+}
+
+/* Listening stats for you: per private link, what was played and how far (see apiListen) */
+function listenSummary(rows) {
+  const played = rows.filter(r => r.secs >= 20), fin = rows.filter(r => r.done || r.reach >= .9);
+  return { played: played.length, finished: fin.length, secs: rows.reduce((a, r) => a + r.secs, 0), last: Math.max(0, ...rows.map(r => r.last)) };
+}
+function statsPanel(p) {
+  const ls = p.listens || [], shares = p.shares || [], people = p.people || {};
+  /* one group per person: a team member's links and their own plays count together, under their name */
+  const by = new Map();
+  for (const s of shares) {
+    const k = s.user_id ? 'u:' + s.user_id : s.token;
+    if (!by.has(k)) by.set(k, { label: s.user_id ? people[s.user_id]?.name || s.person || s.label : s.label || 'Untitled link', tokens: s.user_id ? [k] : [], hits: 0, team: !!s.user_id });
+    const g = by.get(k); g.tokens.push(s.token); g.hits += s.hits || 0;
+  }
+  for (const r of ls) if (r.share.startsWith('u:') && !by.has(r.share)) by.set(r.share, { label: people[r.share.slice(2)]?.name || 'Someone on the team', tokens: [r.share], hits: 0, team: true });
+  const merge = rows => [...rows.reduce((m, r) => { const o = m.get(r.track_id); m.set(r.track_id, o ? { ...o, plays: o.plays + r.plays, secs: o.secs + r.secs, reach: Math.max(o.reach, r.reach), done: o.done || r.done, last: Math.max(o.last, r.last) } : { ...r }); return m; }, new Map()).values()];
+  const groups = [...by.values(), { label: 'Without a link', tokens: [''] }]
+    .map(g => ({ ...g, token: g.tokens[0], rows: merge(ls.filter(r => g.tokens.includes(r.share))) })).filter(g => g.rows.length || g.token);
+  const el = h('div.panel', h('h4', 'Listening'));
+  if (!groups.length) return el.append(h('p.mut', 'No plays yet. Plays through your private links show up here per person.')), el;
+  for (const g of groups) {
+    const sm = listenSummary(g.rows);
+    const head = h('summary', h('b', g.label, g.team && h('span.tag', 'team')), h('small', g.rows.length
+      ? ` — played ${sm.played} of ${p.tracks.length}, finished ${sm.finished} · ${fmtTime(sm.secs)} heard · ${ago(sm.last)}`
+      : ` — ${g.hits ? `opened ${g.hits}×, ` : ''}nothing played yet`));
+    const detail = p.tracks.map((t, i) => {
+      const r = g.rows.find(x => x.track_id === t.id);
+      return h('div.ls', h('span.nt-t', String(i + 1).padStart(2, '0')), h('span.ls-t', t.title),
+        h('span.ls-bar', h('i', { style: `--v:${Math.round(Math.min(1, r?.reach || 0) * 100)}` })),
+        h('small', r ? `${r.done || r.reach >= .9 ? 'finished' : Math.round(r.reach * 100) + '%'}${r.plays > 1 ? ' · ' + r.plays + '×' : ''}` : '—'));
+    });
+    el.append(h('details.lsg', head, ...detail));
+  }
+  return el;
+}
+
+/* Plays, for you: every play of this release charted by track, by person or by day, over a chosen range. Click a
+   bar to narrow everything to that track or person. Folds away; whether it is open is remembered. */
+function playsPanel(p) {
+  const st = store.get('plays', {}), V = { by: st.by || 'track', range: st.range || 30, sort: st.sort || 'plays', track: null, who: null, all: false };
+  const body = h('div.pl-body'), sum = h('small');
+  const el = h('details.panel.plays', { open: st.open !== false, ontoggle: () => { save(); if (el.open && !D) load(); } },
+    h('summary', h('h4', 'Plays'), sum), body);
+  let D = null;
+  const save = () => store.set('plays', { open: el.open, by: V.by, range: V.range, sort: V.sort });
+  const tn = Object.fromEntries(p.tracks.map((t, i) => [t.id, { name: t.title, n: i }]));
+  const wn = k => !k ? { name: 'Visitors' } : D.who[k] || { name: k.startsWith('u:') ? 'Someone on the team' : 'Old link' };
+  async function load() {
+    body.replaceChildren(h('p.mut', 'Loading…'));
+    try { D = await api('admin/plays/' + encodeURIComponent(p.slug)); draw(); } catch (e) { body.replaceChildren(h('p.mut', e.message)); }
+  }
+  const seg = (opts, cur, set) => h('div.seg', opts.map(([v, l]) => h('button', { type: 'button', class: v === cur ? 'on' : '', onclick: () => { set(v); save(); draw(); } }, l)));
+  function draw() {
+    const since = V.range ? Date.now() / 1000 - V.range * 86400 : 0;
+    const rows = D.rows.filter(r => r.t >= since && (!V.track || r.k === V.track) && (V.who === null || r.w === V.who));
+    const heard = rows.reduce((a, r) => a + r.sec, 0), fin = r => r.f || r.r >= .9;
+    sum.textContent = D.rows.length ? ` ${D.rows.length} plays · ${fmtTime(D.rows.reduce((a, r) => a + r.sec, 0))} heard · last ${ago(D.rows.at(-1).t)}` : ' none yet';
+    const chips = [V.track && h('button.chip', { type: 'button', onclick: () => { V.track = null; draw(); } }, tn[V.track]?.name || 'Track', ' ×'),
+      V.who !== null && h('button.chip', { type: 'button', onclick: () => { V.who = null; draw(); } }, wn(V.who).name, ' ×')].filter(Boolean);
+    const ctl = h('div.ps-ctl', seg([['track', 'Tracks'], ['who', 'People'], ['day', 'Days']], V.by, v => V.by = v),
+      seg([[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']], V.range, v => V.range = v),
+      V.by !== 'day' && h('select', { onchange: e => { V.sort = e.target.value; save(); draw(); } },
+        [['plays', 'Most played'], ['heard', 'Most heard'], ['fin', 'Most finished'], ['last', 'Latest'], ['name', V.by === 'track' ? 'Track order' : 'Name']].map(([v, l]) => h('option', { value: v, selected: v === V.sort }, l))), ...chips);
+    const line = h('p.pl-sum', rows.length ? `${rows.length} play${rows.length > 1 ? 's' : ''} · ${fmtTime(heard)} heard · ${Math.round(rows.filter(fin).length / rows.length * 100)}% finished` : 'No plays in this range.');
+    body.replaceChildren(ctl, line, rows.length ? V.by === 'day' ? days(rows, since) : bars(rows) : '', rows.length ? recent(rows) : '');
+  }
+  function bars(rows) {
+    const key = V.by === 'track' ? r => r.k : r => r.w, g = new Map();
+    for (const r of rows) { const k = key(r), o = g.get(k) || { k, plays: 0, heard: 0, fin: 0, last: 0, people: new Set() }; o.plays++; o.heard += r.sec; o.fin += r.f || r.r >= .9 ? 1 : 0; o.last = Math.max(o.last, r.t); o.people.add(r.w); g.set(k, o); }
+    const name = k => V.by === 'track' ? tn[k]?.name || 'Removed track' : wn(k).name;
+    const list = [...g.values()].sort(V.sort === 'name' ? (a, b) => V.by === 'track' ? (tn[a.k]?.n ?? 999) - (tn[b.k]?.n ?? 999) : name(a.k).localeCompare(name(b.k)) : (a, b) => b[V.sort] - a[V.sort]);
+    const val = o => V.sort === 'heard' ? o.heard : V.sort === 'fin' ? o.fin : o.plays, max = Math.max(1, ...list.map(val));
+    return h('div.pl-bars', list.map(o => h('button.pl-row', { type: 'button', title: 'Show only this', onclick: () => { V.by === 'track' ? V.track = o.k : V.who = o.k; V.by = V.by === 'track' ? 'who' : 'track'; draw(); } },
+      h('span.pl-n', name(o.k), V.by === 'who' && D.who[o.k]?.team && h('span.tag', 'team')),
+      h('span.pl-bar', h('i', { style: `--v:${val(o) / max * 100}` })),
+      h('small', `${o.plays}× · ${fmtTime(o.heard)} · ${o.fin} done${V.by === 'track' && o.people.size > 1 ? ` · ${o.people.size} people` : ''}`))));
+  }
+  function days(rows, since) {
+    const day = t => Math.floor((t - new Date().getTimezoneOffset() * -60) / 86400), last = day(Date.now() / 1000), first = since ? day(since) + 1 : day(rows[0].t);
+    const n = Math.max(1, last - first + 1), c = new Array(n).fill(0), hd = new Array(n).fill(0);
+    for (const r of rows) { const i = day(r.t) - first; if (i >= 0 && i < n) { c[i]++; hd[i] += r.sec; } }
+    const max = Math.max(1, ...c), W = 600, H = 120, bw = W / n;
+    const lab = i => new Date((first + i) * 86400000 + new Date().getTimezoneOffset() * 60000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const svg = `<svg viewBox="0 0 ${W} ${H + 16}" preserveAspectRatio="none" role="img" aria-label="Plays per day">` + c.map((v, i) => v ? `<rect x="${i * bw + bw * .15}" y="${H - v / max * H}" width="${Math.max(1, bw * .7)}" height="${v / max * H}"><title>${lab(i)}: ${v} play${v > 1 ? 's' : ''}, ${fmtTime(hd[i])} heard</title></rect>` : '').join('') +
+      `<line x1="0" x2="${W}" y1="${H}" y2="${H}"/></svg>`;
+    const box = h('div.pl-days'); box.innerHTML = svg;
+    return h('div', box, h('div.pl-axis', h('small', lab(0)), h('small', `most: ${max} a day`), h('small', lab(n - 1))));
+  }
+  function recent(rows) {
+    const list = rows.slice().reverse(), show = V.all ? list : list.slice(0, 12);
+    return h('div.pl-recent', h('h5', 'Each play'), show.map(r => h('div.pl-play', h('small', new Date(r.t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })),
+      h('span', wn(r.w).name), h('span.ls-t', tn[r.k]?.name || 'Removed track'), h('small', `${fmtTime(r.sec)} · ${r.f || r.r >= .9 ? 'finished' : Math.round(r.r * 100) + '%'}`))),
+      list.length > 12 && h('button.btn', { type: 'button', onclick: () => { V.all = !V.all; draw(); } }, V.all ? 'Show fewer' : `Show all ${list.length}`));
+  }
+  if (el.open) load();
+  return el;
+}
+
+/* Supporters (see apiSupporters): who bought this or holds a superfan pass and chose to be shown, with their line and
+   favourite track; the rest as a grid of small pictures or initials. Above it, for you: "You own this". */
+const supQs = p => { const q = qsOf(p.slug), o = store.get('owned', {})[p.slug]; if (o) q.set('o', o); return q.toString(); };
+function supAv(x, big) { return x.pic ? h('img.sup-pic' + (big ? '.big' : ''), { src: x.pic, alt: '', title: x.name, loading: 'lazy' }) : h('span.av' + (big ? '.big' : ''), { style: `--pc:${hue(x.name)}`, title: x.name }, initials(x.name)); }
+function supportersPanel(p) {
+  const el = h('section.sup', { id: 'supporters' });
+  const load = async () => {
+    let d; try { d = await api('supporters/' + encodeURIComponent(p.slug) + '?' + supQs(p)); } catch { return; }
+    const words = d.list.filter(x => x.text), rest = d.list.filter(x => !x.text), me = d.me;
+    const own = me.own ? h('p.sup-own', '♥ You own this', h('a', { href: '/order/' + me.own.order }, me.own.kind === 'release' ? 'your downloads' : 'your download'))
+      : me.fan ? h('p.sup-own', '♥ You have this as a superfan') : null;
+    const fav = id => p.tracks.find(t => t.id === id)?.title;
+    const admin = x => S.site.admin && h('span.sup-adm', x.pic && h('button', { type: 'button', onclick: () => adm(x, 'pic') }, 'remove picture'), h('button', { type: 'button', onclick: () => adm(x, 'all') }, 'hide'));
+    const adm = async (x, what) => { if (!await sure(what === 'pic' ? `Remove ${x.name}’s picture?` : `Take ${x.name} off the supporters?`, null, 'Yes')) return;
+      try { await api('admin/supporter/' + encodeURIComponent(p.slug), { id: x.id, what }); load(); } catch (e) { toast(e.message); } };
+    el.replaceChildren(...[own,
+      (d.list.length || me.can) && h('h4.sup-h', 'supported by'),
+      ...words.map(x => h('div.sup-row', supAv(x, true), h('div', h('b', x.name), x.fan && h('span.tag', 'superfan'), ' ', h('i', x.text), fav(x.fav) && h('i.sup-fav', ' Favourite track: ' + fav(x.fav) + '.'), admin(x)))),
+      rest.length ? h('div.sup-grid', rest.map(x => h('span.sup-cell', supAv(x), admin(x)))) : '',
+      me.can && h('button.btn.sm.sup-me', { type: 'button', onclick: () => supForm(p, me, load) }, me.row ? 'Change your entry' : 'Add yourself to the supporters')].filter(Boolean));
+  };
+  load();
+  return el;
+}
+/* a picture: cropped square and shrunk to 160 px in the browser, so only a small JPEG is sent */
+const shrink = file => new Promise((res, rej) => { const img = new Image(); img.onload = () => { const n = 160, cv = document.createElement('canvas'); cv.width = cv.height = n;
+  const s = Math.min(img.width, img.height); cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, n, n); URL.revokeObjectURL(img.src); res(cv.toDataURL('image/jpeg', .85)); };
+  img.onerror = () => rej(new Error('That file is not a picture we can read.')); img.src = URL.createObjectURL(file); });
+function supForm(p, me, done) {
+  const row = me.row || {};
+  let pic;   // undefined: keep, '': remove, data URL: new
+  const name = h('input', { type: 'text', value: me.name || '', maxLength: 40, required: true, placeholder: 'Name or alias' });
+  const text = h('textarea', { rows: 3, maxLength: 300, placeholder: 'A line about it (optional)' }); text.value = row.text || '';
+  const fav = h('select', h('option', { value: '' }, '—'), p.tracks.map(t => h('option', { value: t.id, selected: t.id === row.fav }, t.title)));
+  const prev = h('span.sup-prev'), show = () => prev.replaceChildren(supAv({ name: name.value || '?', pic: pic === undefined ? row.pic : pic }, true));
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { pic = await shrink(file.files[0]); show(); } catch (e) { toast(e.message); } } });
+  name.oninput = show; show();
+  const msg = h('div.msg');
+  const send = async body => { try { await api('supporters/' + encodeURIComponent(p.slug) + '?' + supQs(p), body); closeModal(); done(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } };
+  openModal(h('h2', me.row ? 'Your entry' : 'Add yourself'),
+    h('form', { onsubmit: e => { e.preventDefault(); send({ name: name.value, text: text.value, fav: fav.value, pic }); } },
+      h('p.mut', 'Shown publicly under this release: the name you give, your line, favourite track and picture. Never your email. Change or remove it any time.'),
+      h('div.sup-picrow', prev, h('div', h('button.btn.sm', { type: 'button', onclick: () => file.click() }, 'Choose a picture'), ' ',
+        h('button.btn.sm', { type: 'button', onclick: () => { pic = ''; show(); } }, 'Initials instead'), file)),
+      h('label.f', h('span', 'Name'), name), h('label.f', h('span', 'Your line'), text), h('label.f', h('span', 'Favourite track'), fav), msg,
+      h('div.inline', h('button.btn.solid', { type: 'submit' }, 'Save'), me.row && h('button.btn', { type: 'button', onclick: () => send({ remove: true }) }, 'Remove me'))));
+}
+
+/* A searchable list instead of the system dropdown: type to narrow it, arrows and Enter to pick. */
+function picker(items, placeholder, onPick) {
+  const list = h('div.pk-l', { role: 'listbox' }), inp = h('input.pk-i', { type: 'text', enterKeyHint: 'search', placeholder, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false' });
+  let shown = [], at = 0;
+  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const draw = () => {
+    const q = norm(inp.value).split(/\s+/).filter(Boolean);
+    shown = items.filter(x => q.every(w => norm(x.label + ' ' + (x.sub || '')).includes(w))).slice(0, 80);
+    at = Math.min(at, Math.max(0, shown.length - 1));
+    list.replaceChildren(...(shown.length ? shown.map((x, i) => h('button.pk-o' + (i === at ? '.on' : ''), { type: 'button', role: 'option', onmousedown: e => e.preventDefault(), onclick: () => pick(x) },
+      x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : h('span.pk-ph'), h('span.pk-t', h('b', x.label), x.sub && h('small', x.sub)))) : [h('p.pk-none', 'Nothing matches.')]));
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  const open = v => { box.classList.toggle('open', v); inp.setAttribute('aria-expanded', String(v)); if (v) draw(); };
+  const pick = x => { open(false); inp.value = ''; onPick(x.value); };
+  inp.onfocus = () => open(true); inp.oninput = () => { at = 0; open(true); };
+  inp.onblur = () => setTimeout(() => open(false), 120);
+  inp.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(1, shown.length); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); shown[at] && pick(shown[at]); }
+    else if (e.key === 'Escape') { inp.blur(); }
+  };
+  const box = h('div.pk', inp, list);
+  return box;
+}
+
+/* Search everything: releases, tracks (asked from the server), mixes, press, dates and merch. */
+function openSearch() {
+  const s = S.site, inp = h('input.sr-i', { type: 'text', placeholder: 'Releases, tracks, mixes, dates…', autocomplete: 'off', enterKeyHint: 'search' }), out = h('div.sr-l');
+  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const hit = (q, ...f) => q.every(w => norm(f.join(' ')).includes(w));
+  let n = 0;
+  const row = (img, title, sub, act) => h('button.sr-o', { type: 'button', onclick: act }, img ? h('img', { src: img, alt: '', loading: 'lazy' }) : h('span.pk-ph'), h('span.pk-t', h('b', title), sub && h('small', sub)));
+  const group = (name, rows) => rows.length ? [h('h5.sr-h', name), ...rows] : [];
+  const goTo = async (url, then) => { closeModal(); await go(url); then?.(); };
+  const draw = async () => {
+    const raw = inp.value.trim(), q = norm(raw).split(/\s+/).filter(Boolean), my = ++n;
+    if (!q.length) return out.replaceChildren(h('p.mut', 'Type to search.'));
+    const rel = s.playlists.filter(p => hit(q, p.title, p.artist, p.kind, (p.date || '').slice(0, 4))).slice(0, 8)
+      .map(p => row(coverOf(p, true), p.title, [p.artist, p.kind, (p.date || '').slice(0, 4)].filter(Boolean).join(' · '), () => goTo('/p/' + p.slug)));
+    const media = (s.media || []).filter(m => hit(q, m.title, m.by, m.provider)).slice(0, 8)
+      .map(m => row(m.thumb, m.title, [m.by, m.kind === 'press' ? 'press' : PROVIDER[m.provider]].filter(Boolean).join(' · '),
+        () => m.kind === 'listen' ? (closeModal(), playMedia(mediaItems(s.media, 'listen'), mediaItems(s.media, 'listen').find(x => x.id === m.id) || m)) : window.open(m.url, '_blank', 'noopener')));
+    const shows = (s.shows || []).filter(x => hit(q, x.venue, x.city, x.date, x.note)).slice(0, 6).map(x => row(null, [x.venue, x.city].filter(Boolean).join(', '), x.date && fmtDate(x.date), () => goTo('/#live')));
+    const merch = (s.merch || []).filter(x => hit(q, x.title)).slice(0, 6).map(x => row(x.image, x.title, x.price, () => x.url ? window.open(x.url, '_blank', 'noopener') : goTo('/#merch')));
+    const paint = tr => out.replaceChildren(...group('Releases', rel), ...group('Tracks', tr), ...group('Mixes & press', media), ...group('Live', shows), ...group('Merch', merch),
+      ...(rel.length + tr.length + media.length + shows.length + merch.length ? [] : [h('p.mut', tr === null ? 'Searching…' : 'Nothing found.')]));
+    paint([]);
+    if (raw.length < 2) return;
+    let tr = [];
+    try { tr = (await api('search?q=' + encodeURIComponent(raw))).tracks; } catch {}
+    if (my !== n) return;
+    paint(tr.map(t => row(cover(t.cover, true) || coverOf({ cover: t.pcover, title: t.ptitle }, true), t.title, [t.artist, t.ptitle].filter(Boolean).join(' · '),
+      () => goTo('/p/' + t.slug, () => { const r = document.querySelector(`.row[data-tid="${t.id}"]`); if (r) { r.scrollIntoView({ block: 'center' }); r.click(); } }))));
+  };
+  let tm; inp.oninput = () => { clearTimeout(tm); tm = setTimeout(draw, 160); };
+  openModal(h('div.sr', h('div.sr-top', inp, h('button.ic.sr-x', { type: 'button', onclick: closeModal, 'aria-label': 'Close' }, I('close'))), out));
+  draw(); setTimeout(() => inp.focus(), 30);
+}
+document.addEventListener('keydown', e => { if ((e.key === '/' || (e.key === 'k' && (e.metaKey || e.ctrlKey))) && !e.target.closest('input,textarea,select,[contenteditable]') && $('#modal').hidden) { e.preventDefault(); openSearch(); } });
+
+/* feedback form, promo-pool lookup, download panel */
+function gate(p) {
+  const box = h('div');
+  const me = store.get('me', {});
+  const unlock = g => { const gs = store.get('grants', {}); gs[p.slug] = g; store.set('grants', gs); toast('Downloads unlocked'); route(); };
+
+  /* Two separate things: the whole release as one zip (FLAC or MP3 only — WAV/AIFF are made in the browser, one track
+     at a time), and the format the ↓ next to each track gives. */
+  function downloads() {
+    const all = [...new Set(p.tracks.flatMap(t => t.formats))], lossless = all.includes('flac');
+    const zipUrl = f => { const q = qsOf(p.slug); q.set('p', p.slug); q.set('fmt', f); return '/dl/zip?' + q; };
+    const sel = h('select', { 'aria-label': 'Format for single tracks', onchange: () => { store.set('fmt', sel.value); note(); } },
+      ['flac', 'wav', 'aiff', 'mp3'].filter(f => all.includes(f)).map(f => h('option', { value: f }, FMT[f])));
+    sel.value = all.includes(curFmt()) ? curFmt() : 'mp3';
+    store.set('fmt', sel.value);
+    const hint = h('p.msg.dl-note');
+    const note = () => { hint.textContent = ['wav', 'aiff'].includes(sel.value) ? `${FMT[sel.value]} is made in your browser from the FLAC — the same audio, bit for bit.` : ''; hint.hidden = !hint.textContent; };
+    note();
+    return h('div.panel.dl-panel', h('h4', 'Download'),
+      h('h5', 'Whole release'),
+      h('div.inline', lossless && h('a.btn.solid', { href: zipUrl('flac') }, 'FLAC .zip'), h('a.btn' + (lossless ? '' : '.solid'), { href: zipUrl('mp3') }, 'MP3 .zip')),
+      h('p.msg', lossless ? 'The whole release comes as FLAC or MP3 only. For WAV or AIFF, download the tracks one by one below.' : 'All tracks as MP3 320 in one zip.'),
+      h('h5', 'Single tracks'),
+      lossless ? h('div.inline', h('span', 'Use ', I('down'), ' next to a track to get it as'), sel) : h('p.msg', 'Use ', I('down'), ' next to a track to get its MP3.'),
+      hint);
+  }
+
+  function form() {
+    const email = h('input', { type: 'email', required: true, value: me.email || '', autocomplete: 'email', placeholder: 'you@example.com' });
+    const name = h('input', { type: 'text', value: me.name || '', autocomplete: 'name', placeholder: 'Name / alias' });
+    const text = h('textarea', { required: true, placeholder: 'What do you think? Favourite track?' });
+    const hp = honeypot(), hc = humanCheck();
+    const msg = h('div.msg');
+    const promo = p.download === 'promo' && !p.can_download;
+    const f = h('form.panel', { onsubmit: async e => {
+      e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
+      try {
+        store.set('me', { email: email.value, name: name.value });
+        const r = await api('feedback?' + qsOf(p.slug), { slug: p.slug, email: email.value, name: name.value, text: text.value, website: hp.value, ts: await hc.token() });
+        if (r.grant) return unlock(r.grant);
+        if (promo) return f.replaceWith(choice(email.value, name.value, r.status));
+        f.replaceWith(h('div.panel', h('h4', 'Thank you'), h('p', 'Your feedback has been sent.')));
+      } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
+    } },
+      h('h4', promo ? 'Feedback → download' : 'Leave feedback'),
+      promo && h('p', 'Leave a line of feedback with your email. If you are in the promo pool, downloads unlock right away.'),
+      h('div.two', h('label.f', h('span', 'Email'), email), h('label.f', h('span', 'Name'), name)),
+      h('label.f', h('span', 'Feedback'), text), hp,
+      h('p.consent', `Your email and message are stored so ${ART()} can read and answer them and manage promo access. `, h('a', { href: '/legal#privacy' }, 'Privacy')),
+      hc.el, h('button.btn.solid', { type: 'submit' }, promo ? 'Send & unlock' : 'Send'), msg);
+    return f;
+  }
+
+  function choice(email, name, status) {
+    const msg = h('div.msg');
+    const el = h('div.panel', h('h4', 'Thank you — feedback received'),
+      h('p', status === 'requested' ? `A request to join the promo pool is already pending for ${email}.` : status === 'blocked' ? 'Downloads are not available for this address.' : `${email} is not in the promo pool yet.`));
+    if (modOn('promo') && (status === 'unknown' || status === 'donor')) el.append(h('div.actions', h('button.btn', { onclick: () => openApply({ email, name }) }, 'Apply for the promo pool')));
+    if (p.donation && status !== 'blocked') {
+      const hc = humanCheck();
+      const claim = h('button.btn', { hidden: true, onclick: async () => { try { unlock((await api('claim', { slug: p.slug, email, name, ts: await hc.token() })).grant); } catch (er) { msg.textContent = er.message; hc.reset(); } } }, 'I have donated — unlock');
+      el.append(h('h4.mt-5', 'Or download for a donation'), p.donation.note && h('p', p.donation.note),
+        h('div.inline', h('a.btn.solid', { href: p.donation.url, target: '_blank', rel: 'noopener', onclick: () => { claim.hidden = false; } }, 'Donate', I('out')), claim), hc.el);
+    }
+    el.append(msg);
+    return el;
+  }
+
+  if (p.stems) box.append(exPanel(h('div.panel', h('h4', 'Stems'), h('p.mut', 'The multitrack stems, straight from the studio folder — always the latest version.'),
+    h('a.btn.solid', { href: p.stems, target: '_blank', rel: 'noopener' }, 'Open stems folder', I('out'))), p, 'stems'));
+  if (p.can_download && p.tracks.length) box.append(p.download === 'free' ? downloads() : exPanel(downloads(), p, 'download'));
+  if (p.member) box.append(exPanel(sharePanel(p), p, 'share'));
+  if (S.site.admin && p.tracks.length) box.append(exPanel(playsPanel(p), p, 'stats'));
+  else if (p.member && p.tracks.length) box.append(exPanel(statsPanel(p), p, 'stats'));
+  if (p.tracks.length) box.append(notesPanel(p));
+  if (p.tracks.length && p.visibility !== 'private') box.append(supportersPanel(p));
+  if (!S.site.admin && !T.team) box.append(form());   // the team talks in the chat instead
+  return box;
+}
+
+/* Impressum + privacy notice. Facts come from Admin → Settings; the text describes what this site really does. */
+/* ---------------------------------------------------------------- superfan pass: the deal, the locked page, the account */
+const fanDeal = () => S.site.settings.fan_text || 'One payment, twelve months. You hear what I am working on before anyone else: drafts, work in progress, things that may never come out. No subscription — it simply ends after a year.';
+function fanBox(p) {
+  const st = S.site.settings, price = +st.fan_price || 0, open = price && (st.shop === 'on' || (st.shop === 'admin' && S.site.admin));
+  const ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err'), pf = priceField(price);
+  pf.onchange = () => { pay.textContent = `Become a superfan · ${pf.cents() != null ? eur(pf.cents()) : '—'}`; };
+  const pay = h('button.btn.solid', { onclick: async () => {
+    if (pf.cents() == null) { msg.textContent = `The lowest price is ${eur(price)}.`; return; }
+    if (!ok.checked) { msg.textContent = 'Please tick the box above first.'; return; }
+    pay.disabled = true; msg.className = 'msg'; msg.textContent = 'Taking you to PayPal…';
+    try { location.href = (await api('shop/pass', { waiver: true, cents: pf.cents() })).url; } catch (e) { pay.disabled = false; msg.className = 'msg err'; msg.textContent = e.message; } } }, `Become a superfan · ${eur(price)}`);
+  const lapsed = S.site.fan && !S.site.fan.active;
+  return h('div.fan-box', p && h('p.dlg-lead', `“${p.title}” is for superfans.`),
+    lapsed && h('p.dlg-warn', `Your pass ran out on ${new Date(S.site.fan.until * 1000).toISOString().slice(0, 10)}. Another year works the same way.`),
+    fanDeal().split(/\n\s*\n/).map(x => h('p', x.trim())),
+    h('p.msg', 'Listening only: superfan music streams here and can’t be downloaded.'),
+    open ? [st.shop_env !== 'live' && h('p.dlg-warn', 'Test mode: PayPal sandbox, no real money is taken.'),
+      h('div.name-price', h('label.f', h('span', 'Your price for 12 months, €'), pf.el), pf.note),
+      h('label.check', ok, h('span', 'I want access right away and know that my right of withdrawal ends once it is given.')),
+      st.shop_tax_note && h('p.msg', st.shop_tax_note), h('div.actions', pay), msg]
+      : h('p.msg', 'The pass is not on sale yet.'),
+    !S.site.fan && h('details.fan-in', h('summary', 'Already a superfan? Sign in'), signinRequest()));
+}
+function openFan(p) { openModal(h('h2', 'Superfan'), fanBox(p)); }
+/* The locked page: what is inside is real (number of tracks, their lengths, how much the superfans talk), but
+   blurred. The server sends only lengths and the track notes (public anyway) — no titles, no audio, no message text — so the blur hides nothing that
+   could be read from the page source. */
+const fogWords = 'lorem ipsum dolor sit amet sed do tempor magna aliqua enim minim veniam nostrud ullamco laboris nisi aliquip commodo'.split(' ');
+function fog(len, seed) {   // stand-in text of about `len` characters
+  let out = '', i = seed * 7;
+  while (out.length < len) out += (out ? ' ' : '') + fogWords[i++ % fogWords.length];
+  return out.slice(0, Math.max(3, len)).replace(/^./, ch => ch.toUpperCase());
+}
+const unlockBtn = (p, label = 'Unlock with a superfan pass') => h('button.btn.solid', { type: 'button', onclick: () => openFan(p) }, I('lock'), label);
+function viewLocked(p) {
+  document.title = `${p.title} — ${p.artist || S.site.settings.artist}`;
+  const shape = p.shape || [];
+  const tracks = shape.length ? h('div.fog-list', h('div.fog-bar', h('p', `${shape.length} track${shape.length > 1 ? 's' : ''} for superfans`), unlockBtn(p)),
+    h('div.tracks', shape.map((t, i) => h('div.row.fog-row',
+      h('span.n', String(i + 1).padStart(2, '0')), h('span.tt', h('b.fog', { 'aria-hidden': 'true' }, fog(t.len, i)), t.note && h('i.note', ...linkify(t.note))), h('span.d', t.d ? fmtTime(t.d) : '')))))
+    : h('p.mut', 'Nothing inside yet — the first tracks are on their way.');
+  const talk = h('div');
+  if (modOn('chat')) api('fanchat/' + encodeURIComponent(p.slug)).then(r => {
+    if (!r.n) return;
+    talk.replaceChildren(h('h4.fog-h', 'Superfan chat', h('span.mut', ` · ${r.n} message${r.n > 1 ? 's' : ''}`)), h('div.fog-wrap',
+      h('div.chat-l.fog', { 'aria-hidden': 'true' }, r.shape.map((m, i) => h('div.bub' + (m.host ? '.host' : ''), { style: `--pc:${m.host ? 'var(--fg)' : PALETTE[i % PALETTE.length]}` },
+        h('span.av', { style: `--pc:${m.host ? 'var(--fg)' : PALETTE[i % PALETTE.length]}` }, m.host ? initials(ART()).slice(0, 1) : '·'),
+        h('div.bub-c', h('div.bub-m', h('b', m.host ? ART() : fog(6, i + 3)), h('span', ago(m.created))), h('p', fog(m.len, i + 1)))))),
+      h('div.fog-cta', h('p', `Superfans talk with ${ART()} about the work in progress here.`), unlockBtn(p, 'Join them'))));
+  }).catch(() => {});
+  $('#app').replaceChildren(h('div.wrap.pl-page.teaser.locked', h('div.pl',
+    h('div.side', h('div.head', h('img.cv', { src: coverOf(p), 'data-art': p.cover ? null : (p.title || p.id), alt: '' }),
+      h('h1', p.title), p.artist && h('div.mono', p.artist), h('p.soon-l', h('span.tag.hot', 'Superfan'), ' locked'),
+      shape.length > 0 && h('div.meta.mono', `${shape.length} track${shape.length > 1 ? 's' : ''}${p.duration ? ' · ' + fmtTime(p.duration) : ''}`),
+      h('div.actions', unlockBtn(p, 'Unlock'))),
+      h('div.more', ...String(p.blurb || '').split(/\n\s*\n/).filter(x => x.trim()).map(x => h('p.notes', x.trim())))),
+    h('div.main', tracks, talk, h('div.panel', h('h4', 'Superfan'), fanBox(p))))));
+}
+
+/* The superfan chat under a superfan playlist, for superfans and you. Superfans see each other and your messages
+   marked "superfans"; "only me" messages are notes for yourself. New messages come in every 20 seconds. */
+function fanChat(p) {
+  const el = h('div.panel.fan-chat'), list = h('div.chat-l'), box = h('textarea', { rows: 1, placeholder: `Write to ${ART()} and the other superfans…` });
+  let st = null;
+  const aud = h('select', { title: 'Who sees your message' }, h('option', { value: 'fans' }, 'Superfans see it'), h('option', { value: 'team' }, 'Only me (a note)'));
+  const about = h('select', { title: 'About' }, h('option', { value: '' }, 'The whole playlist'), p.tracks.map(t => h('option', { value: t.id }, t.title)));
+  const load = async () => { try { st = await api('fanchat/' + encodeURIComponent(p.slug)); } catch { st = null; } };
+  const q = () => '?slug=' + encodeURIComponent(p.slug);
+  const msgEl = m => {
+    const t = m.track_id && p.tracks.find(x => x.id === m.track_id), col = m.host ? 'var(--fg)' : hue(m.name);
+    const text = h('p', m.text);
+    const edit = () => {
+      const b = h('textarea.bub-e', { rows: 1, value: m.text });
+      const done = async save => { const v = b.value.trim();
+        if (save && v && v !== m.text) { try { const r = await api('fanchat/' + m.id, { slug: p.slug, text: v }); m.text = r.text; m.edited = r.edited; } catch (e) { return toast(e.message); } }
+        draw(); };
+      b.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } });
+      text.replaceWith(b); b.focus();
+    };
+    const del = async () => {
+      if (!await sure(m.mine ? 'Delete your message?' : `Delete ${m.name}’s message?`, m.mine ? null : 'It disappears for everyone.')) return;
+      try { await api('fanchat/' + m.id + q(), undefined, 'DELETE'); } catch (e) { return toast(e.message); }
+      st.messages = st.messages.filter(x => x !== m); draw();
+    };
+    const flip = async () => { const a = m.aud === 'team' ? 'fans' : 'team';
+      try { await api('fanchat/' + m.id, { slug: p.slug, aud: a }); m.aud = a; draw(); toast(a === 'team' ? 'Now only you see it' : 'Superfans see it now'); } catch (e) { toast(e.message); } };
+    const tools = (m.mine || st.admin) && h('span.bub-x', m.mine && h('button', { type: 'button', onclick: edit }, 'edit'),
+      st.admin && m.host && h('button', { type: 'button', onclick: flip }, m.aud === 'team' ? 'show to superfans' : 'make it a note'), h('button', { type: 'button', onclick: del }, 'delete'));
+    return h('div.bub' + (m.mine ? '.me' : '') + (m.aud === 'team' ? '.note' : ''), { style: `--pc:${col}` }, avatarEl(m.name, m.host ? null : col, null, m.host),
+      h('div.bub-c', h('div.bub-m', h('b', m.name), m.aud === 'team' && h('span.tag', 'only you'), t && h('span.about', '♪ ' + t.title),
+        h('span', ago(m.created) + (m.edited ? ' · edited' : '')), tools), text));
+  };
+  const draw = () => {
+    if (!st || !st.open) { el.replaceChildren(); el.hidden = true; return; }
+    el.hidden = false;
+    const ms = st.messages;
+    list.replaceChildren(...ms.map(msgEl), ...(ms.length ? [] : [h('p.mut.chat-0', st.admin ? 'No messages yet. Say hello to your superfans.' : 'No messages yet — say hello.')]));
+    const nick = !st.admin && !st.nick && h('input.chat-n', { type: 'text', placeholder: 'Your name in the chat', maxLength: 40, value: st.me !== 'Superfan' ? st.me : '' });
+    const send = async () => {
+      const text = box.value.trim(); if (!text) return;
+      box.disabled = true;
+      try {
+        if (nick) { const r = await api('fan/name', { name: nick.value }); st.nick = st.me = r.nick; }
+        await api('fanchat', { slug: p.slug, text, track: about.value, aud: st.admin ? aud.value : undefined });
+        box.value = ''; about.value = ''; await load(); draw();
+      } catch (e) { toast(e.message); }
+      box.disabled = false; box.focus();
+    };
+    box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+    box.oninput = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 160) + 'px'; };
+    el.classList.add('ex-panel'); el.replaceChildren(h('h4', 'Superfan chat', h('button.ex-tag', { type: 'button', 'data-ex': exWhy(p, 'fanchat'), onclick: () => toast(exWhy(p, 'fanchat')) }, st.admin ? 'not public' : 'superfans')),
+      h('p.mut', st.admin ? 'Superfans see each other and your messages marked “Superfans see it”. Notes marked “only me” stay with you.' : `Only superfans and ${ART()} see this.` + (st.nick ? ` You write as ${st.nick}.` : '')),
+      h('div.chat', list, h('div.chat-c', nick && h('label.f', h('span', 'Your name in the chat — others see only this'), nick), h('div.chat-opts', p.tracks.length > 0 && about, st.admin && aud),
+        h('div.chat-row', box, h('button.btn.solid.sm', { type: 'button', onclick: send }, 'Send')))));
+    list.scrollTop = list.scrollHeight;
+  };
+  load().then(draw);
+  const poll = setInterval(async () => {
+    if (!el.isConnected) return clearInterval(poll);
+    if (document.hidden || el.contains(document.activeElement) && document.activeElement !== box) return;
+    const n = JSON.stringify(st?.messages || []); await load(); if (JSON.stringify(st?.messages || []) !== n) draw();
+  }, 20000);
+  return el;
+}
+function openFanAccount() {
+  const f = S.site.fan, until = new Date(f.until * 1000).toISOString().slice(0, 10);
+  const mine = S.site.playlists.filter(p => p.visibility === 'fan');
+  const devs = h('div.devs', h('p.msg', 'Loading…'));
+  const drawDevs = async () => { try { const r = await api('fan/devices');
+    const out = body => async () => { try { await api('fan/devices', body); toast('Signed out there'); drawDevs(); } catch (e) { toast(e.message); } };
+    devs.replaceChildren(h('div.list', r.devices.map(d => h('div', h('span.g', h('b', d.label, d.current && h('span.tag', 'this one')), h('small', 'signed in ' + new Date(d.since * 1000).toISOString().slice(0, 10))),
+        !d.current && h('button.btn.sm', { onclick: out({ id: d.id }) }, 'Sign out')))),
+      h('p.msg', `Up to ${r.max} devices at a time. To add one, ask for a sign-in link with your address on that device; a ${r.max + 1}th signs the oldest one out.`),
+      r.devices.length > 1 && h('button.btn.sm', { onclick: out({ others: true }) }, 'Sign out everywhere else'));
+  } catch (e) { devs.replaceChildren(h('p.msg', e.message)); } };
+  openModal(h('h2', 'Superfan'), h('p', f.active ? `Your pass runs until ${until}. It does not renew by itself.` : `Your pass ran out on ${until}.`),
+    h('p.mut', `Signed in as ${f.email}. New phone or cleared cookies? Ask for a sign-in link with this address.`),
+    f.active ? (mine.length ? [h('h5', 'Unlocked for you'), h('div.links', mine.map(p => h('a.btn.sm', { href: '/p/' + p.slug, onclick: closeModal }, p.title)))] : h('p.msg', 'Nothing is unlocked yet — new things show up on the home page with a Superfan tag.')) : fanBox(),
+    h('h5', 'Your devices'), devs,
+    h('div.actions', h('button.btn.sm', { onclick: async () => { await api('logout', {}); await loadSite(); closeModal(); go('/'); } }, 'Sign out on this device')));
+  drawDevs();
+}
+
+/* a quiet ask for a tip after a few plays; once it has shown it stays away for 30 days */
+function tipCount() {
+  const st = S.site.settings, n = +st.tip_after || 0;
+  if (!n || !(st.shop === 'on' || (st.shop === 'admin' && S.site.admin))) return;
+  const k = store.get('tip', { n: 0, t: 0 });
+  if (Date.now() - k.t < 30 * 864e5) return;
+  if (++k.n >= n) { k.n = 0; k.t = Date.now(); setTimeout(showTip, 5000); }
+  store.set('tip', k);
+}
+function showTip() {
+  $('#tip')?.remove();
+  const msg = h('small.tip-msg'), close = () => el.remove();
+  const give = c => async e => { const b = e.currentTarget; b.disabled = true; msg.textContent = 'Taking you to PayPal…';
+    try { location.href = (await api('shop/tip', { cents: c })).url; } catch (err) { b.disabled = false; msg.textContent = err.message; } };
+  const own = h('input.price', { type: 'text', inputMode: 'decimal', placeholder: '1 € or more', 'aria-label': 'Another amount in euro' });
+  const ownGo = h('button.btn.sm', { onclick: e => { const c = toCents(own.value); if (!(c >= 100)) { msg.textContent = 'Tips start at 1 €.'; return; } give(c)(e); } }, 'Give');
+  own.onkeydown = e => { if (e.key === 'Enter') ownGo.click(); };
+  const el = h('div', { id: 'tip', role: 'status' }, h('button.x', { 'aria-label': 'Close', onclick: close }, '×'),
+    h('b', 'Enjoying the music?'),
+    h('p', 'Nothing sits between you and the artist here — no streaming service takes a cut. If you want to support me directly, buy me a drink.'),
+    h('div.tip-btns', [300, 500, 1000].map(c => h('button.btn.sm', { onclick: give(c) }, eur(c).replace(',00', ''))), h('button.btn.sm.quiet', { onclick: close }, 'Not now')),
+    h('div.tip-own', own, ownGo),
+    S.site.settings.shop_env !== 'live' && h('small', 'Test mode: no real money is taken.'), msg);
+  document.body.append(el);
+}
+
+/* ---------------------------------------------------------------- shop: buy dialog and the buyer's download page */
+const eur = c => (c / 100).toFixed(2).replace('.', ',') + ' €';
+const toCents = v => { const n = Math.round(parseFloat(String(v).replace(',', '.')) * 100); return n > 0 ? n : ''; };
+/* "name your price": starts at our price, written with a comma like every other price; cents() is null while what is typed is below it */
+function priceField(min) {
+  const el = h('input.price', { type: 'text', inputMode: 'decimal', 'aria-label': 'Your price in euro' }), note = h('small');
+  const f = { el, note, min, set(m) { f.min = m; el.value = (m / 100).toFixed(2).replace('.', ','); f.check(); },
+    cents() { const c = toCents(el.value); return c != null && c >= f.min ? c : null; },
+    check() { const c = toCents(el.value); note.textContent = c != null && c >= f.min ? (c > f.min ? `Thank you — ${eur(c - f.min)} extra goes straight to the artist.` : `${eur(f.min)} or more, if you like.`) : `${eur(f.min)} is the lowest price.`; note.className = c != null && c >= f.min ? '' : 'err'; } };
+  el.oninput = () => { f.check(); f.onchange && f.onchange(); }; f.set(min);
+  return f;
+}
+function openBuy(p, t) {
+  const o = p.shop; if (!o) return;
+  const sellable = p.tracks.filter(x => o.tracks[x.id]);
+  const what = h('select', [o.whole && h('option', { value: '' }, `Whole release — ${o.whole.count} tracks`), sellable.map(x => h('option', { value: x.id }, x.title))].flat().filter(Boolean));
+  what.value = t ? t.id : o.whole ? '' : sellable[0].id;
+  const tier = h('select'), total = h('b'), ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err'), pf = priceField(0);
+  const item = () => what.value ? o.tracks[what.value] : o.whole;
+  const sum = () => { total.textContent = pf.cents() != null ? eur(pf.cents()) : '—'; }; pf.onchange = sum;
+  const draw = first => {
+    const c = item(), keep = first ? 'lossless' : tier.value;
+    tier.replaceChildren(...[c.lossless && h('option', { value: 'lossless' }, `Lossless (FLAC, WAV or AIFF) + MP3 — ${eur(c.lossless)}`), h('option', { value: 'mp3' }, `MP3 320 — ${eur(c.mp3)}`)].filter(Boolean));
+    tier.value = keep === 'lossless' && c.lossless ? 'lossless' : 'mp3';
+    pf.set(c[tier.value]); sum();
+  };
+  what.onchange = () => draw(); tier.onchange = () => { pf.set(item()[tier.value]); sum(); };
+  const pay = h('button.btn.solid', { onclick: async () => {
+    if (pf.cents() == null) { msg.textContent = `The lowest price is ${eur(pf.min)}.`; return; }
+    if (!ok.checked) { msg.textContent = 'Please tick the box above first.'; return; }
+    pay.disabled = true; msg.className = 'msg'; msg.textContent = 'Taking you to PayPal…';
+    try { location.href = (await api('shop/order', { slug: p.slug, track: what.value || undefined, tier: tier.value, waiver: true, cents: pf.cents() })).url; }
+    catch (e) { pay.disabled = false; msg.className = 'msg err'; msg.textContent = e.message; }
+  } }, 'Pay with PayPal');
+  openModal(h('div.dlg.buy', h('h2', 'Buy'), h('p.dlg-lead', `${p.artist || S.site.settings.artist} – ${p.title}`),
+    o.test && h('p.dlg-warn', 'Test mode: PayPal sandbox, no real money is taken.'),
+    h('label.f', h('span', 'What'), what), h('label.f', h('span', 'Format'), tier),
+    h('div.name-price', h('label.f', h('span', 'Your price, €'), pf.el), pf.note),
+    h('p.buy-total', 'Total ', total, h('small', o.tax ? ' · ' + o.tax : ' · final price')),
+    h('p.msg', 'Lossless comes as FLAC, WAV or AIFF — you choose on the download page — together with the MP3s and the cover. You pay with PayPal (account or card), then land on your download page; the link is also sent to your PayPal email address and works for 30 days.'),
+    h('label.check', ok, h('span', 'I want the download right away and agree that my right of withdrawal ends once the download is provided.')),
+    msg, h('div.dlg-btns', h('button.btn', { onclick: closeModal }, 'Cancel'), pay),
+    h('p.consent', 'Sold by ', h('a', { href: '/legal#impressum' }, S.site.settings.legal_name || S.site.settings.artist), ' · ', h('a', { href: '/legal#privacy' }, 'Privacy'))));
+  $('#modal .sheet').classList.add('sheet-dlg');
+  draw(true);
+}
+
+async function viewOrder(token) {
+  const app = $('#app'); document.title = 'Your order – ' + S.site.settings.artist;
+  const d = S.order = await api('order/' + token);
+  const head = [h('h2.sec-h', h('b', d.kind === 'tip' ? 'Thank you' : 'Your order'), h('span', d.no)), d.test && h('p.msg', 'Test order — no real money was paid.')];
+  const help = d.contact && h('p', 'Questions? Write to ', h('a', { href: 'mailto:' + d.contact }, d.contact), ' and name your order number.');
+  if (d.kind === 'pass' && d.status === 'paid') {
+    await loadSite();
+    const until = d.pass ? new Date(d.pass.until * 1000).toISOString().slice(0, 10) : '', mail = h('input', { type: 'email', value: d.pass?.email || '' }), msg = h('div.msg');
+    const mine = S.site.playlists.filter(p => p.visibility === 'fan' && !p.locked);
+    return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', 'You are a superfan'),
+      h('p', `Your pass runs until ${until}. It does not renew by itself and nothing more is charged.`),
+      d.pass?.mine ? [h('p', 'This browser is signed in. On another device, or after clearing cookies, you sign in with a link sent to this address — check that it is one you read:'),
+        h('div.inline', mail, h('button.btn', { onclick: async () => { msg.className = 'msg'; try { const r = await api('fan/email', { email: mail.value }); msg.textContent = `Saved — sign-in links go to ${r.email}.`; await loadSite(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Save address')), msg]
+        : h('p', 'A sign-in link is on its way to your PayPal address. Open it on the device you want to listen on.'),
+      mine.length ? [h('h5', 'Unlocked for you'), h('div.links', mine.map(p => h('a.btn.sm', { href: '/p/' + p.slug }, p.title)))] : null,
+      h('p', h('a.btn', { href: '/' }, 'To the music')), help)));
+  }
+  if (d.kind === 'tip' && d.status === 'paid') return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', `${eur(d.cents)} — that means a lot.`),
+    h('p', 'Your support goes straight into the music. A receipt is on its way to your PayPal address.'), h('p', h('a.btn', { href: '/' }, 'Back to the music')))));
+  if (d.status !== 'paid' || d.expired) {
+    const msg = d.expired ? 'This download link has expired. Write to us and you get a new one.'
+      : d.status === 'pending' ? 'PayPal has not confirmed your payment yet. You get an email with your download as soon as it has.'
+      : d.status === 'void' ? 'This order was cancelled.' : d.kind === 'tip' ? 'The payment was not completed, so nothing was charged.' : 'The payment was not completed, so nothing was charged. You can go back to the release and try again.';
+    return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', d.title), h('p', msg), help)));
+  }
+  const lossless = d.tier === 'lossless';
+  const fmts = lossless ? ['flac', 'wav', 'aiff', 'mp3'].filter(f => d.tracks.some(t => t.formats.includes(f))) : ['mp3'];
+  let fmt = fmts.includes(curFmt()) ? curFmt() : fmts[0];
+  const list = h('div.list.order-tracks'), zip = h('a.btn.solid'), hint = h('p.msg');
+  const sel = h('select', { onchange: () => { fmt = sel.value; store.set('fmt', fmt); draw(); } }, fmts.map(f => h('option', { value: f }, FMT[f])));
+  sel.value = fmt;
+  const draw = () => {
+    const z = fmt === 'mp3' || !lossless ? 'mp3' : 'flac';
+    zip.href = `/dl/order/${token}/zip?fmt=${z}`;
+    zip.textContent = z === 'flac' ? 'Download all — FLAC + MP3 + cover (.zip)' : 'Download all — MP3 + cover (.zip)';
+    hint.textContent = ['wav', 'aiff'].includes(fmt) ? `${FMT[fmt]} is made in your browser from the FLAC — the same audio, bit for bit.` : ''; hint.hidden = !hint.textContent;
+    list.replaceChildren(...d.tracks.map(t => { const f = t.formats.includes(fmt) ? fmt : 'mp3';
+      return h('div', h('span.g', h('b', t.title), h('small', [t.artist, fmtTime(t.duration)].filter(Boolean).join(' · '))),
+        h('a.btn.sm', { href: `/dl/order/${token}/t/${t.id}?fmt=${f}` }, FMT[f])); }));
+  };
+  draw();
+  const until = new Date(d.expires * 1000).toISOString().slice(0, 10);
+  app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', 'Thank you'),
+    h('p', h('b', d.title), ` — ${lossless ? 'lossless + MP3' : 'MP3 320'} · ${eur(d.cents)}`),
+    h('h5', 'Whole release'), h('div.inline', zip),
+    lossless && h('p.msg', 'The zip comes as FLAC + MP3 + cover only. For WAV or AIFF, download the tracks one by one below.'),
+    h('h5', 'Single tracks'), lossless && h('div.inline', h('span', 'Get each track as'), sel), hint, list,
+    h('p.msg', `This page is your download: keep the link. It works until ${fmtDate(until)}, up to ${d.max} downloads per file and format.`, d.email ? ` A receipt with this link went to ${d.email}.` : ''),
+    help, d.playlist?.slug && (store.set('owned', { ...store.get('owned', {}), [d.playlist.slug]: token }), h('p', h('a', { href: '/p/' + d.playlist.slug }, '← Back to the release'), ' · ', h('a', { href: '/p/' + d.playlist.slug + '#supporters' }, 'Add yourself to its supporters'))))));
+}
+
+function viewLegal() {
+  const st = S.site.settings, name = st.legal_name, addr = (st.legal_address || '').trim(), mail = st.legal_email || st.contact;
+  document.title = 'Impressum & Privacy – ' + st.artist;
+  const P = (...k) => h('p', ...k), H = t => h('h3', t), A = (href, t) => h('a', { href, target: '_blank', rel: 'noopener' }, t || href.replace(/^https?:\/\//, ''));
+  const who = name ? h('p', name, h('br'), ...addr.split('\n').flatMap((l, i) => i ? [h('br'), l] : [l]), mail && [h('br'), h('a', { href: 'mailto:' + mail }, mail)])
+    : h('p.msg', S.site.admin ? 'Fill in your name and postal address under Admin → Settings → Legal.' : 'Contact details follow.');
+  $('#app').replaceChildren(h('div.wrap.legal',
+    h('section', { id: 'impressum' }, h('h2.sec-h', h('b', 'Impressum')), h('div.prose', h('p.mut', 'Angaben gemäß § 5 DDG'), who,
+      P('Verantwortlich für den Inhalt nach § 18 Abs. 2 MStV: ', name || '—', '.'))),
+    h('section', { id: 'privacy' }, h('h2.sec-h', h('b', 'Privacy'), h('span', 'Datenschutzerklärung')), h('div.prose',
+      H('Who is responsible'), P('The person named in the Impressum above. Write to ', mail ? h('a', { href: 'mailto:' + mail }, mail) : 'the contact address above', ' for anything about your data.'),
+      H('Hosting'), P('This site runs on Cloudflare (Cloudflare, Inc., USA, under the EU–US Data Privacy Framework). To deliver pages and audio and to protect the site, Cloudflare processes your IP address and technical request data and keeps them in short-lived logs. ', A('https://www.cloudflare.com/privacypolicy/', 'Cloudflare privacy policy'), '.'),
+      H('What this site stores'),
+      h('ul',
+        h('li', h('b', 'Feedback, promo-pool requests and donation unlocks: '), 'your email, name (if given), message, the release and the time — to read and answer you and to manage access to promo downloads (Art. 6(1)(b) and (f) GDPR). Kept until you ask for deletion or it is no longer needed.'),
+        h('li', h('b', 'Purchases: '), 'when you buy a download, PayPal (PayPal (Europe) S.à r.l. et Cie, S.C.A., Luxembourg) handles the payment under its own privacy policy; this site never sees your card or bank details. From PayPal it receives your name, email address and country, and stores them with the order (what you bought, the price, the time, how often it was downloaded) to deliver the download, send the receipt and keep the records tax law requires (Art. 6(1)(b) and (c) GDPR). Orders are kept for 10 years (§ 147 AO).'),
+        h('li', h('b', 'Superfan pass: '), 'buying a pass creates an account with your email address and name, so you can sign in with a link sent by email (no password). A cookie keeps that device signed in for 90 days. The account stores when your pass ends and when you last signed in; you can change the address after buying, and the account is deleted on request once the pass has ended (Art. 6(1)(b) GDPR).'),
+        h('li', h('b', 'Supporters: '), 'if you bought a release or hold a superfan pass, you can add yourself to the supporters under a release: the name you choose, an optional line, favourite track and picture are shown there publicly; your email is not. You can change or remove your entry at any time, and it is only shown because you added it (Art. 6(1)(a) GDPR).'),
+        st.mycel_invite === 'on' && h('li', h('b', 'Mycel requests (the form on /why): '), 'your name, email, music link and note — only to answer you about a site of your own. Ask and they are deleted.'),
+        h('li', h('b', 'Downloads: '), 'which file was downloaded and, for promo downloads, the email that unlocked it.'),
+        h('li', h('b', 'Plays and private links: '), 'a play counter per track and how often a private link was opened. When you listen through a private link that was made for you, or signed in as a member of the team, ', st.artist, ' also sees which tracks you played and how far (seconds heard, furthest point, finished or not), under your name. Your browser also sends a random number with a private link, so the sender can see on how many devices the link is open; it is not tied to your name or IP address. Other plays are counted without anything that identifies you. Scanning one of the QR stickers adds one to a daily count, without anything about you. Messages in a release’s team chat are visible to everyone with a link to that release, with the name you give.'),
+        h('li', h('b', 'Your browser: '), 'the site remembers your light/dark choice, unlocked downloads and private-link keys in local storage on your device. There are no advertising or tracking cookies. A login cookie exists only for the site owner.')),
+      H('Embedded players'), P('Mixes and videos from SoundCloud, Mixcloud and YouTube load only when you press play on one of them. From then on, that provider receives your IP address and may set cookies. YouTube is embedded in its privacy-enhanced mode. ',
+        A('https://soundcloud.com/pages/privacy', 'SoundCloud'), ' · ', A('https://www.mixcloud.com/privacy/', 'Mixcloud'), ' · ', A('https://policies.google.com/privacy', 'YouTube/Google'), '.'),
+      st.analytics_token ? [H('Visitor statistics'), P('Cloudflare Web Analytics counts page views without cookies and without building profiles of visitors.')] : null,
+      H('Mailing list'), P('If you subscribe, your email address, the time and your confirmation are stored. You only get mails after confirming the link we send (double opt-in), and every mail has a one-click unsubscribe link. Mails are sent through Resend (Resend, Inc., USA, under the EU–US Data Privacy Framework). ', A('https://resend.com/legal/privacy-policy', 'Resend privacy policy'), '.'),
+      H('Protection against bots'), P('Forms are protected by Cloudflare Turnstile, which checks technical browser signals instead of puzzles and sets no tracking cookies. To stop floods of submissions, a daily-changing hash of your IP address is kept for at most 24 hours.'),
+      H('Notifications'), P('When you send feedback or a request, the site owner gets an email (through Cloudflare) and may get a push notification that contains no personal data.'),
+      H('Your rights'), P('You can ask for access to, correction or deletion of your data, restrict or object to its use, and receive it in a portable form. You can also complain to a data protection authority — in Berlin: ',
+        A('https://www.datenschutz-berlin.de', 'Berliner Beauftragte für Datenschutz und Informationsfreiheit'), '.')))));
+}
+
+/* track sheet: details for visitors, editor for admin */
+function openTrack(t, p) {
+  const admin = S.site.admin;
+  const save = body => api('admin/track/' + t.id, body);
+  const kv = [['Stage', t.stage], ['Remixer', t.remixer], ['BPM', t.bpm], ['Key', t.key], ['Length', fmtTime(t.duration)], ['Year', t.year], ['Genre', t.genre], ['ISRC', t.isrc],
+    admin && ['Master', `${(t.ext || '').toUpperCase()} ${t.lossless ? `${t.bits}/${Math.round(t.rate / 1000)}` : ''}`], admin && ['Plays', String(t.plays ?? 0)]].filter(x => x && x[1]);
+  const appears = t.appears?.length ? [h('h5', 'Also on'), h('div.links', t.appears.map(a => h('a.btn.sm', { href: '/p/' + a.slug }, a.title)))] : null;
+  if (!admin) return openModal(h('h2', t.title), h('div.mono.mut', t.artist || p.artist),
+    h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
+    t.notes && [h('h5', 'Notes'), h('p.lyrics', t.notes)], t.lyrics && [h('h5', 'Lyrics'), h('p.lyrics', t.lyrics)],
+    t.links?.length ? [h('h5', 'Featured in'), linkBtns(t.links)] : null, appears,
+    p.can_download && t.status === 'ready' ? [h('h5', 'Download'), h('div.links', t.formats.map(f => { const q = qsOf(p.slug); q.set('p', p.slug); q.set('fmt', f); return h('a.btn.sm', { href: `/dl/${t.id}?${q}` }, FMT[f] + (isOrig(t, f) ? ' · original' : '')); }))] : null,
+    p.member?.rights.share && h('div.actions', h('button.btn', { onclick: () => shareTrack(t, p) }, 'Share this track…')));
+  const done = () => { S.dirty = true; closeModal(); };
+  openModal(h('h2', t.title), h('div.mono.mut', `${t.name || ''} · ${fmtSize(t.size || 0)}`),
+    !p.teaser && h('div.actions', h('button.btn.solid', { onclick: () => shareTrack(t, p) }, 'Share this track…')),
+    h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
+    fld('Title', t, 'title', save), h('div.two', fld('Artist (if different)', t, 'artist', save), fld('Remixer — written as the remixer tag', t, 'remixer', save)),
+    fld('Badge — e.g. Self-mastered, Pre-mix, Final master (empty = none)', t, 'stage', save),
+    h('div.three', fld('BPM', t, 'bpm', save), fld('Key', t, 'key', save), fld('Year', t, 'year', save)),
+    h('div.two', fld('Genre', t, 'genre', save), fld('ISRC', t, 'isrc', save)),
+    fld('Notes', t, 'notes', save, { area: true }), fld('Lyrics', t, 'lyrics', save, { area: true, rows: 6 }),
+    fld('Featured in — outside playlists, charts, mixes; one link per line', t, 'links', save, { area: true, get: linksText, set: parseLinks, ph: 'Spotify playlist | https://…' }),
+    appears,
+    h('div.actions', h('button.btn.solid', { onclick: done }, 'Done'),
+      h('button.btn', { onclick: () => pickImage('/api/admin/cover/track/' + t.id, () => toast('Track artwork saved')) }, 'Track artwork'),
+      h('button.btn.danger', { onclick: () => delTrack(t, done) }, 'Delete track')));
+}
+
+/* "Who is it for?": suggests the people you already made links for (and your team). Picking one says who they are
+   and passes their role and colour on to the new link; picking a team member offers sending it to them instead. */
+async function whoField(input, { onPick, onTeam } = {}) {
+  let d = { people: [], team: [] };
+  try { d = await api('team/people'); } catch {}
+  const id = 'who-' + Math.random().toString(36).slice(2, 8);
+  const list = h('datalist', { id }, d.people.map(x => h('option', { value: x.label }, `${x.role}${x.on.length ? ' · ' + x.on.join(', ') : ''}`)),
+    d.team.filter(u => !d.people.some(x => x.label.toLowerCase() === u.name.toLowerCase())).map(u => h('option', { value: u.name }, `on your team · ${u.role}`)));
+  input.setAttribute('list', id); input.autocomplete = 'off';
+  const hint = h('div.who-hint');
+  const check = () => {
+    const v = input.value.trim().toLowerCase(), pr = d.people.find(x => x.label.toLowerCase() === v), tm = d.team.find(u => u.name.toLowerCase() === v);
+    hint.replaceChildren(
+      pr ? h('span', `You made links for ${pr.label} before (${pr.role}${pr.on.length ? ': ' + pr.on.join(', ') : ''}). This one gets the same role and colour.`) : '',
+      tm && onTeam ? h('span', ` ${tm.name} is on your team. `, h('button.linkish', { type: 'button', onclick: () => onTeam(tm) }, `Send it to ${tm.name} instead`), ' — it lands in their “Sent to you”.')
+        : tm ? h('span', ` ${tm.name} is on your team: this link is listed under them, and their own plays count with it.`) : '');
+    onPick?.(pr || null);
+  };
+  input.addEventListener('input', check); input.addEventListener('change', check);
+  return [list, hint];
+}
+
+/* Send one track to one person: makes a small private playlist with just that track and a private link to it.
+   The original playlist stays as it is. */
+async function sendTrack(t, p, pre) {
+  let team;
+  try { team = (await api('admin/team')).users.filter(u => u.role !== 'superfan'); } catch (e) { return toast(e.message); }
+  if (!team.length) return toast('Nobody on the team yet — add people in Admin → Team.');
+  let to = pre && team.some(u => u.id === pre) ? pre : team[0].id;   // the first one (or the one you chose) is picked; tap another name to change
+  const who = h('div.links', team.map(u => h('button.btn.sm' + (u.id === to ? '.solid' : ''), { type: 'button', onclick: e => {
+    to = u.id; who.querySelectorAll('button').forEach(b => b.classList.remove('solid')); e.currentTarget.classList.add('solid'); } }, u.name)));
+  const note = h('textarea', { rows: 3, placeholder: 'hey, look at this' }), mail = h('input', { type: 'checkbox', checked: true });
+  const r = await ask({ title: `Send “${t.title}”`, lead: 'To someone on the team. If they don’t have this release, they get a page with just this track.',
+    body: [who, h('label.f', h('span', 'Message'), note), h('label.inline.mono', mail, 'also send an email')], buttons: [{ label: 'Send', value: true, solid: true }] });
+  if (!r) return;
+  if (!to) return toast('Pick who gets it');
+  try { const d = await api('admin/send', { playlist: p.id, track: t.id, to, note: note.value, mail: mail.checked });
+    toast(`Sent to ${d.name}${d.mailed ? ' — email is on its way' : ''}`); } catch (e) { toast(e.message); }
+}
+/* Share one track, or several ticked in the editor: a private link that opens only those tracks. One track can also
+   go straight to someone on the team instead. */
+const shareTrack = (t, p) => shareTracks([t], p);
+async function shareTracks(ts, p) {
+  const one = ts.length === 1, t = ts[0], what = one ? `“${t.title}”` : `${ts.length} tracks`;
+  if (S.site.admin && one) {
+    const how = await ask({ title: `Share ${what}`, lead: 'Send it to someone on the team, or make a private link for anyone else.',
+      buttons: [{ label: 'Private link…', value: 'link' }, { label: 'Send to the team…', value: 'team', solid: true }] });
+    if (!how) return;
+    if (how === 'team') return sendTrack(t, p);
+  }
+  const mayDl = S.site.admin || p.member?.rights.download;
+  const name = h('input', { type: 'text', placeholder: 'e.g. Lena — video creator' }), dl = h('input', { type: 'checkbox' });
+  const until = h('input.exp', { type: 'date', value: new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10) });
+  const note = h('textarea', { rows: 3, placeholder: one ? 'Shown on their page, e.g. “Would love to use your video for this track.”' : 'Shown on their page, e.g. “The four I talked about.”' });
+  let picked = null, toTeam = null;
+  const [who, hint] = await whoField(name, { onPick: pr => { picked = pr; }, onTeam: S.site.admin && one ? tm => { toTeam = tm; closeModal(); } : null });
+  const r = await ask({ title: `Share ${what}`, lead: one ? 'A private link to only this track. Nothing else from this release is visible.' : `A private link to only these tracks. Nothing else from “${p.title}” is visible.`,
+    body: [!one && h('ul.dlg-list', ts.map(x => h('li', h('b', x.title)))),
+      h('label.f', h('span', 'Who is it for?'), name, who, hint), h('label.f', h('span', 'A line for them (optional)'), note),
+      h('div.inline', mayDl && h('label.inline.mono', dl, 'can download'), h('label.inline.mono', 'until', until))],
+    buttons: [{ label: 'Make the link', value: true, solid: true }] });
+  if (toTeam) return sendTrack(t, p, toTeam.id);
+  if (!r) return;
+  try {
+    const d = await api('team/track-share', { playlist: p.id, tracks: ts.map(x => x.id), label: name.value, note: note.value, role: picked?.role, color: picked?.color, download: dl.checked, expires: endOfDay(until.value) });
+    const copy = () => navigator.clipboard.writeText(d.url).then(() => toast('Link copied'));
+    openModal(h('h2', 'Link ready'), h('p', `A private link to ${what} for ${name.value.trim()}${dl.checked ? ', with download' : ', listening only'}. They see only ${one ? 'this track' : 'these tracks'}, nothing else from “${p.title}”.`),
+      h('input.mono', { type: 'text', value: d.url, readOnly: true, onfocus: e => e.target.select() }),
+      h('div.actions', h('button.btn.solid', { onclick: copy }, 'Copy link'), h('a.btn', { href: '/p/' + d.slug, onclick: closeModal }, 'Open its page')),
+      h('p.mut', `It is listed under the private links of “${p.title}”, marked with ${one ? 'the track' : 'its tracks'}. You see there when it is opened and what is played, and “Revoke” switches it off.`));
+    copy().catch(() => {});
+    if (S.site.admin) loadSite();
+  } catch (e) { toast(e.message); }
+}
+
+/* ------------------------------------------------------------ admin */
+
+/* Team members sign in with a link from their mail: this page shows who it's for and a button (mail scanners open
+   links on their own; a button keeps them from using it up). */
+async function viewSignin() {
+  const t = new URLSearchParams(location.search).get('t') || '', app = $('#app');
+  document.title = 'Sign in – ' + S.site.settings.artist;
+  let who, fan;
+  try { ({ name: who, fan } = await api('signin/peek?t=' + encodeURIComponent(t))); }
+  catch (e) { return app.replaceChildren(h('div.wrap', h('div.panel.narrow', h('h4', 'Sign in'), h('p', e.message), signinRequest()))); }
+  const msg = h('div.msg.err');
+  app.replaceChildren(h('div.wrap', h('div.panel.narrow', h('h4', fan ? 'Superfan sign-in' : 'Team sign-in'), h('h2', `Hi ${who}.`),
+    h('p.mut', 'You’ll stay signed in on this device for 90 days.'),
+    h('button.btn.solid', { onclick: async () => { try { await api('signin', { t }); await loadSite(); const nx = new URLSearchParams(location.search).get('next') || ''; go(/^\/p\/[\w-]+(\?play=[\w-]+)?$/.test(nx) ? nx : S.site.member ? '/admin' : '/', true); } catch (e) { msg.textContent = e.message; } } }, 'Sign in'), msg)));
+}
+function signinRequest() {
+  const email = h('input', { type: 'email', required: true, autocomplete: 'email', placeholder: 'you@example.com' }), hp = honeypot(), msg = h('div.msg');
+  return h('form', { onsubmit: async e => {
+    e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
+    try { await api('signin/request', { email: email.value, website: hp.value }); msg.textContent = 'If that address is known here, a sign-in link is on its way. It works for 30 minutes.'; }
+    catch (er) { msg.className = 'msg err'; msg.textContent = er.message; }
+  } }, h('p.mut', 'On the team or a superfan? Get a sign-in link by email.'), h('div.inline', email, h('button.btn', { type: 'submit' }, 'Send link')), hp, msg);
+}
+/* "Sent to you": what the artist sent this team member, as message cards. Each can be marked read or unread, archived
+   or deleted (for them). On a phone: swipe right to mark read or unread, left to archive, further left to delete. */
+function sentBox(d) {
+  const box = h('section.sent'), st = { arch: false, list: d.sent || [], n: d.archived || 0 };
+  const edit = (x, b) => api('team/sent/' + x.id, b);
+  const drop = x => { st.list = st.list.filter(y => y !== x); draw(); };
+  const act = {
+    read: async x => { const v = !x.read; x.read = v ? Date.now() / 1000 : null; draw(); try { await edit(x, { read: v }); } catch (e) { toast(e.message); } },
+    archive: async x => { st.n += st.arch ? -1 : 1; drop(x); try { await edit(x, { archived: !st.arch });
+      toast(st.arch ? 'Back in your inbox' : 'Archived', { label: 'Undo', run: () => {   // back on screen at once; the server follows
+        st.n += st.arch ? 1 : -1; st.list.push(x); st.list.sort((a, b) => b.created - a.created); draw();
+        edit(x, { archived: st.arch }).catch(e => toast(e.message)); } }); }
+      catch (e) { toast(e.message); } },
+    del: async x => { if (st.arch) st.n--; drop(x); let undone = false;
+      toast('Deleted', { label: 'Undo', run: () => { undone = true; st.list.push(x); st.list.sort((a, b) => b.created - a.created); if (st.arch) st.n++; draw(); } });
+      setTimeout(() => { if (!undone) edit(x, { gone: true }).catch(e => toast(e.message)); }, 5200); },   // deleted for good once Undo is gone
+  };
+  const card = x => {
+    const href = `/p/${x.slug}?${x.token ? `k=${x.token}&` : ''}play=${x.track_id}`;
+    const face = h('div.mail-face',
+      h('a.mail-head', { href, draggable: false }, h('img.mail-cv', { draggable: false, src: coverOf({ cover: x.cover || x.pcover, title: x.title }, true), alt: '' }),
+        h('div.mail-h', h('b', x.title), h('span.t-meta.mut', [x.playlist !== x.title && x.playlist, ago(x.created)].filter(Boolean).join(' · ')))),
+      x.note && h('p.mail-text', x.note),
+      h('div.mail-act',
+        h('button.btn.sm', { type: 'button', onclick: () => act.read(x) }, x.read ? 'Mark unread' : 'Mark read'),
+        h('button.btn.sm', { type: 'button', onclick: () => act.archive(x) }, st.arch ? 'Back to inbox' : 'Archive'),
+        h('button.btn.sm.quiet', { type: 'button', onclick: () => act.del(x) }, 'Delete')));
+    const el = h('article.mail' + (x.read ? '' : '.unread'), h('div.mail-under', h('span.mail-left', x.read ? 'Unread' : 'Read'), h('span.mail-right', st.arch ? 'Inbox' : 'Archive')), face);
+    swipe(el, face, { right: () => act.read(x), left: () => act.archive(x), far: () => act.del(x) });
+    return el;
+  };
+  const draw = () => box.replaceChildren(...[
+    h('h2.sec-h', h('b', st.arch ? 'Archive' : 'Sent to you'), h('span', st.arch ? 'newest first' : `from ${S.site.settings.artist}`)),
+    st.list.length && h('p.mail-hint.t-small.mut', 'Swipe right to mark read or unread, left to ' + (st.arch ? 'put back in the inbox' : 'archive') + ', all the way left to delete.'),
+    st.list.length ? h('div.mail-list', st.list.map(card)) : h('p.empty', st.arch ? 'Nothing archived.' : 'Nothing new. Archived messages stay in the archive.'),
+    (st.n > 0 || st.arch) && h('button.btn.sm.mt-4', { type: 'button', onclick: async () => {
+      if (st.arch) { const r = await api('team/home'); Object.assign(st, { arch: false, list: r.sent, n: r.archived }); }
+      else { const r = await api('team/sent'); Object.assign(st, { arch: true, list: r.sent }); }
+      draw(); } }, st.arch ? '← Inbox' : `Archive (${st.n})`)].filter(Boolean));   // replaceChildren would print false and 0 as text
+  if (!st.list.length && !st.n) return null;
+  draw();
+  return box;
+}
+/* swipe a card sideways (touch only; the page still scrolls up and down): right, left, or far left */
+function swipe(el, face, on) {
+  let x0, y0, dx = 0, live = false, id = null;
+  const set = v => { face.style.transform = v ? `translateX(${v}px)` : ''; el.dataset.dir = v > 0 ? 'r' : v < 0 ? 'l' : ''; el.classList.toggle('far', v < -el.clientWidth * .6); };
+  face.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; x0 = e.clientX; y0 = e.clientY; dx = 0; live = false; id = e.pointerId; face.classList.remove('snap'); });
+  face.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!live) { if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { id = null; return; } if (Math.abs(mx) < 10) return; live = true; try { face.setPointerCapture(id); } catch {} }
+    dx = mx; set(dx);
+  });
+  const end = e => {
+    if (e.pointerId !== id) return; id = null;
+    if (!live) return;
+    if (e.type === 'pointercancel') { face.classList.add('snap'); set(0); live = false; return; }   // the browser took the touch over: nothing happened
+    const w = el.clientWidth; face.classList.add('snap');
+    if (dx < -w * .6) { set(-w); setTimeout(on.far, 160); }
+    else if (dx < -80) { set(-w); setTimeout(on.left, 160); }
+    else if (dx > 80) { set(0); on.right(); }
+    else set(0);
+    live = false;
+  };
+  face.addEventListener('pointerup', end); face.addEventListener('pointercancel', end);
+  face.addEventListener('click', e => { if (dx && Math.abs(dx) > 10) { e.preventDefault(); e.stopPropagation(); dx = 0; } }, true);   // a swipe is not a tap on the link
+}
+/* a team member's start page: the releases they can share */
+async function viewTeamHome() {
+  const d = await api('team/home'), app = $('#app');
+  document.title = 'Team – ' + S.site.settings.artist;
+  app.replaceChildren(h('div.wrap.team-home',
+    h('p.greet', { style: d.color ? `--pc:${d.color}` : null }, greeting(d.name)),
+    sentBox(d),
+    d.rights?.playlists && [h('h2.sec-h', h('b', 'Your playlists'), h('span', `only you and ${ART()} see them`)),
+      h('p.mut', 'Collect tracks for a label or a club: use + next to any track on your releases. When a list is ready, open it and make a private link for them.'),
+      h('div.grid', d.releases.filter(p => p.own).map(p => h('a.card', { href: '/p/' + p.slug },
+        h('img.cv', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
+        h('h3', p.title), h('div.meta', `${p.n} track${p.n === 1 ? '' : 's'}${p.links ? ` · ${p.links} link${p.links > 1 ? 's' : ''}` : ''}`))),
+        h('button.card.new-pl', { type: 'button', onclick: () => newList().then(r => r && go('/p/' + r.slug)) }, h('span', I('plus')), h('h3', 'New playlist')))],
+    h('h2.sec-h', h('b', 'Your releases'), h('span', d.role)),
+    d.releases.some(p => !p.own) ? h('div.grid', d.releases.filter(p => !p.own).map(p => h('a.card', { href: '/p/' + p.slug },
+      h('img.cv', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
+      h('h3', p.title, p.visibility !== 'public' && h('span.tag', p.visibility)),
+      h('div.meta', p.links ? `${p.links} link${p.links > 1 ? 's' : ''}` : 'no links yet'))))
+      : h('p.empty', 'Nothing shared with you yet.'),
+    h('p.mut.mt-6', 'Open a release to listen, talk to the team, and make a private link for each club, promoter or podcast.'),
+    h('div.actions', h('button.btn.sm', { onclick: async () => { await api('logout', {}); await loadSite(); go('/'); } }, 'Sign out'))));
+}
+
+/* A team member's own playlists: + on a track puts it into one of them (or a new one). */
+async function newList(first) {
+  const name = h('input', { type: 'text', placeholder: 'e.g. For Kompakt, Club ideas, Late-night' });
+  const r = await ask({ title: 'New playlist', lead: `Only you and ${ART()} see it, until you send someone a private link.`, body: h('label.f', h('span', 'Name'), name),
+    buttons: [{ label: 'Make it', value: true, solid: true }] });
+  if (!r) return null;
+  try { const d = await api('team/playlist', { title: name.value, add: first?.id }); toast(first ? `Added to “${d.title}”` : `Made “${d.title}”`); return d; } catch (e) { toast(e.message); return null; }
+}
+/* You, while listening: + on a track moves or copies it to another release or playlist, without the editor.
+   Copy adds it at the end there; Move also takes it out of this one (its track links follow it). */
+async function moveCopy(t, p) {
+  const others = S.site.playlists.filter(x => x.id !== p.id && !x.locked)
+    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'release' ? 1 : -1) || a.title.localeCompare(b.title));   // playlists first: that's where tracks usually go
+  const has = new Set((t.appears || []).map(a => a.slug));
+  const find = h('input', { type: 'text', placeholder: 'Find a release or playlist…', autocomplete: 'off' });
+  const list = h('div.pick-l.mc-l');
+  const act = async (x, move) => {
+    try {
+      const tg = await fetchPl(x.slug);
+      if (!tg.tracks.some(y => y.id === t.id)) await api('admin/playlist/' + x.id, { tracks: [...tg.tracks.map(y => y.id), t.id] });
+      if (move) { await api('admin/playlist/' + p.id, { tracks: p.tracks.filter(y => y.id !== t.id).map(y => y.id) }); }
+      closeModal(); toast(`${move ? 'Moved' : 'Copied'} “${t.title}” to “${x.title}”`);
+      await loadSite(); if (move) route();
+    } catch (e) { toast(e.message); }
+  };
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    list.replaceChildren(...others.filter(x => !q || x.title.toLowerCase().includes(q)).map(x => h('div.pick.mc',
+      h('span', x.title, h('small', ` ${x.kind === 'release' ? 'release' : 'playlist'} · ${x.count}${x.visibility !== 'public' ? ' · ' + (x.visibility === 'fan' ? 'superfan' : x.visibility) : ''}`)),
+      has.has(x.slug) ? h('small', 'already in it') : h('span.mc-b',
+        h('button.btn.sm', { type: 'button', onclick: () => act(x, false) }, 'Copy'),
+        h('button.btn.sm.solid', { type: 'button', onclick: () => act(x, true) }, 'Move')))));
+  };
+  find.oninput = draw; draw();
+  openModal(h('h2', `“${t.title}”`), h('p.dlg-lead', `Copy it to another release or playlist, or move it there (it leaves “${p.title}”).`), find, list);
+  setTimeout(() => find.focus(), 60);
+}
+async function addToList(t) {
+  let d;
+  try { d = await api('team/mine?track=' + encodeURIComponent(t.id)); } catch (e) { return toast(e.message); }
+  const list = h('div.pick-l', d.playlists.map(pl => h('button.pick' + (pl.has ? '.on' : ''), { type: 'button', onclick: async () => {
+    try { await api('team/playlist/' + pl.id, pl.has ? { remove: t.id } : { add: t.id }); toast(pl.has ? `Took it out of “${pl.title}”` : `Added to “${pl.title}”`); closeModal(); } catch (e) { toast(e.message); } } },
+    h('span', pl.title), h('small', pl.has ? 'in it · take out' : `${pl.n} track${pl.n === 1 ? '' : 's'}`))));
+  openModal(h('h2', `Add “${t.title}” to…`), d.playlists.length ? list : h('p.mut', 'No playlists yet — make the first one.'),
+    h('div.actions', h('button.btn' + (d.playlists.length ? '' : '.solid'), { onclick: async () => { closeModal(); await newList(t); } }, I('plus'), 'New playlist')));
+}
+function editOwn(p) {
+  const title = h('input', { type: 'text', value: p.title }), notes = h('textarea', { rows: 4, value: p.notes || '', placeholder: 'A few lines for the people you send it to' });
+  openModal(h('h2', 'Your playlist'), h('label.f', h('span', 'Name'), title), h('label.f', h('span', 'Notes — shown on the page'), notes),
+    h('div.actions', h('button.btn.solid', { onclick: async () => {
+      try { const r = await api('team/playlist/' + p.id, { title: title.value, notes: notes.value }); closeModal(); toast('Saved'); go('/p/' + r.slug, true); } catch (e) { toast(e.message); } } }, 'Save'),
+      h('button.btn.danger', { onclick: async () => {
+        if (!await sure(`Delete “${p.title}”?`, 'The playlist and its private links go; the tracks stay on their releases.')) return;
+        try { await api('team/playlist/' + p.id, undefined, 'DELETE'); toast('Deleted'); go('/admin'); } catch (e) { toast(e.message); } } }, 'Delete playlist…')));
+}
+
+/* Which releases a team member may open: a list like the release lists (cover, title, tracks), ticks at the end.
+   Unreleased, private and superfan ones come first; public releases are folded away, since everyone can listen to
+   those already (ticking one only adds the team extras there: downloads, links, stats, chat). Their own playlists
+   are theirs and listed without a tick; other members' own playlists are left out. */
+function accessList(u, pls, o = {}) {
+  const given = new Set(u.access), el = h('div.acc');
+  const first = o.who || String(u.name || '').split(/\s+/)[0] || 'them';
+  const save = async () => { try { await (o.save ? o.save([...given]) : api('admin/team/' + u.id, { access: [...given] })); toast('Saved'); } catch (e) { toast(e.message); } draw(); };
+  const VIS = { private: 'private', unlisted: 'unlisted', teaser: 'teaser', fan: 'superfan', public: 'public' };
+  const row = pl => h('label.acc-r' + (given.has(pl.id) ? '.on' : ''),
+    h('img', { src: coverOf(pl, true), 'data-art': pl.cover ? null : (pl.title || pl.id), alt: '', loading: 'lazy' }),
+    h('span.acc-t', h('b', pl.title), h('small', [pl.kind === 'release' ? 'release' : 'playlist', `${pl.n} track${pl.n === 1 ? '' : 's'}`, (pl.date || '').slice(0, 4)].filter(Boolean).join(' · '))),
+    pl.visibility !== 'public' ? h('span.tag' + (pl.visibility === 'fan' ? '.hot' : ''), VIS[pl.visibility] || pl.visibility) : h('span'),   // keeps the ticks in one column
+    h('input', { type: 'checkbox', checked: given.has(pl.id), onchange: e => { e.target.checked ? given.add(pl.id) : given.delete(pl.id); save(); } }));
+  function draw() {
+    const mine = o.save ? [] : pls.filter(pl => pl.owner === u.id), open = pls.filter(pl => !pl.owner);
+    const missing = (o.roleRels || []).filter(id => !given.has(id) && open.some(pl => pl.id === id));
+    const closed = open.filter(pl => pl.visibility !== 'public'), pub = open.filter(pl => pl.visibility === 'public');
+    const pubOn = pub.filter(pl => given.has(pl.id)).length, closedOn = closed.filter(pl => given.has(pl.id)).length;
+    const det = h('details.acc-pub', { open: pubOn > 0 || null },
+      h('summary', `Public releases — ${pubOn ? `${pubOn} of ${pub.length} ticked` : `${pub.length}, none ticked`}`),
+      h('p.mut', `Everyone can listen to these already. Tick one only if ${first} should get the team extras there: downloads, private links, stats and the team chat.`),
+      h('div.acc-l', pub.map(row)));
+    el.replaceChildren(
+      ...(missing.length ? [h('div.acc-miss', h('span', `The ${u.role} role comes with ${missing.length} release${missing.length > 1 ? 's' : ''} ${first} can’t open yet.`),
+        h('button.btn.sm', { type: 'button', onclick: () => { missing.forEach(id => given.add(id)); save(); } }, `Add ${missing.length === 1 ? 'it' : 'them'}`))] : []),
+      h('div.acc-h', h('b', 'Unreleased, private & superfan'), h('small.mut', `${closedOn} of ${closed.length} ticked`)),
+      closed.length ? h('div.acc-l', closed.map(row)) : h('p.mut', 'Nothing unreleased yet.'),
+      ...(mine.length ? [h('div.acc-h', h('b', `${first}’s own playlists`), h('small.mut', 'always theirs')),
+        h('div.acc-own', mine.map(pl => h('a.btn.sm', { href: '/p/' + pl.slug }, pl.title, h('span.n', pl.n))))] : []),
+      det);
+  }
+  draw();
+  return el;
+}
+
+/* deleting a track: it goes for good, into the Removed log, and the sync tool won't bring it back */
+async function delTrack(t, after) {
+  const other = t.appears || [];
+  const r = await ask({ title: `Delete “${t.title}”?`, lead: 'Its audio is deleted for good and the sync tool won’t upload it again.',
+    body: other.length > 0 && h('div.dlg-warn', h('h5', 'It disappears from these playlists too'), h('ul.dlg-list', other.map(a => h('li', h('i', a.title))))),
+    reason: 'e.g. duplicate, early version', buttons: [{ label: 'Delete track', value: true, danger: true }] });
+  if (!r) return;
+  try { await api('admin/track/' + t.id + '?reason=' + encodeURIComponent(r.reason), undefined, 'DELETE'); toast('Deleted'); after?.(); }
+  catch (e) { toast(e.message); }
+}
+
+async function viewAdmin(tab) {
+  const app = $('#app'); document.title = 'Admin – ' + S.site.settings.artist;
+  if (!S.site.admin && S.site.member) return viewTeamHome();
+  if (!S.site.admin) {
+    const setup = S.site.setup, pw = h('input', { type: 'password', autocomplete: setup ? 'new-password' : 'current-password', required: true, minLength: setup ? 8 : 1 }), msg = h('div.msg.err');
+    return app.replaceChildren(h('div.wrap', h('form.panel.narrow', { onsubmit: async e => { e.preventDefault(); try { await api(setup ? 'setup' : 'login', { password: pw.value }); await loadSite(); route(); } catch (er) { msg.textContent = er.message; } } },
+      h('h4', setup ? 'First run — choose an admin password' : 'Admin'), h('label.f', h('span', 'Password'), pw), h('button.btn.solid', { type: 'submit' }, setup ? 'Set password' : 'Log in'), msg),
+      !setup && h('div.panel.narrow.mt-4', h('h4', 'Team'), signinRequest())));
+  }
+  const d = await api('admin/all'); S.lib = d.tracks;
+  const tabs = ['library', 'media', 'pool', 'list', 'team', 'feedback', 'live', 'merch', 'shop', 'removed', 'settings'].filter(t => !({ pool: 'promo', team: 'team' }[t]) || modOn({ pool: 'promo', team: 'team' }[t]));
+  const body = h('div');
+  const add = (...k) => body.append(...k.flat(9).filter(x => x != null && x !== false && x !== ''));
+  const again = () => viewAdmin(tab);
+  const del = (path, what) => async () => { if (!what || await sure(`Delete ${what}?`)) { await api(path, undefined, 'DELETE'); again(); } };
+  const inp = (ph, type = 'text') => h('input', { type, placeholder: ph });
+
+  if (tab === 'library') {
+    const mk = kind => async () => { const p = await api('admin/playlist', { title: kind === 'release' ? 'New release' : 'New playlist', kind }); S.edit = true; go('/p/' + p.slug); };
+    const ctx = { title: 'Library', artist: S.site.settings.artist, href: '/admin' };
+    const lp = { tracks: d.tracks, artist: S.site.settings.artist, can_download: false };
+    add(
+      h('div.actions', h('button.btn.solid', { onclick: mk('playlist') }, '+ New playlist'), h('button.btn', { onclick: mk('release') }, '+ New release')),
+      h('h2', `Playlists & releases — ${S.site.playlists.length}`),
+      h('div.list', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
+        h('a.g', { href: '/p/' + p.slug }, h('b', p.title), h('small', `${p.kind} · ${p.visibility} · downloads ${p.download} · ${p.count} tracks`)),
+        h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')))),
+      h('h2', 'Covers'), coverBatch(S.site.playlists, again),
+      h('h2', `All tracks — ${d.tracks.length}`), syncHint('library'),
+      h('div.tracks.mt-4', d.tracks.map((t, i) => { const r = trackRow(t, i, lp, ctx, { edit: true, remove: () => delTrack(t, again) }); r.querySelector('.grip').remove(); r.style.gridTemplateColumns = '28px 1fr auto auto';
+        r.querySelector('.tt').append(h('i', t.appears.length ? 'In: ' + t.appears.map(a => a.title).join(', ') : 'Not in any playlist')); return r; })));
+    if (d.tracks.some(t => t.status === 'processing')) setTimeout(() => location.pathname.startsWith('/admin') && again(), 2000);
+  }
+
+  if (tab === 'pool') {
+    const ta = h('textarea', { placeholder: 'Paste email addresses — one per line.\nName <email@example.com> works too.' }), role = inp('Group / role (optional) — e.g. DJ, press');
+    const req = d.contacts.filter(c => c.status === 'requested').length;
+    add(h('h2', 'Add to promo pool'), ta, h('div.inline.mt-2', role,
+      h('button.btn.solid', { onclick: async () => { const r = await api('admin/contacts', { text: ta.value, role: role.value }); toast(`${r.added} added`); again(); } }, 'Add'),
+      h('a.btn', { href: '/api/admin/contacts.csv' }, 'Export CSV')),
+      h('h2', `Contacts — ${d.contacts.length}` + (req ? ` · ${req} waiting` : '')),
+      h('div.list', d.contacts.map(c => {
+        const sel = h('select', { onchange: async () => { await api('admin/contact', { email: c.email, status: sel.value }); toast('Saved'); again(); } }, ['promo', 'requested', 'donor', 'blocked'].map(s => h('option', { value: s }, s)));
+        sel.value = c.status;
+        return h('div', h('div.g', h('b', c.email, c.status === 'requested' && h('span.tag.hot', 'wants in')), h('small', [c.name, c.role, c.note].filter(Boolean).join(' · '))), sel,
+          h('button.ic', { onclick: del('admin/contact?email=' + encodeURIComponent(c.email), c.email) }, I('close')));
+      })), !d.contacts.length && h('p.empty', 'Nobody yet. People in the pool get free downloads after leaving feedback.'));
+  }
+
+  if (tab === 'feedback') {
+    add(h('div.actions', h('a.btn', { href: '/api/admin/feedback.csv' }, 'Export CSV')),
+      h('h2', `Feedback — ${d.feedback.length}`),
+      h('div.list', d.feedback.map(f => h('div', h('div.g', h('b', f.name || f.email, h('span.tag', f.status || 'outsider')),
+        h('small', [f.email, f.playlist || 'deleted playlist', f.track && (f.track + (f.at != null ? ' @ ' + fmtTime(f.at) : '')), stamp(f.created)].filter(Boolean).join(' · ')), h('p.fb', f.text)),
+        h('button.ic', { onclick: del('admin/feedback/' + f.id, 'this feedback') }, I('close'))))),
+      !d.feedback.length && h('p.empty', 'No feedback yet.'),
+      h('h2', 'Recent downloads'),
+      h('div.list', d.downloads.map(x => h('div', h('div.g', h('b', x.track || (x.track_id === '*' ? 'Whole release (.zip)' : 'Unlock')), h('small', `${x.playlist || ''} · ${x.fmt || '—'} · ${x.email || x.via} · ${stamp(x.created)}`))))),
+      !d.downloads.length && h('p.empty', 'No downloads yet.'));
+  }
+
+  if (tab === 'live') {
+    const f = { date: inp('', 'date'), city: inp('City, country'), venue: inp('Venue / event'), url: inp('Ticket or info link'), note: inp('Note — e.g. live, b2b…') };
+    add(h('h2', 'Add a date'), h('div.three', f.date, f.city, f.venue), h('div.two.mt-3', f.url, f.note),
+      h('div.actions', h('button.btn.solid', { onclick: async () => { if (!f.date.value) return toast('Pick a date'); await api('admin/show', Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]))); again(); } }, 'Add date')),
+      h('p.msg', 'Past and upcoming are split automatically by date.'),
+      h('h2', `Dates — ${d.shows.length}`),
+      h('div.list', d.shows.map(s => h('div', h('div.g', h('b', `${fmtDate(s.date)} — ${s.city}`), h('small', [s.venue, s.note, s.url].filter(Boolean).join(' · '))),
+        h('button.ic', { onclick: del('admin/show/' + s.id, 'this date') }, I('close'))))));
+  }
+
+  if (tab === 'list') {
+    const subs = await api('admin/subscribers');
+    const n = st => subs.filter(x => x.status === st).length;
+    add(h('div.actions', h('a.btn', { href: '/api/admin/subscribers.csv' }, 'Export confirmed (CSV)')),
+      h('p.msg', `${n('confirmed')} confirmed · ${n('pending')} waiting for confirmation · ${n('unconfirmed')} added before emails were set up · ${n('unsubscribed')} unsubscribed. The CSV includes each person’s unsubscribe link — put it in every newsletter.`),
+      h('h2', `Subscribers — ${subs.length}`),
+      h('div.list', subs.map(x => h('div', h('div.g', h('b', x.email), h('small', `${x.status} · ${stamp(x.created)}${x.confirmed ? ' · confirmed ' + stamp(x.confirmed) : ''}`)),
+        h('button.ic', { title: 'Remove', onclick: async () => { if (await sure(`Remove ${x.email}?`, 'They stop getting the mailing list.', 'Remove')) { await api('admin/subscriber?email=' + encodeURIComponent(x.email), undefined, 'DELETE'); again(); } } }, I('close'))))),
+      !subs.length && h('p.empty', 'No subscribers yet.'));
+  }
+
+  if (tab === 'media') {
+    const media = S.site.media || [];
+    const f = { url: inp('Link — YouTube, SoundCloud, Mixcloud, or an article'), title: inp('Title (filled in automatically if empty)'),
+      by: inp('By / outlet — e.g. Secret Thirteen, The Quietus'), date: inp('Date — 2015-12-14 or 2015') };
+    const kind = h('select', h('option', { value: 'listen' }, 'Mix / live / video'), h('option', { value: 'press' }, 'Press / article'));
+    // pasting a link picks the kind: links that play here (SoundCloud, YouTube, Mixcloud) are mixes, others press
+    f.url.addEventListener('input', () => { const u = f.url.value.trim(); if (/^https?:\/\//.test(u)) kind.value = /(soundcloud\.com|youtube\.com|youtu\.be|mixcloud\.com)\//i.test(u) ? 'listen' : 'press'; });
+    const artist = h('select', [...new Set([...namesOf(S.site.settings), ...media.map(m => m.artist).filter(Boolean)])].map(n => h('option', { value: n }, n)));
+    const msg = h('div.msg'); let editing = null;
+    const btn = h('button.btn.solid', { onclick: async () => {
+      msg.className = 'msg'; msg.textContent = 'Saving…';
+      try {
+        await api('admin/media', { id: editing, keep_thumb: !!editing, kind: kind.value, artist: artist.value, ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])) });
+        await loadSite(); again();
+      } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
+    } }, 'Add');
+    const fill = m => { editing = m.id; for (const k in f) f[k].value = m[k] || ''; kind.value = m.kind; artist.value = m.artist || ART(); btn.textContent = 'Save changes'; window.scrollTo(0, 0); };
+    const list = k => media.filter(m => m.kind === k).map(m => h('div',
+      m.thumb ? h('img.fit', { src: m.thumb, width: 40, height: 40, alt: '' }) : null,
+      h('div.g', h('b', m.title, m.artist && m.artist !== ART() && h('span.tag', m.artist)), h('small', [fmtDate(m.date), m.by, PROVIDER[m.provider] || 'link'].filter(Boolean).join(' · '))),
+      h('a.btn.sm', { href: m.url, target: '_blank', rel: 'noopener' }, 'Open', I('out')), h('button.btn.sm', { onclick: () => fill(m) }, 'Edit'),
+      h('button.ic', { onclick: async () => { if (await sure(`Remove “${m.title}”?`, null, 'Remove')) { await api('admin/media/' + m.id, undefined, 'DELETE'); await loadSite(); again(); } } }, I('close'))));
+    add(h('h2', 'Add a mix, video or article'), f.url, h('div.two.mt-3', f.title, f.by), h('div.three.mt-3', f.date, kind, artist),
+      h('div.actions', btn), msg,
+      h('p.msg', 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.'),
+      h('h2', `Mixes & live — ${media.filter(m => m.kind === 'listen').length}`), h('div.list', list('listen')),
+      h('h2', `Press — ${media.filter(m => m.kind === 'press').length}`), h('div.list', list('press')));
+  }
+
+  if (tab === 'merch') {
+    const f = { title: inp('Item'), price: inp('Price — e.g. €25'), url: inp('Shop link') }; let file = null;
+    const pick = h('input', { type: 'file', accept: 'image/*', onchange: e => { file = e.target.files[0]; } });
+    add(h('h2', 'Add an item'), h('div.three', f.title, f.price, f.url), h('div.actions', pick,
+      h('button.btn.solid', { onclick: async () => {
+        if (!f.title.value) return toast('Give it a name');
+        const r = await api('admin/merch', Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])));
+        if (file) await uploadCover('merch', r.id, file).catch(e => toast(e.message));
+        again(); } }, 'Add item')),
+      h('h2', `Items — ${d.merch.length}`),
+      h('div.list', d.merch.map(m => h('div', h('img', { src: cover(m.image, true) || art(m.title), width: 40, height: 40, alt: '' }),
+        h('div.g', h('b', m.title), h('small', [m.price, m.url].filter(Boolean).join(' · '))), h('button.ic', { onclick: del('admin/merch/' + m.id, m.title) }, I('close'))))));
+  }
+
+  if (tab === 'removed') {   // the log of deleted tracks; the sync skips everything listed here
+    const rm = await api('admin/removed');
+    add(h('h2', `Removed — ${rm.length}`),
+      h('p.mut', 'Tracks you deleted. The sync tool never uploads these files again (same audio or same file path). “Allow again” lets the next sync pick a file up once more.'),
+      h('div.list', rm.map(r => h('div', h('div.g', h('b', r.title || '(untitled)'), h('small', [fmtDate(new Date(r.removed * 1000).toISOString()), r.reason, r.path].filter(Boolean).join(' · '))),
+        h('button.btn.sm', { onclick: async () => { await api('admin/removed/' + r.id, undefined, 'DELETE'); toast('The sync may upload it again'); again(); } }, 'Allow again')))),
+      !rm.length && h('p.empty', 'Nothing removed yet.'));
+  }
+
+  if (tab === 'team') {   // people with their own sign-in: what they may share
+    const t = await api('admin/team');
+    const invite = async u => {
+      const r = await api(`admin/team/${u.id}/invite`, {});
+      await navigator.clipboard.writeText(r.link).catch(() => {});
+      toast(r.sent ? `Sign-in link mailed to ${u.email} (and copied)` : 'Sign-in link copied — send it to them');
+    };
+    const name = inp('Name, e.g. Maya'), email = inp('Email', 'email'), role = h('select', t.roles.map(r => h('option', { value: r }, r)));
+    const roleHint = h('p.mut');
+    const showRole = () => { const n = t.role_rights.find(r => r.name === role.value)?.releases.length || 0;
+      roleHint.textContent = n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} from the start (set in Roles, below). Tick more after adding.` : `The ${role.value} role has no releases yet: tick them after adding, or set them for the role in Roles, below.`; };
+    role.onchange = showRole; showRole();
+    add(h('h2', `Team — ${t.users.length}`),
+      h('p.mut', 'People with their own sign-in. They see only the releases you tick; what they may do there comes from their role (Roles, below). They can’t change anything else. No passwords: they get a one-time link by email and stay signed in for 90 days. Remove signs them out at once; links they made keep working until you revoke them.'),
+      h('div.list', t.users.map(u => h('div.person',
+        h('div.person-top', avatarEl(u.name, u.color),
+          h('div.g', h('b', u.name), h('small', `${u.email} · ${u.role} · ${u.last ? 'last sign-in ' + ago(u.last) : 'not signed in yet'}`)),
+          h('button.btn.sm', { onclick: () => invite(u) }, 'Sign-in link'),
+          h('button.btn.sm.danger', { onclick: del('admin/team/' + u.id, `${u.name} from the team (they’re signed out at once)`) }, 'Remove')),
+        h('details.person-more', { open: (S.teamOpen ||= new Set()).has(u.id), ontoggle: e => e.target.open ? S.teamOpen.add(u.id) : S.teamOpen.delete(u.id) },
+          h('summary', 'Role and releases'),
+          h('div.person-edit',
+            h('select', { onchange: async e => { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); } }, t.roles.map(r => h('option', { value: r, selected: u.role === r }, r))),
+            accessList(u, t.playlists, { roleRels: t.role_rights.find(r => r.name === u.role)?.releases })))))),
+      h('div.panel', h('h4', 'Add someone'), h('div.inline', name, email, role,
+        h('button.btn.solid.sm', { onclick: async () => {
+          try { const r = await api('admin/team', { name: name.value, email: email.value, role: role.value });
+            await navigator.clipboard.writeText(r.link).catch(() => {});
+            toast(r.sent ? 'Added — invite mailed (link copied too)' : 'Added — invite link copied, send it to them'); again(); }
+          catch (e) { toast(e.message); } } }, 'Add & invite')),
+        roleHint),
+      rolesPanel(t, again, del, inp));
+  }
+
+  if (tab === 'shop') {
+    const sh = await api('admin/shop'), st = sh.settings, rd = sh.ready, base = +st.shop_track_price || 0;
+    const keyMsg = (m, names) => { const k = (rd.keys || {})[m] || 'missing';
+      return k === 'missing' ? `PayPal ${m} keys missing: add ${names} in Cloudflare` : k === 'unreachable' ? `PayPal ${m} could not be reached just now` : `PayPal ${k.replace('rejected', 'rejects the ' + m + ' keys')}: paste ${names} again in Cloudflare`; };
+    const pick = (opts, v) => { const s = h('select', opts.map(([k, l]) => h('option', { value: k }, l))); s.value = v || opts[0][0]; return s; };
+    const mode = pick([['off', 'Off — nothing is for sale'], ['admin', 'Only me — buy buttons show when I am signed in as admin'], ['on', 'On — for everyone']], st.shop);
+    const env = pick([['sandbox', 'PayPal sandbox — test money'], ['live', 'PayPal live — real money']], st.shop_env);
+    const def = inp('e.g. 1,50'), tax = inp('e.g. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.');
+    def.value = base ? (base / 100).toFixed(2) : ''; tax.value = st.shop_tax_note || '';
+    const fanP = inp('empty = not on sale'), fanT = h('textarea', { rows: 4, placeholder: fanDeal() }); fanP.inputMode = 'decimal'; fanP.value = +st.fan_price ? (st.fan_price / 100).toFixed(2) : ''; fanT.value = st.fan_text || '';
+    const tipN = inp('empty = never ask'); tipN.inputMode = 'numeric'; tipN.value = st.tip_after || '';
+    const mark = (ok, yes, no) => h('li' + (ok ? '.ok' : '.no'), ok ? '✓ ' + yes : '✗ ' + no);
+    const price = (v, ph, save) => { const el = h('input.price', { type: 'text', inputMode: 'decimal', placeholder: ph, value: v ? (v / 100).toFixed(2) : '', onchange: () => save(el.value.trim()) }); return el; };
+    const openSet = S.shopOpen ||= new Set();
+    const test = async (p, track) => { try {
+      const lossless = track ? track.lossless : p.tracks.some(t => t.lossless);
+      const r = await api('admin/shop/test', { slug: p.slug, track: track?.id, tier: lossless ? 'lossless' : 'mp3', email: S.site.settings.legal_email || S.site.settings.contact });
+      toast(r.mailed ? 'Test order made, receipt sent to your address' : 'Test order made (no receipt mail: mail is not set up)'); go('/order/' + r.token);
+    } catch (e) { toast(e.message); } };
+    const act = (o, action, q) => async () => { if (q && !await sure(q, null, 'Yes')) return; try { const r = await api('admin/order/' + o.id, { action }); toast(r.mailed === false && action !== 'void' && action !== 'delete' ? 'Done — but no mail went out (no address or mail not set up)' : 'Done'); again(); } catch (e) { toast(e.message); } };
+    /* price list: one row per release, price editable in the row, tracks as a table underneath */
+    const save = async body => { try { await api('admin/shop/item', body); return true; } catch (e) { toast(e.message); return false; } };
+    const state = p => { const on = p.tracks.filter(t => t.sale), all = on.length === p.tracks.length, single = on.filter(t => (t.price || base) > 0);
+      return { on, single, whole: all && p.price > 0, blocked: !all && p.price > 0 }; };
+    const relNode = p => {
+      const { on, single, whole, blocked } = state(p), open = openSet.has(p.id);
+      const redo = () => { const old = p._el, act = document.activeElement, ix = old.contains(act) ? [...old.querySelectorAll('input,button')].indexOf(act) : -1;
+        const neu = relNode(p); old.replaceWith(neu); if (ix >= 0) neu.querySelectorAll('input,button')[ix]?.focus(); count(); };
+      const chip = whole ? h('span.tag.hot', 'On sale') : single.length ? h('span.tag', blocked ? 'Tracks only' : 'Single tracks') : h('span.tag.off', 'Not for sale');
+      const pin = price(p.price, '—', async v => { if (await save({ kind: 'playlist', id: p.id, price: v })) { p.price = toCents(v); redo(); } });
+      pin.setAttribute('aria-label', 'Release price, MP3, in euro');
+      const head = h('div.rel-head',
+        h('button.rel-tog', { 'aria-expanded': String(open), title: open ? 'Hide tracks' : 'Show tracks', onclick: () => { open ? openSet.delete(p.id) : openSet.add(p.id); redo(); } },
+          p.cover ? h('img', { src: coverOf(p, true), alt: '', loading: 'lazy' }) : h('span.nocover'),
+          h('span.g', h('b', p.title), h('small', [p.kind, (p.date || '').slice(0, 4), p.visibility !== 'public' && p.visibility, `${on.length}/${p.tracks.length} tracks`, p.tags_ok ? 'tags OK' : null].filter(Boolean).join(' · ')))),
+        chip,
+        h('label.rel-price', h('span', 'MP3 €'), pin),
+        h('span.rel-ll', whole ? eur(p.price + sh.extra) : blocked ? 'not whole' : '', whole && h('small', 'lossless')));
+      const body = open && h('div.rel-body',
+        blocked && h('p.msg', 'This release has a price but is not sold whole, because some tracks are not ticked. Buyers can still get the ticked tracks one by one.'),
+        h('div.rel-tools',
+          h('label.check', h('input', { type: 'checkbox', checked: !!p.tags_ok, onchange: async e => { if (await save({ kind: 'playlist', id: p.id, tags_ok: e.target.checked })) { p.tags_ok = e.target.checked ? 1 : 0; redo(); } } }), h('span', 'Tags OK')),
+          (whole || single[0]) && h('button.btn.sm', { title: 'A paid order without PayPal, to see the download page', onclick: () => test(p, whole ? null : single[0]) }, 'Test order'),
+          h('a.btn.sm', { href: '/p/' + p.slug }, 'Open release')),
+        h('div.trk.hd', h('span'), h('span', '#'), h('span', 'Track'), h('span.r', 'MP3 €'), h('span.r', 'Lossless')),
+        p.tracks.map((t, i) => { const c = t.price || base;
+          return h('div.trk' + (t.sale ? '' : '.off'),
+            h('input', { type: 'checkbox', checked: !!t.sale, 'aria-label': 'For sale: ' + t.title, onchange: async e => { if (await save({ kind: 'track', id: t.id, sale: e.target.checked })) { t.sale = e.target.checked; redo(); } else e.target.checked = !!t.sale; } }),
+            h('span.n', String(i + 1)),
+            h('span.ti', t.title, t.artist && t.artist !== p.artist ? h('small', t.artist) : null, !t.lossless && h('small', 'MP3 only')),
+            price(t.price, base ? (base / 100).toFixed(2) : '—', async v => { if (await save({ kind: 'track', id: t.id, price: v })) { t.price = toCents(v); redo(); } }),
+            h('span.r', !t.sale ? 'not sold' : !c ? '—' : t.lossless ? eur(c + sh.extra) : 'MP3 only')); }));
+      return p._el = h('div.rel' + (open ? '.open' : ''), { 'data-id': p.id }, head, body);
+    };
+    const rels = sh.playlists.filter(p => p.tracks.length);
+    const find = h('input', { type: 'search', placeholder: 'Find a release or track', value: S.shopFind || '' });
+    const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], ['public', 'Public only']], S.shopShow);
+    const listEl = h('div.shop-list'), countEl = h('p.msg');
+    const count = () => { const n = rels.filter(p => state(p).whole).length, m = rels.filter(p => !state(p).whole && state(p).single.length).length;
+      countEl.textContent = `${n} release${n === 1 ? '' : 's'} sold whole · ${m} with single tracks only · ${rels.length - n - m} not for sale`; };
+    const fill = () => { const q = (S.shopFind = find.value.trim()).toLowerCase(), f = S.shopShow = show.value;
+      const hit = rels.filter(p => { const st2 = state(p), sale = st2.whole || st2.single.length;
+        return (f === 'all' || (f === 'sale' && sale) || (f === 'none' && !sale) || (f === 'public' && p.visibility === 'public'))
+          && (!q || p.title.toLowerCase().includes(q) || p.tracks.some(t => t.title.toLowerCase().includes(q))); });
+      listEl.replaceChildren(countEl, ...(hit.length ? hit.map(relNode) : [h('p.msg', 'Nothing matches.')])); count(); };
+    find.oninput = fill; show.onchange = fill; fill();
+const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes')) return; try { await api('admin/playlist/' + p.id, { visibility: v }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } };
+    const fanNow = sh.playlists.filter(p => p.visibility === 'fan'), fanCan = sh.playlists.filter(p => p.visibility !== 'fan' && p.tracks.length);
+    const fanSel = h('select', h('option', { value: '' }, 'Choose a playlist…'), fanCan.map(p => h('option', { value: p.id }, `${p.title} — now ${p.visibility}`)));
+    const fanPl = h('div.fans', h('h5', `Superfan playlists — ${fanNow.length}`),
+      fanNow.length ? h('div.list', fanNow.map(p => h('div', h('span.g', h('b', p.title), h('small', `${p.tracks.length} tracks · locked for everyone without a pass`)),
+        h('a.btn.sm', { href: '/p/' + p.slug }, 'Open'), h('button.btn.sm', { title: 'Back to private: only you and private links', onclick: setVis(p, 'private') }, 'Make private'))))
+        : h('p.msg', 'None yet. Pick one below, or choose “Superfan” under “Who can see it” in a playlist’s editor.'),
+      h('div.inline', fanSel, h('button.btn', { onclick: () => { const p = sh.playlists.find(x => x.id === fanSel.value); if (!p) return toast('Choose a playlist first');
+        setVis(p, 'fan', p.visibility === 'public' ? { t: `Lock “${p.title}” for superfans?`, b: 'It is public now. Visitors without a pass will only see the blurred cover and the title.' }
+          : p.visibility === 'private' ? { t: `Show “${p.title}” as a locked superfan playlist?`, b: 'It is private now. Its title and blurred cover become visible on the home page; the music stays locked.' } : null)(); } }, 'Make it a superfan playlist')));
+    const fanAct = (u, action, q) => async () => { if (q && !await sure(q, null, 'Yes')) return; try { await api('admin/fan/' + u.id, { action }); toast('Done'); again(); } catch (e) { toast(e.message); } };
+    const gMail = inp('their@email', 'email'), gName = inp('Name'), gSelf = h('input', { type: 'checkbox', checked: true });
+    const fansEl = h('div.fans', h('h5', `Superfans — ${sh.fans.filter(u => u.fan_until > Date.now() / 1000).length} active`),
+      sh.fans.length ? h('div.list', sh.fans.map(u => { const on = u.fan_until > Date.now() / 1000;
+        return h('div', h('span.g', h('b', u.name, u.role !== 'superfan' && h('span.tag', 'team: ' + u.role)), h('small', [u.email, (on ? 'until ' : 'ended ') + new Date(u.fan_until * 1000).toISOString().slice(0, 10), u.last ? 'last seen ' + stamp(u.last).slice(0, 10) : 'never signed in'].join(' · '))),
+          h('button.btn.sm', { title: 'Add 12 months', onclick: fanAct(u, 'extend', `Give ${u.name} another 12 months?`) }, '+ 12 months'),
+          on && h('button.btn.sm.danger', { title: 'End the pass now and sign them out', onclick: fanAct(u, 'revoke', `End ${u.name}’s pass now?`) }, 'End pass')); }))
+        : h('p.msg', 'No superfans yet.'),
+      h('div.inline', gName, gMail, h('label.inline.mono', { title: 'No mail from the site: you get the sign-in link to put into your own message' }, gSelf, 'I send the link myself'),
+        h('button.btn', { onclick: async () => { try {
+          const r = await api('admin/fan/new', { email: gMail.value, name: gName.value, nomail: gSelf.checked });
+          if (r.link) {
+            const copy = () => navigator.clipboard.writeText(r.link).then(() => toast('Link copied'));
+            openModal(h('h2', `${gName.value.trim() || 'Their'} superfan pass`), h('p', `A pass for 12 months is on ${gMail.value.trim()}. Put this sign-in link into your message:`),
+              h('input.mono', { type: 'text', value: r.link, readOnly: true, onfocus: e => e.target.select() }), h('div.actions', h('button.btn.solid', { onclick: copy }, 'Copy link')),
+              h('p.mut', 'It works once, for 30 days, and signs that browser in. On another device they ask for a new link with their address at ' + location.origin + '/signin.'));
+            copy().catch(() => {});
+          } else toast(r.mailed ? 'Pass given — sign-in link sent' : 'Pass given (no mail: mail is not set up)');
+          again(); } catch (e) { toast(e.message); } } }, 'Give a pass')),
+      h('p.msg', 'Give a pass for free, to a friend or to yourself on another address to try it out. The site mails them a sign-in link, or you send it yourself.'));
+    /* sales dashboard: figures, a 30-day chart, best sellers, then the orders */
+    const salesEl = h('div.sales');
+    const drawSales = () => {
+      const scope = S.salesScope ||= sh.orders.some(o => o.env === 'live' && !o.own && o.status === 'paid') ? 'live' : 'test', flt = S.salesShow ||= 'paid';
+      // your own test purchases (real money, marked "Test purchase") count with the sandbox, never as real sales
+      const real = o => o.env === 'live' && !o.own;
+      const mine = sh.orders.filter(o => scope === 'live' ? real(o) : !real(o)), paid = mine.filter(o => o.status === 'paid');
+      const sum = a => a.reduce((n, o) => n + o.cents, 0), tips = paid.filter(o => o.kind === 'tip'), sold = paid.filter(o => !['tip', 'pass'].includes(o.kind));
+      const day = t => new Date(t * 1000).toISOString().slice(0, 10), today = Date.now() / 1000, month = new Date().toISOString().slice(0, 7);
+      const thisMonth = paid.filter(o => day(o.paid || o.created).startsWith(month));
+      const days = Array.from({ length: 30 }, (_, i) => { const k = day(today - (29 - i) * 86400); return { k, c: sum(paid.filter(o => day(o.paid || o.created) === k)) }; });
+      const top = Math.max(1, ...days.map(x => x.c));
+      const tile = (label, value, sub) => h('div.tile', h('small', label), h('b', value), sub && h('span', sub));
+      const group = (list, key) => { const m = new Map(); for (const o of list) { const k = key(o), g = m.get(k) || { k, n: 0, c: 0 }; g.n++; g.c += o.cents; m.set(k, g); } return [...m.values()].sort((x, y) => y.c - x.c); };
+      const rows = (title, list, empty) => h('div.rank', h('h5', title), list.length ? list.slice(0, 6).map(g => h('div', h('span.g', g.k), h('span.n', g.n + '×'), h('b', eur(g.c)),
+        h('i', { style: `--v:${Math.round(g.c / list[0].c * 100)}` }))) : h('p.msg', empty));
+      const kindOf = o => o.kind === 'pass' ? 'Superfan passes' : o.kind === 'tip' ? 'Tips' : o.kind === 'release' ? 'Whole releases' : 'Single tracks';
+      const shown = mine.filter(o => flt === 'all' || (flt === 'paid' ? o.status === 'paid' || o.status === 'pending' : flt === 'open' ? o.status === 'new' : o.status === 'void'));
+      const pickS = (opts, v, set) => { const el = pick(opts, v); el.onchange = () => { set(el.value); drawSales(); }; return el; };
+      salesEl.replaceChildren(
+        h('div.shop-bar', pickS([['live', 'Real sales'], ['test', 'Sandbox and test orders']], scope, v => S.salesScope = v),
+          pickS([['paid', 'Paid'], ['open', 'Unfinished checkouts'], ['void', 'Voided'], ['all', 'All orders']], flt, v => S.salesShow = v)),
+        h('div.tiles', tile('Revenue', eur(sum(paid)), `${paid.length} order${paid.length === 1 ? '' : 's'}`),
+          tile('This month', eur(sum(thisMonth)), `${thisMonth.length} order${thisMonth.length === 1 ? '' : 's'}`),
+          tile('Average order', sold.length ? eur(Math.round(sum(sold) / sold.length)) : '—', sold.length ? `${sold.filter(o => o.tier === 'lossless').length} lossless · ${sold.filter(o => o.tier !== 'lossless').length} MP3` : 'no sales yet'),
+          tile('Tips', eur(sum(tips)), `${tips.length} tip${tips.length === 1 ? '' : 's'}`)),
+        h('div.chart', { role: 'img', 'aria-label': 'Revenue per day, last 30 days' },
+          days.map(x => h('div.cbar', { title: `${x.k}: ${eur(x.c)}` }, h('i', { style: `--v:${x.c ? Math.max(4, Math.round(x.c / top * 100)) : 0}` })))),
+        h('div.chart-x', h('span', days[0].k.slice(5).split('-').reverse().join('.')), h('span', 'last 30 days · best day ' + eur(top === 1 && !sum(paid) ? 0 : Math.max(...days.map(x => x.c)))), h('span', 'today')),
+        h('div.ranks', rows('Best sellers', group(sold, o => o.title), 'Nothing sold yet.'), rows('What people buy', group(paid, kindOf), 'Nothing yet.'),
+          rows('Countries', group(paid, o => o.country || 'unknown'), 'Nothing yet.')),
+        shown.length ? h('div.list.orders', shown.map(o => h('div', h('span.g', h('b', `${o.no} · ${o.title}`),
+          h('small', [stamp(o.created), o.kind === 'pass' ? 'pass' : o.kind === 'tip' ? 'tip' : o.tier === 'lossless' ? 'lossless' : 'MP3', eur(o.cents), o.status === 'new' ? 'not paid' : o.status, o.env !== 'live' && o.env, o.own && 'your test purchase', o.email, o.name, o.country, o.dl ? o.dl + ' downloads' : ''].filter(Boolean).join(' · '))),
+          h('a.btn.sm', { href: '/order/' + o.token }, 'Open'),
+          o.status === 'paid' && h('button.btn.sm', { title: 'Send the receipt and link again', onclick: act(o, 'resend') }, 'Resend'),
+          o.status === 'paid' && !['tip', 'pass'].includes(o.kind) && h('button.btn.sm', { title: '30 more days and fresh download counts, then mail the link', onclick: act(o, 'renew') }, 'Renew'),
+          o.status === 'pending' && h('button.btn.sm', { onclick: act(o, 'paid', 'Mark as paid and send the download?') }, 'Mark paid'),
+          o.env === 'live' && o.status === 'paid' && h('button.btn.sm', { title: o.own ? 'Count it as a real sale again' : 'Your own purchase to try the shop: real money, but left out of the sales figures and the dashboard. It stays in this list.',
+            onclick: async () => { try { await api('admin/order/' + o.id, { action: 'own', own: !o.own }); o.own = o.own ? 0 : 1; toast(o.own ? 'Marked as your test purchase' : 'Counted as a real sale again'); drawSales(); } catch (e) { toast(e.message); } } }, o.own ? 'Real sale' : 'Test purchase'),
+          o.status === 'paid' && o.kind !== 'tip' && h('button.btn.sm.danger', { title: o.kind === 'pass' ? 'Take the 12 months back, e.g. after a refund in PayPal' : 'Close the download link, e.g. after a refund in PayPal', onclick: act(o, 'void', o.kind === 'pass' ? `Take back the 12 months of order ${o.no}?` : `Close the download link of order ${o.no}?`) }, 'Void'),
+          !(o.status === 'paid' && o.env === 'live') && h('button.btn.sm.danger', { onclick: act(o, 'delete', `Delete order ${o.no}?`) }, 'Delete'))))
+          : h('p.msg', flt === 'paid' ? 'No paid orders here yet.' : 'Nothing in this view.'));
+    };
+    drawSales();
+    add(h('div.measure-m',
+      h('h2', 'Shop'),
+      h('label.f', h('span', 'Shop'), mode), h('label.f', h('span', 'Payments'), env),
+      h('div.two', h('label.f', h('span', 'Price of a single track (MP3), €'), def), h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax)),
+      h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
+      h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
+      h('h2', 'Superfan pass'), h('p.msg', 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal. Save with the button below.'),
+      h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
+      h('label.f', h('span', 'Text in the popup (empty = the standard text)'), fanT),
+      fanPl,
+      fansEl,
+      h('ul.checks', mark(rd.sandbox, 'PayPal accepts the sandbox keys', keyMsg('sandbox', 'PAYPAL_SANDBOX_CLIENT_ID and PAYPAL_SANDBOX_SECRET')),
+        mark(rd.live, 'PayPal accepts the live keys', keyMsg('live', 'PAYPAL_CLIENT_ID and PAYPAL_SECRET')),
+        mark(rd.mail, 'Receipt mail works (Resend)', 'No receipt mail: RESEND_API_KEY / MAIL_FROM are not set'),
+        mark(rd.legal, 'Impressum is filled in', 'Impressum is empty: Settings → Legal')),
+      h('div.actions', h('button.btn.solid', { onclick: async () => {
+        if (mode.value === 'on' && env.value === 'live' && !(rd.live && rd.legal) && !await sure('Open the shop anyway?', 'The live PayPal keys or the Impressum are missing, so buyers would hit an error.', 'Open anyway')) return;
+        try { await api('admin/settings', { shop: mode.value, shop_env: env.value, shop_track_price: String(toCents(def.value)), shop_tax_note: tax.value.trim(), tip_after: String(Math.max(0, parseInt(tipN.value) || 0) || ''), fan_price: String(toCents(fanP.value) || ''), fan_text: fanT.value.trim() }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } } }, 'Save'))),
+      h('h2', 'Prices'), h('p.msg', `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}.`),
+      h('div.shop-bar', find, show),
+      listEl,
+      h('h2', 'Sales'), salesEl);
+  }
+
+  if (tab === 'settings') {
+    const st = d.settings, v = {};
+    const f = (label, k, o = {}) => { const el = v[k] = h(o.area ? 'textarea' : 'input', { placeholder: o.ph }); if (!o.area) el.type = o.type || 'text'; el.value = k === 'socials' ? linksText(st.socials) : st[k] ?? ''; return h('label.f', h('span', label), el); };
+    add(h('div.measure-s',
+      h('h2', 'Site'), f('Artist name', 'artist'), f('Tagline', 'tagline'),
+      f('Intro under the tagline — empty = the standard text about free streaming, downloads and superfans', 'intro', { area: true, ph: introText({}) }),
+      (() => { const sel = (k, opts) => { const el = v[k] = h('select', opts.map(([val, t]) => h('option', { value: val }, t))); el.value = st[k] || opts[0][0]; return el; };
+        return h('div.two', h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']])),
+          h('label.f', h('span', 'Mycel form on that page — requests come to you'), sel('mycel_invite', [['off', 'off'], ['on', 'on']]))); })(),
+      f('Bio', 'bio', { area: true }), f('Contact email (shown publicly)', 'contact'), f('Contact name — e.g. who handles booking', 'contact_name'),
+      f('Cloudflare Turnstile site key (bot check on public forms)', 'turnstile_site_key', { ph: '0x4AAAA…' }),
+      f('Other names you release under — comma-separated; tracks under these count as yours (for sale, tracklists, mixes)', 'aliases', { ph: 'Alias, Duo name' }),
+      f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }),
+      f('Links — one per line', 'socials', { area: true, ph: 'https://name.bandcamp.com\nBooking | https://…' }),
+      f('Footer credit — e.g. who made the site (empty = none)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' }),
+      h('h2', 'Modules'), h('p.msg', 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Shop.'),
+      h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = v['mod_' + k] = h('select', h('option', { value: 'on' }, 'on'), h('option', { value: 'off' }, 'off')); el.value = st['mod_' + k] || 'on';
+        return h('label.f', h('span', h('b', label), ' — ', about), el); })),
+      h('h2', 'Donations'), f('Donation link — PayPal.me, Bandcamp, Ko-fi…', 'donation_url', { ph: 'https://' }), f('Text shown next to the donate button', 'donation_note', { area: true }),
+      h('p.msg', 'People outside the promo pool can unlock a download after following this link. It is an honour system: the site does not check that a payment arrived.'),
+      h('h2', 'Legal (Impressum)'), h('p.msg', 'German law requires a name and a postal address where you can be reached (not a P.O. box). They appear on the Impressum page.'),
+      f('Full name', 'legal_name', { ph: 'Vorname Nachname' }), f('Postal address', 'legal_address', { area: true, ph: 'Straße 1\n10999 Berlin\nGermany' }), f('Contact email', 'legal_email', { ph: 'you@…' }),
+      h('h2', 'Visitor statistics'), f('Cloudflare Web Analytics token (cookie-free; empty = off)', 'analytics_token', { ph: 'from Cloudflare → Analytics & Logs → Web Analytics' }),
+      modOn('qr') && qrPanel(),
+      h('h2', 'Notifications'), h('p.msg', 'Feedback, promo requests, donation unlocks and the first opening of a share link are sent to you. Set up in Cloudflare — see README → Notifications.'),
+      h('h2', 'Storage'), h('p.msg', `${fmtSize(d.storage_bytes)} of audio stored (FLAC + MP3). Cloudflare R2 is free up to 10 GB, then about $0.015 per GB a month.`),
+      h('h2', 'Password'), h('p.msg', 'The admin password and the sync token are set in Cloudflare (Worker → Settings → Variables and Secrets).'),
+      h('div.actions', h('button.btn.solid', { onclick: async () => {
+        const b = Object.fromEntries(Object.entries(v).map(([k, el]) => [k, k === 'socials' ? parseLinks(el.value) : el.value]));
+        try { await api('admin/settings', b); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } } }, 'Save settings'),
+        h('button.btn', { onclick: async () => { await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out'))));
+  }
+
+  const oldLeft = $('.adm .tabs')?.scrollLeft || 0;   // the tab bar is redrawn: keep it where it was, then bring the open tab into view
+  const bar = h('div.tabs', tabs.map(t => h('a', { href: '/admin/' + t, className: t === tab ? 'on' : '' }, ({ pool: 'Promo pool', list: 'Mailing list' }[t] || t))));
+  app.replaceChildren(h('div.wrap.adm', bar, body));
+  bar.scrollLeft = oldLeft;
+  const on = bar.querySelector('a.on');
+  if (on && (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth))
+    bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+  syncRows();
+}
+
+{ const l = new URLSearchParams(location.search).get('list');  // arriving from a confirm / unsubscribe link
+  if (l) { history.replaceState(null, '', location.pathname + location.hash);
+    setTimeout(() => toast({ confirmed: 'Subscription confirmed — thank you.', unsubscribed: 'You’re unsubscribed. Sorry to see you go.', invalid: 'That link is no longer valid.' }[l] || ''), 1200); } }
+route();
+
+/* Admin → Settings → Modules (the Worker's MODULES has the same keys) */
+const MODULE_LIST = [['superfan', 'Superfan pass', 'a 12-month pass that opens superfan releases'], ['team', 'Team', 'team accounts with roles, sign-in links, playlists and sends'],
+  ['promo', 'Promo pool', 'DJs, labels and press apply for promo links'], ['chat', 'Chat and notes', 'team chat and timed notes on private links, and the superfan chat'],
+  ['qr', 'QR stickers', 'count scans of printed stickers that point at /q']];
+
+/* Admin → Team → Roles: what each role may do on the releases its members are given */
+const RIGHT_LABELS = { listen: 'Open & stream', download: 'Download', share: 'Make share links', stats: 'See who listened', chat: 'Team chat & notes', vote: 'Vote', stems: 'Stems' };
+function rolesPanel(t, again, del, inp) {
+  const save = async (name, row) => {
+    const rights = Object.fromEntries([...row.querySelectorAll('input[data-r]')].map(x => [x.dataset.r, x.checked]));
+    try { await api('admin/role', { name, rights }); toast('Saved'); } catch (e) { toast(e.message); }
+  };
+  const used = r => t.users.filter(u => u.role === r).length;
+  const nu = inp('New role, e.g. booker');
+  return h('div.panel', h('h4', 'Roles'),
+    h('p.mut', 'Tick what each role may do on the releases its members are given. Changes apply at once to everyone with that role.'),
+    h('div.roles', h('table.roles-t',
+      h('tr', h('th', ''), t.rights.map(k => h('th', RIGHT_LABELS[k] || k)), h('th', 'Releases'), h('th', '')),
+      t.role_rights.map(r => { const row = h('tr', h('td', h('b', r.name), h('small.mut', ` ${used(r.name)}`)),
+        t.rights.map(k => h('td', h('input', { type: 'checkbox', checked: !!r.rights[k], 'data-r': k, onchange: () => save(r.name, row) }))),
+        h('td', h('button.btn.sm', { title: 'The releases everyone you add with this role can open from the start', onclick: () => {
+          openModal(h('h2', `Releases for “${r.name}”`),
+            h('p.dlg-lead', `Everyone you add with this role can open these from the start; what they may do there comes from the ticks in the table. People already on the team keep their own list, and get a button to add these.`),
+            accessList({ name: r.name, role: r.name, access: r.releases }, t.playlists, { who: `people with this role`, save: ids => { r.releases = ids; return api('admin/role-releases', { name: r.name, releases: ids }); } }),
+            h('div.actions', h('button.btn.solid', { onclick: () => { closeModal(); again(); } }, 'Done')));
+        } }, `${r.releases?.length || 0} release${r.releases?.length === 1 ? '' : 's'}`)),
+        h('td', h('button.btn.sm.danger', { disabled: used(r.name) > 0, title: used(r.name) ? 'Give its members another role first' : '',
+          onclick: del('admin/role/' + encodeURIComponent(r.name), `the role “${r.name}”`) }, 'Delete')));
+        return row; }))),
+    h('div.inline', nu, h('button.btn.sm', { onclick: async () => {
+      try { await api('admin/role', { name: nu.value, rights: { listen: 1, chat: 1, vote: 1 } }); again(); } catch (e) { toast(e.message); } } }, 'Add role')));
+}

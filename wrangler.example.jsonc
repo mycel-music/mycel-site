@@ -1,0 +1,23 @@
+// A new Mycel site: copy this to wrangler.jsonc and fill in your own names, then see README → Set up a new site.
+// Everything about the artist lives here, in D1 settings (Admin → Settings) and in R2. The code is never edited.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-music-site",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS",
+    "run_worker_first": ["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/og.png", "/manifest.webmanifest", "/qr/*"] },
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "my-music-site", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "my-music-site" }],
+  "workers_dev": true,
+  "preview_urls": true,
+  // "routes": [{ "pattern": "music.example.com", "custom_domain": true }],
+  "keep_vars": true,
+  "vars": {
+    "ARTIST": "Test Artist",                  // first-run name and tagline; change them later in Admin → Settings
+    "TAGLINE": "Music from the test bench."
+    // "SITE_URL": "https://music.example.com"  // once the site has its own domain
+  },
+  "observability": { "enabled": true }
+}
