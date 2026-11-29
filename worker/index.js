@@ -2509,9 +2509,8 @@ async function brandFile(c, path) {
         { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] }, null, 1),
       { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' } });
   }
-  const obj = c.env.BUCKET && await c.env.BUCKET.get('brand/' + name);
-  if (obj) return new Response(c.req.method === 'HEAD' ? null : obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'application/octet-stream',
-    'cache-control': 'public, max-age=3600', etag: obj.httpEtag } });
+  /* sent like the covers, with their size and in parts if asked: apps that show link previews may look at the size first */
+  if (c.env.BUCKET) try { return await serveObject(c, 'brand/' + name, { cache: 'public, max-age=3600' }); } catch (e) { if (e.code !== 404) throw e; }
   if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req);
   throw new Err(404, 'not found');
 }

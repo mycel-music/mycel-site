@@ -422,7 +422,8 @@ A.addEventListener('timeupdate', () => {
   if (L.last !== null && !A.paused) { const d = at - L.last, real = (Date.now() - L.at) / 1000 * (A.playbackRate || 1); if (d > 0 && d < real + 1.5) p.sec += d; }
   L.last = at; L.at = Date.now(); p.max = Math.max(p.max, at); if (A.duration) p.dur = A.duration;
 });
-A.addEventListener('seeking', () => { L.last = null; });
+for (const e of ['seeking', 'pause', 'waiting']) A.addEventListener(e, () => { L.last = null; });   // a jump, pause or stall is not listening: count afresh after it
+A.addEventListener('playing', () => { L.last = A.currentTime; L.at = Date.now(); });
 setInterval(() => { if (!A.paused) listenFlush(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') listenFlush(); });
 window.addEventListener('pagehide', listenFlush);
