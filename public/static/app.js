@@ -59,9 +59,9 @@ let toastT;
 function toast(msg, act) {   // act: { label, run } adds one button, e.g. Undo
   const t = $('#toast'), hide = () => t.classList.remove('on', 'act');   // .act makes it tappable; a hidden toast must not be
   let done = false;
-  t.replaceChildren(msg, act ? h('button', { type: 'button', onclick: () => { if (done) return; done = true; hide(); act.run(); } }, act.label) : '');
+  t.replaceChildren(h('span.toast-t', msg), act ? h('button', { type: 'button', onclick: () => { if (done) return; done = true; hide(); act.run(); } }, act.label) : '');
   t.classList.toggle('act', !!act); t.classList.add('on');
-  clearTimeout(toastT); toastT = setTimeout(hide, act ? 5000 : 2200);
+  clearTimeout(toastT); toastT = setTimeout(hide, act ? 5000 : Math.min(5000, 2200 + Math.max(0, String(msg).length - 30) * 35));   // long ones stay longer
 }
 
 const fmtTime = s => { s = Math.round(s || 0); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
@@ -1426,6 +1426,29 @@ function coverBatch(pls, done) {
 const syncHint = where => h('p.msg', `New tracks come from your laptop: put the bounce in a synced folder and run `, h('code', 'python3 tools/mycel.py sync'),
   where === 'library' ? ' on the laptop — each folder becomes a private playlist.' : ', then add it here from your library.');
 
+/* Admin → Settings and Shop: a field saves itself when you leave it (a menu when you pick something). Saves run one
+   after another, so the last change wins. st: the settings as saved. o.get: the value to save; o.check: false or a
+   message refuses it and the old value comes back (it may ask first); o.after: runs once it is saved. If saving fails,
+   what you typed stays, the field is marked and can be tried again. */
+function autoSave(el, st, key, o = {}) {
+  let kept = el.value;
+  const run = async () => {
+    const shown = el.value, v = o.get ? o.get() : shown;
+    const fine = o.check ? await o.check(v) : true;
+    if (fine !== true) { if (el.value === shown) el.value = kept; el.removeAttribute('aria-invalid'); if (fine) toast(fine); return; }
+    try {
+      await api('admin/settings', { [key]: v });
+      st[key] = v; kept = shown; el.removeAttribute('aria-invalid'); toast(o.say ? o.say(v) : 'Saved');
+    } catch (e) { el.setAttribute('aria-invalid', 'true'); return toast(`Not saved: ${e.message}`, { label: 'Try again', run: save }); }
+    await loadSite().catch(() => {}); await o.after?.();
+  };
+  const save = () => S.saves = (S.saves || Promise.resolve()).then(run).catch(e => toast(e.message));
+  el.dataset.set = key;
+  el.addEventListener('input', () => { el.dataset.typed = ''; });
+  el.addEventListener('change', () => { delete el.dataset.typed; save(); });
+  return el;
+}
+
 function fld(label, obj, key, save, o = {}) {
   const el = h(o.area ? 'textarea' : o.opts ? 'select' : 'input', { placeholder: o.ph });
   if (!o.area && !o.opts) el.type = o.type || 'text';
@@ -1740,34 +1763,46 @@ function tracklistEl(p) {
   return ls.length ? h('div.tl', h('h4', 'Tracklist'), h('ol', ls.map(l => h('li' + (own.test(l) ? '.own' : ''), l)))) : null;
 }
 /* Private share links for a release: you on any release (Edit), a team member on the releases you gave them —
-   they see and change only their own links, and can't hand out the stems. */
+   they see and change only their own links, and can't hand out the stems. A link is one short row; its settings open
+   below it, one at a time, and stay open while you change them. */
 function sharePanel(p) {
   const owner = S.site.admin;
+  let open = null;   // the token of the link whose settings are open
   const shareList = h('div.list');
   const drawShares = async () => {
     const fp = await fetchPl(p.slug), sh = fp.shares || [];
     shareList.replaceChildren(...sh.map((s, i) => { const url = `${location.origin}/p/${p.slug}?k=${s.token}`, sm = listenSummary((fp.listens || []).filter(r => r.share === s.token));
       const set = async patch => { await api('team/share/' + s.token, patch); drawShares(); };
       const col = s.person_color || s.color || PALETTE[i % PALETTE.length], gone = s.expires && s.expires < Date.now() / 1000, name = s.person || s.label;
-      return h('div.person' + (gone ? '.gone' : ''), h('div.person-top', avatarEl(name, col, s.avatar),
-        h('div.g', h('b', s.person ? h('button.linkname', { type: 'button', title: `${s.person} is on your team: rename them in Admin → Team`, onclick: () => toast(`${s.person} is on your team — rename them in Admin → Team, and their links follow.`) }, s.person)
-          : h('button.linkname', { type: 'button', title: 'Rename', onclick: e => {   // click the name to change it
-            const b = e.currentTarget, inp = h('input.linkname-in', { type: 'text', value: s.label || '', maxLength: 200 });
-            const done = async ok => { if (ok && inp.value.trim() && inp.value.trim() !== s.label) { await set({ label: inp.value.trim() }); toast('Renamed'); } else inp.replaceWith(b); };
-            inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); done(true); } if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(false); } });
-            inp.addEventListener('blur', () => done(true));
-            b.replaceWith(inp); inp.focus(); inp.select(); } }, s.label || 'Untitled link'), s.person && h('span.tag', { title: 'This link belongs to their team account; their own plays and this link’s count together' }, 'team'), s.track_id && (ids => h('span.tag', { title: 'This link opens only ' + ids.map(id => p.tracks.find(x => x.id === id)?.title || 'a track').join(', ') },
-          '♪ ' + (ids.length > 1 ? `${ids.length} tracks` : p.tracks.find(x => x.id === ids[0])?.title || 'one track')))(String(s.track_id).split(',')), gone && h('span.tag', 'expired'), s.devs >= 4 && h('span.tag.hot', { title: 'Opened in four or more browsers — it may have been passed on' }, 'widely used')), h('small', `${s.role || 'other'} · ${s.download ? 'listen + download' : 'listen only'}${owner && (s.stems || s.role === 'mastering') ? ' + stems' : ''} · opened ${s.hits}×${s.devs ? ` on ${s.devs} device${s.devs > 1 ? 's' : ''}` : ''}` + (owner && s.by_name ? ` · by ${s.by_name}` : '') + (sm.played ? ` · played ${sm.played}, finished ${sm.finished}` : '') + (s.expires && !gone ? ` · until ${fmtDate(dayOf(s.expires))}` : ''))),
-        h('button.btn.sm', { onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy'),
-        h('button.btn.sm.danger', { onclick: async () => { if (await sure(`Revoke ${s.label || 'this link'}?`, 'It stops working at once.', 'Revoke')) { await api('team/share/' + s.token, undefined, 'DELETE'); drawShares(); } } }, 'Revoke')),
-        h('div.person-edit',
-          h('select', { title: 'Role', onchange: e => set({ role: e.target.value, ...(e.target.value === 'mastering' ? { stems: 1 } : {}) }) }, ROLES.map(r => h('option', { value: r, selected: (s.role || 'other') === r }, r))),
-          h('span.swatches', PALETTE.map(c => h('button.sw' + (c === col ? '.on' : ''), { type: 'button', title: c, style: `--pc:${c}`, onclick: () => set({ color: c }) }))),
-          h('input.av-in', { type: 'text', value: s.avatar || '', placeholder: initials(s.label), maxLength: 4, title: 'Avatar: one character or emoji (empty = initials)', onchange: e => set({ avatar: e.target.value }) }),
-          h('label.inline.mono', h('input', { type: 'checkbox', checked: !!s.download, onchange: e => set({ download: e.target.checked }) }), 'download'),
-          owner && h('label.inline.mono', h('input', { type: 'checkbox', checked: !!(s.stems || s.role === 'mastering'), onchange: e => set({ stems: e.target.checked }) }), 'stems'),
-          h('label.inline.mono', { title: 'The link stops working after this day. Empty = no end.' }, 'until',
-            h('input.exp', { type: 'date', value: s.expires ? dayOf(s.expires) : '', onchange: e => set({ expires: endOfDay(e.target.value) }) })))); }));
+      const soon = s.expires && !gone && s.expires < Date.now() / 1000 + 14 * 86400, stems = owner && (s.stems || s.role === 'mastering'), id = 'lk-' + s.token;
+      const toggle = e => {   // closing the one above must not move the row under your finger
+        const b = e.currentTarget, y = b.getBoundingClientRect().top;
+        open = open === s.token ? null : s.token;
+        for (const t of shareList.querySelectorAll('.lk-tog')) { const on = open !== null && t.getAttribute('aria-controls') === 'lk-' + open; t.setAttribute('aria-expanded', on); t.closest('.lk').querySelector('.lk-set').hidden = !on; }
+        scrollBy({ top: b.getBoundingClientRect().top - y, behavior: 'instant' });
+      };
+      const rename = async e => { const v = e.target.value.trim(); if (!v || v === s.label) { e.target.value = s.label || ''; return; } await set({ label: v }); toast('Renamed'); };
+      return h('div.person.lk' + (gone ? '.gone' : ''), h('div.person-top',
+        h('button.lk-tog', { type: 'button', 'aria-expanded': String(open === s.token), 'aria-controls': id, onclick: toggle }, avatarEl(name, col, s.avatar),
+          h('span.g', h('b', name || 'Untitled link'), s.person && h('span.tag', { title: 'This link belongs to their team account; their own plays and this link’s count together' }, 'team'), s.track_id && (ids => h('span.tag', { title: 'This link opens only ' + ids.map(id => p.tracks.find(x => x.id === id)?.title || 'a track').join(', ') },
+            '♪ ' + (ids.length > 1 ? `${ids.length} tracks` : p.tracks.find(x => x.id === ids[0])?.title || 'one track')))(String(s.track_id).split(',')), gone && h('span.tag', 'expired'), soon && h('span.tag.hot', 'ends ' + fmtDate(dayOf(s.expires))), s.devs >= 4 && h('span.tag.hot', { title: 'Opened in four or more browsers — it may have been passed on' }, 'widely used'),
+            h('small', `${s.role || 'other'} · ${s.download ? 'download' : 'listen only'}${stems ? ' + stems' : ''} · opened\u00a0${s.hits}×` + (sm.played ? ` · played\u00a0${sm.played}` : '') + (owner && s.by_name ? ` · by ${s.by_name}` : ''))),
+          h('span.chev')),
+        h('button.btn.sm', { type: 'button', 'aria-label': `Copy the link for ${name || 'this person'}`, onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy')),
+        h('div.lk-set', { id, hidden: open !== s.token },
+          h('div.lk-who', s.person ? h('p.msg', `${s.person} is on your team: rename them in Admin → Team, and their links follow.`)
+            : h('label.f', h('span', 'Name'), h('input', { type: 'text', value: s.label || '', maxLength: 200, onchange: rename,
+              onkeydown: e => { if (e.key === 'Escape') { e.stopPropagation(); e.target.value = s.label || ''; e.target.blur(); } } })),
+            h('label.f', h('span', 'Avatar'), h('input.av-in', { type: 'text', value: s.avatar || '', placeholder: initials(s.label), maxLength: 4, title: 'Avatar: one character or emoji (empty = initials)', onchange: e => set({ avatar: e.target.value }) }))),
+          h('div.person-edit',
+            h('select', { title: 'Role', 'aria-label': 'Role', onchange: e => set({ role: e.target.value, ...(e.target.value === 'mastering' ? { stems: 1 } : {}) }) }, ROLES.map(r => h('option', { value: r, selected: (s.role || 'other') === r }, r))),
+            h('span.swatches', PALETTE.map(c => h('button.sw' + (c === col ? '.on' : ''), { type: 'button', title: c, style: `--pc:${c}`, onclick: () => set({ color: c }) }))),
+            h('label.inline.mono', h('input', { type: 'checkbox', checked: !!s.download, onchange: e => set({ download: e.target.checked }) }), 'download'),
+            owner && h('label.inline.mono', h('input', { type: 'checkbox', checked: !!stems, onchange: e => set({ stems: e.target.checked }) }), 'stems'),
+            h('label.inline.mono', { title: 'The link stops working after this day. Empty = no end.' }, 'until',
+              h('input.exp', { type: 'date', value: s.expires ? dayOf(s.expires) : '', onchange: e => set({ expires: endOfDay(e.target.value) }) }))),
+          h('div.lk-end', h('small', `opened ${s.hits}×${s.devs ? ` on ${s.devs} device${s.devs > 1 ? 's' : ''}` : ''}` + (sm.played ? ` · played ${sm.played}, finished ${sm.finished}` : ' · nothing played yet') + (s.expires ? ` · ${gone ? 'ended' : 'until'} ${fmtDate(dayOf(s.expires))}` : ' · no end date')),
+            h('button.btn.sm.danger', { type: 'button', onclick: async () => { if (await sure(`Revoke ${s.label || 'this link'}?`, 'It stops working at once.', 'Revoke')) { await api('team/share/' + s.token, undefined, 'DELETE'); open = null; drawShares(); } } }, 'Revoke')))); }));
   };
   drawShares();
   const shLabel = h('input', { type: 'text', placeholder: owner ? 'Their first name, e.g. Paola' : 'Club or person, e.g. Berghain — Pablo' }), shDl = h('input', { type: 'checkbox', checked: true });
@@ -2939,7 +2974,10 @@ async function delTrack(t, after) {
   catch (e) { toast(e.message); }
 }
 
-async function viewAdmin(tab) {
+/* quiet: a redraw after a saved setting (it runs inside a save, so it must not wait for the saves) */
+async function viewAdmin(tab, quiet) {
+  const at = location.pathname;
+  if (!quiet) await S.saves;
   const app = $('#app'); document.title = 'Admin – ' + S.site.settings.artist;
   if (!S.site.admin && S.site.member) return viewTeamHome();
   if (!S.site.admin) {
@@ -2953,6 +2991,9 @@ async function viewAdmin(tab) {
   const body = h('div');
   const add = (...k) => body.append(...k.flat(9).filter(x => x != null && x !== false && x !== ''));
   const again = () => viewAdmin(tab);
+  /* redraw after a saved setting that changes the rest of the page; the field keeps its focus */
+  const redraw = key => async () => { const had = document.activeElement?.dataset?.set, y = scrollY; if (!app.contains(body)) return; await viewAdmin(tab, true);
+    scrollTo({ top: y, behavior: 'instant' }); $(`#app [data-set="${had || key}"]`)?.focus({ preventScroll: true }); };
   const del = (path, what) => async () => { if (!what || await sure(`Delete ${what}?`)) { await api(path, undefined, 'DELETE'); again(); } };
   const inp = (ph, type = 'text') => h('input', { type, placeholder: ph });
 
@@ -3118,6 +3159,18 @@ async function viewAdmin(tab) {
     def.value = base ? (base / 100).toFixed(2) : ''; tax.value = st.shop_tax_note || '';
     const fanP = inp('empty = not on sale'), fanT = h('textarea', { rows: 4, placeholder: fanDeal() }); fanP.inputMode = 'decimal'; fanP.value = +st.fan_price ? (st.fan_price / 100).toFixed(2) : ''; fanT.value = st.fan_text || '';
     const tipN = inp('empty = never ask'); tipN.inputMode = 'numeric'; tipN.value = st.tip_after || '';
+    /* selling to everyone and real money never start by one tap in a menu: both ask first */
+    const warn = live => !live || (rd.live && rd.legal) ? '' : ' The live PayPal keys or the Impressum are missing, so buyers would hit an error.';
+    autoSave(mode, st, 'shop', { after: redraw('shop'), check: async x => x !== 'on' || x === st.shop || await sure('Open the shop for everyone?',
+      (st.shop_env === 'live' ? 'Visitors can buy with real money.' : 'It is in test mode: visitors see the buy buttons, but no real money is taken.') + warn(st.shop_env === 'live'), 'Open the shop') });
+    autoSave(env, st, 'shop_env', { after: redraw('shop_env'), check: async x => x === st.shop_env || (x === 'live'
+      ? await sure('Take real money?', (st.shop === 'on' ? 'The shop is open to everyone, so real payments start at once.' : 'Real payments start as soon as the shop is on. While it is on for you only, your own purchases cost real money.') + warn(true), 'Take real money')
+      : st.shop !== 'on' || await sure('Back to test money?', 'The shop stays open, but nobody can buy with real money.', 'Use test money')) });
+    const cents = (el, empty) => ({ get: () => String(toCents(el.value) || ''), check: () => !el.value.trim() || toCents(el.value) > 0 || 'Please type a price, e.g. 1,50.', say: x => x ? `Saved: ${eur(+x)}` : `Saved: ${empty}` });
+    autoSave(def, st, 'shop_track_price', { ...cents(def, 'no default price'), after: redraw('shop_track_price') });
+    autoSave(fanP, st, 'fan_price', cents(fanP, 'the pass is not on sale'));
+    autoSave(tax, st, 'shop_tax_note', { get: () => tax.value.trim() }); autoSave(fanT, st, 'fan_text', { get: () => fanT.value.trim() });
+    autoSave(tipN, st, 'tip_after', { get: () => String(Math.max(0, parseInt(tipN.value) || 0) || ''), check: () => /^\s*\d*\s*$/.test(tipN.value) || 'Please type a number, or leave it empty.' });
     const mark = (ok, yes, no) => h('li' + (ok ? '.ok' : '.no'), ok ? '✓ ' + yes : '✗ ' + no);
     const price = (v, ph, save) => { const el = h('input.price', { type: 'text', inputMode: 'decimal', placeholder: ph, value: v ? (v / 100).toFixed(2) : '', onchange: () => save(el.value.trim()) }); return el; };
     const openSet = S.shopOpen ||= new Set();
@@ -3248,12 +3301,12 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     };
     drawSales();
     add(h('div.measure-m',
-      h('h2', 'Shop'),
+      h('h2', 'Shop'), h('p.msg', 'Changes save by themselves: menus at once, text and prices when you leave the field. Opening the shop and taking real money ask first.'),
       h('label.f', h('span', 'Shop'), mode), h('label.f', h('span', 'Payments'), env),
       h('div.two', h('label.f', h('span', 'Price of a single track (MP3), €'), def), h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax)),
       h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
       h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
-      h('h2', 'Superfan pass'), h('p.msg', 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal. Save with the button below.'),
+      h('h2', 'Superfan pass'), h('p.msg', 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal.'),
       h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
       h('label.f', h('span', 'Text in the popup (empty = the standard text)'), fanT),
       fanPl,
@@ -3261,10 +3314,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       h('ul.checks', mark(rd.sandbox, 'PayPal accepts the sandbox keys', keyMsg('sandbox', 'PAYPAL_SANDBOX_CLIENT_ID and PAYPAL_SANDBOX_SECRET')),
         mark(rd.live, 'PayPal accepts the live keys', keyMsg('live', 'PAYPAL_CLIENT_ID and PAYPAL_SECRET')),
         mark(rd.mail, 'Receipt mail works (Resend)', 'No receipt mail: RESEND_API_KEY / MAIL_FROM are not set'),
-        mark(rd.legal, 'Impressum is filled in', 'Impressum is empty: Settings → Legal')),
-      h('div.actions', h('button.btn.solid', { onclick: async () => {
-        if (mode.value === 'on' && env.value === 'live' && !(rd.live && rd.legal) && !await sure('Open the shop anyway?', 'The live PayPal keys or the Impressum are missing, so buyers would hit an error.', 'Open anyway')) return;
-        try { await api('admin/settings', { shop: mode.value, shop_env: env.value, shop_track_price: String(toCents(def.value)), shop_tax_note: tax.value.trim(), tip_after: String(Math.max(0, parseInt(tipN.value) || 0) || ''), fan_price: String(toCents(fanP.value) || ''), fan_text: fanT.value.trim() }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } } }, 'Save'))),
+        mark(rd.legal, 'Impressum is filled in', 'Impressum is empty: Settings → Legal'))),
       h('h2', 'Prices'), h('p.msg', `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}.`),
       h('div.shop-bar', find, show),
       listEl,
@@ -3272,12 +3322,15 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
   }
 
   if (tab === 'settings') {
-    const st = d.settings, v = {};
-    const f = (label, k, o = {}) => { const el = v[k] = h(o.area ? 'textarea' : 'input', { placeholder: o.ph }); if (!o.area) el.type = o.type || 'text'; el.value = k === 'socials' ? linksText(st.socials) : st[k] ?? ''; return h('label.f', h('span', label), el); };
+    const st = d.settings;
+    const f = (label, k, o = {}) => { const el = h(o.area ? 'textarea' : 'input', { placeholder: o.ph }); if (!o.area) el.type = o.type || 'text'; el.value = k === 'socials' ? linksText(st.socials) : st[k] ?? '';
+      autoSave(el, st, k, { get: k === 'socials' ? () => parseLinks(el.value) : null, check: k === 'artist' ? x => !!x.trim() || 'The artist name can’t be empty.' : null });
+      return h('label.f', h('span', label), el); };
     add(h('div.measure-s',
+      h('p.msg', 'Changes save by themselves: menus at once, text when you leave the field.'),
       h('h2', 'Site'), f('Artist name', 'artist'), f('Tagline', 'tagline'),
       f('Intro under the tagline — empty = the standard text about free streaming, downloads and superfans', 'intro', { area: true, ph: introText({}) }),
-      (() => { const sel = (k, opts) => { const el = v[k] = h('select', opts.map(([val, t]) => h('option', { value: val }, t))); el.value = st[k] || opts[0][0]; return el; };
+      (() => { const sel = (k, opts) => { const el = h('select', opts.map(([val, t]) => h('option', { value: val }, t))); el.value = st[k] || opts[0][0]; return autoSave(el, st, k); };
         return h('div.two', h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']])),
           h('label.f', h('span', 'Mycel form on that page — requests come to you'), sel('mycel_invite', [['off', 'off'], ['on', 'on']]))); })(),
       f('Bio', 'bio', { area: true }), f('Contact email (shown publicly)', 'contact'), f('Contact name — e.g. who handles booking', 'contact_name'),
@@ -3287,7 +3340,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       f('Links — one per line', 'socials', { area: true, ph: 'https://name.bandcamp.com\nBooking | https://…' }),
       f('Footer credit — e.g. who made the site (empty = none)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' }),
       h('h2', 'Modules'), h('p.msg', 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Shop.'),
-      h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = v['mod_' + k] = h('select', h('option', { value: 'on' }, 'on'), h('option', { value: 'off' }, 'off')); el.value = st['mod_' + k] || 'on';
+      h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = h('select', h('option', { value: 'on' }, 'on'), h('option', { value: 'off' }, 'off')); el.value = st['mod_' + k] || 'on'; autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
         return h('label.f', h('span', h('b', label), ' — ', about), el); })),
       h('h2', 'Donations'), f('Donation link — PayPal.me, Bandcamp, Ko-fi…', 'donation_url', { ph: 'https://' }), f('Text shown next to the donate button', 'donation_note', { area: true }),
       h('p.msg', 'People outside the promo pool can unlock a download after following this link. It is an honour system: the site does not check that a payment arrived.'),
@@ -3298,14 +3351,12 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       h('h2', 'Notifications'), h('p.msg', 'Feedback, promo requests, donation unlocks and the first opening of a share link are sent to you. Set up in Cloudflare — see README → Notifications.'),
       h('h2', 'Storage'), h('p.msg', `${fmtSize(d.storage_bytes)} of audio stored (FLAC + MP3). Cloudflare R2 is free up to 10 GB, then about $0.015 per GB a month.`),
       h('h2', 'Password'), h('p.msg', 'The admin password and the sync token are set in Cloudflare (Worker → Settings → Variables and Secrets).'),
-      h('div.actions', h('button.btn.solid', { onclick: async () => {
-        const b = Object.fromEntries(Object.entries(v).map(([k, el]) => [k, k === 'socials' ? parseLinks(el.value) : el.value]));
-        try { await api('admin/settings', b); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } } }, 'Save settings'),
-        h('button.btn', { onclick: async () => { await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out'))));
+      h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out'))));
   }
 
   const oldLeft = $('.adm .tabs')?.scrollLeft || 0;   // the tab bar is redrawn: keep it where it was, then bring the open tab into view
   const bar = h('div.tabs', tabs.map(t => h('a', { href: '/admin/' + t, className: t === tab ? 'on' : '' }, ({ pool: 'Promo pool', list: 'Mailing list' }[t] || t))));
+  if (quiet && (location.pathname !== at || app.querySelector('[data-typed], [aria-invalid]'))) return;   // moved on, or text there that is not saved yet
   app.replaceChildren(h('div.wrap.adm', bar, body));
   bar.scrollLeft = oldLeft;
   const on = bar.querySelector('a.on');

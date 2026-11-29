@@ -194,6 +194,7 @@ input[type=text], input[type=email], input[type=password], input[type=date], inp
 input, select, textarea { font-family: var(--ui); line-height: var(--lh-text); }
 input[type=search] { -webkit-appearance: none; appearance: none; }   /* a field like the others, not Safari's own search box */
 input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--fg); }
+:is(input, select, textarea)[aria-invalid="true"] { border-color: var(--acc); box-shadow: inset 3px 0 0 var(--acc); }   /* not saved */
 textarea { min-height: 96px; resize: vertical; }
 select { -webkit-appearance: none; appearance: none; padding-right: var(--sp-8); background-image: var(--chev); background-repeat: no-repeat; background-position: right 11px center; }
 input[type=checkbox] { -webkit-appearance: none; appearance: none; flex: none; width: 16px; height: 16px; margin: 0; padding: 0; border: 1.5px solid var(--dim);
@@ -411,10 +412,13 @@ details summary::-webkit-details-marker { display: none; }
 .sheet h5 { margin: var(--sp-6) 0 var(--sp-2); }
 .lyrics { white-space: pre-wrap; margin: 0; color: var(--body); }
 #toast { position: fixed; left: 50%; bottom: calc(var(--player) + 20px); transform: translateX(-50%); z-index: var(--z-toast); background: var(--inv);
-  color: var(--on-inv); padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-small); opacity: 0; pointer-events: none; transition: opacity var(--dur); max-width: 90vw; }
+  color: var(--on-inv); padding: var(--sp-2) var(--sp-4); border-radius: var(--r-bubble); font-size: var(--fs-small); line-height: var(--lh-text); opacity: 0; pointer-events: none; transition: opacity var(--dur);
+  width: max-content; max-width: min(90vw, 440px); }   /* left: 50% alone would leave only half the screen for the text */
+/* a long name: up to three even lines, then … */
+.toast-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; text-align: center; text-wrap: balance; }
 #toast.on { opacity: 1; }
 #toast.act { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-3); }
-#toast button { all: unset; cursor: pointer; font-weight: var(--fw-medium); text-decoration: underline; text-underline-offset: 3px; }
+#toast button { all: unset; flex: none; cursor: pointer; font-weight: var(--fw-medium); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------------------------------------------------------------- admin */
 .tabs { display: flex; gap: var(--sp-0); padding: var(--sp-1); margin-top: var(--sp-7); border: 1px solid var(--line); border-radius: var(--r-pill); overflow-x: auto;
@@ -561,6 +565,18 @@ section:not(.all) .fx { display: none; }
 .sw { width: 16px; height: 16px; border-radius: var(--r-round); background: var(--pc); border: 2px solid transparent; padding: 0; cursor: pointer; }
 .sw.on { border-color: var(--fg); }
 .person.gone .person-top { opacity: .5; }
+/* private links: one short row each; the row opens its settings */
+.lk-tog { display: flex; flex: 1; align-items: center; gap: var(--sp-2); min-width: 0; min-height: var(--h-ctl); height: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: 0; text-align: left; white-space: normal; cursor: pointer; }
+.lk-tog .g { overflow-wrap: anywhere; }
+.lk-tog .chev { flex: none; transition: transform var(--dur-fast); }
+.lk-tog[aria-expanded="false"] .chev { transform: translateY(1px) rotate(-45deg); }
+.lk-set { margin: var(--sp-2) 0; }
+.lk-who { display: flex; align-items: end; gap: var(--sp-2); }
+.lk-who > :first-child { flex: 1; min-width: 0; margin: 0; }
+.lk-who .f { margin: 0; }
+.lk-who input { height: var(--h-ctl-s); min-height: 0; }
+.lk-set .person-edit { margin-left: 0; }
+.lk-end { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-2); }
 input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-2) !important; font-size: var(--fs-meta); margin-left: var(--sp-1); }
 .av-in { width: 44px !important; height: 30px; padding: var(--sp-0) var(--sp-2) !important; text-align: center; font-size: var(--fs-small); }
 .vote-w span + span::before { content: " · "; color: var(--dim); }
@@ -919,9 +935,6 @@ label.f .who-hint span, .who-hint span { display: inline; margin: 0; font: var(-
 .pick.mc small { margin-left: var(--sp-2); }
 .mc-b { display: inline-flex; gap: var(--sp-2); flex: none; }
 /* share list: click a link's name to rename it */
-.linkname { all: unset; cursor: text; border-bottom: 1px dotted transparent; }
-.linkname:hover, .linkname:focus-visible { border-bottom-color: var(--mut); }
-.linkname-in { font: inherit; font-weight: var(--fw-semi); padding: var(--sp-0) var(--sp-2) !important; min-height: 0 !important; width: min(260px, 100%) !important; }
 
 /* nothing may push the page wider than the screen (iPhone: no sideways scroll, no zoomed-out page), and the page does
    not bounce sideways: iPhone Safari rubber-bands a page left and right even when it fits */
