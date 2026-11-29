@@ -1587,6 +1587,7 @@ async function viewPlaylist(slug) {
       picker(others.map(t => ({ value: t.id, label: t.title, sub: [t.artist, t.duration && fmtTime(t.duration)].filter(Boolean).join(' · '), img: cover(t.cover, true) })), 'Search the library…',
         async v => { await setOrder([...p.tracks.map(t => t.id), v]); S.lib = null; route(); })) : null];
   } else {
+    var extras = gate(p);
     side = h('div.side', !admin && T.slug === p.slug && T.team && T.me && h('p.greet', { style: T.meta?.color ? `--pc:${T.meta.color}` : null }, greeting(T.me)), h('div.head.top', img,
       h('div.meta', metaLine(p), p.visibility !== 'public' && h('span.tag', p.visibility)),
       h('h1', p.title),
@@ -1598,14 +1599,14 @@ async function viewPlaylist(slug) {
         own && h('button.btn', { onclick: () => editOwn(p) }, 'Rename & notes'),
         admin && p.visibility !== 'private' && h('button.btn', { onclick: () => navigator.clipboard.writeText(location.origin + '/p/' + p.slug).then(() => toast('Link copied')) }, 'Copy link')),
       stat, accessEl(p)), h('div.more', p.notes && h('p.notes', ...linkify(p.notes)), p.credit && h('p.credit', p.credit), linkBtns(p.links),
-      gate(p)));
+      extras.box));
   }
   drawTracks();
   const playId = new URLSearchParams(location.search).get('play');
   const sentEl = !edit && p.sent?.length ? h('div.panel.ex-panel.sent', h('h4', `${S.site.settings.artist} sent you`),
     [...new Map(p.sent.map(x => [x.track_id, x])).values()].slice(0, 3).map(x => { const t = p.tracks.find(y => y.id === x.track_id); return t && h('div.sent-i',
       h('button.btn.solid.sm', { onclick: () => playTrack(p.tracks, t, ctx) }, I('play'), t.title), x.note && h('p', `“${x.note}”`), h('small.mut', ago(x.created))); })) : null;
-  $('#app').replaceChildren(h('div.wrap.pl-page', h('div.pl', side, h('div.main', sentEl, edit && selBar, list, !edit && tracklistEl(p), !edit && modOn('chat') && p.visibility === 'fan' && (admin || S.site.fan?.active) && fanChat(p), extra || null))));
+  $('#app').replaceChildren(h('div.wrap.pl-page', h('div.pl', side, h('div.main', sentEl, edit && selBar, list, !edit && tracklistEl(p), !edit && modOn('chat') && p.visibility === 'fan' && (admin || S.site.fan?.active) && fanChat(p), extra || null), extras?.wide)));
   if (p.tracks.some(t => t.status === 'processing')) setTimeout(reload, 1500);
   const pr = playId && list.querySelector(`.row[data-tid="${CSS.escape(playId)}"]`);
   if (pr) { pr.classList.add('sent-hl'); setTimeout(() => pr.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150); }
@@ -2231,8 +2232,10 @@ function openSearch() {
 document.addEventListener('keydown', e => { if ((e.key === '/' || (e.key === 'k' && (e.metaKey || e.ctrlKey))) && !e.target.closest('input,textarea,select,[contenteditable]') && $('#modal').hidden) { e.preventDefault(); openSearch(); } });
 
 /* feedback form, promo-pool lookup, download panel */
+/* What comes with a release. box: short things that sit under the cover on wide screens (stems, downloads);
+   wide: what needs room and goes under the tracks there (links, plays, chat, supporters, feedback). Phones show box, then wide. */
 function gate(p) {
-  const box = h('div');
+  const box = h('div'), wide = h('div.pl-wide');
   const me = store.get('me', {});
   const unlock = g => { const gs = store.get('grants', {}); gs[p.slug] = g; store.set('grants', gs); toast('Downloads unlocked'); route(); };
 
@@ -2301,13 +2304,13 @@ function gate(p) {
   if (p.stems) box.append(exPanel(h('div.panel', h('h4', 'Stems'), h('p.mut', 'The multitrack stems, straight from the studio folder — always the latest version.'),
     h('a.btn.solid', { href: p.stems, target: '_blank', rel: 'noopener' }, 'Open stems folder', I('out'))), p, 'stems'));
   if (p.can_download && p.tracks.length) box.append(p.download === 'free' ? downloads() : exPanel(downloads(), p, 'download'));
-  if (p.member) box.append(exPanel(sharePanel(p), p, 'share'));
-  if (S.site.admin && p.tracks.length) box.append(exPanel(playsPanel(p), p, 'stats'));
-  else if (p.member && p.tracks.length) box.append(exPanel(statsPanel(p), p, 'stats'));
-  if (p.tracks.length) box.append(notesPanel(p));
-  if (p.tracks.length && p.visibility !== 'private') box.append(supportersPanel(p));
-  if (!S.site.admin && !T.team) box.append(form());   // the team talks in the chat instead
-  return box;
+  if (p.member) wide.append(exPanel(sharePanel(p), p, 'share'));
+  if (S.site.admin && p.tracks.length) wide.append(exPanel(playsPanel(p), p, 'stats'));
+  else if (p.member && p.tracks.length) wide.append(exPanel(statsPanel(p), p, 'stats'));
+  if (p.tracks.length) wide.append(notesPanel(p));
+  if (p.tracks.length && p.visibility !== 'private') wide.append(supportersPanel(p));
+  if (!S.site.admin && !T.team) wide.append(form());   // the team talks in the chat instead
+  return { box: box.childElementCount ? box : null, wide: wide.childElementCount ? wide : null };
 }
 
 /* Impressum + privacy notice. Facts come from Admin → Settings; the text describes what this site really does. */

@@ -277,12 +277,17 @@ section { padding: var(--sp-14) 0 var(--sp-2); }
 /* ---------------------------------------------------------------- release / playlist page */
 .pl { display: flex; flex-direction: column; gap: var(--sp-7); }
 .pl > .side { display: contents; }
-.pl .head { order: 1; } .pl .main { order: 2; min-width: 0; } .pl .more { order: 3; }
+.pl .head { order: 1; } .pl .main { order: 2; min-width: 0; } .pl .more { order: 3; } .pl .pl-wide { order: 4; min-width: 0; }
+.pl .more:empty { display: none; }
 @media (min-width: 900px) {
-  .pl { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: var(--sp-14); align-items: start; }
+  .pl { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 var(--sp-14); align-items: start; }
+  /* left: the cover and short things; right: the tracks, then what needs room (the last row takes the spare height) */
+  .pl > .side { grid-column: 1; grid-row: 1 / span 2; } .pl > .main { grid-column: 2; grid-row: 1; } .pl > .pl-wide { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; }
+  .pl > .pl-wide > #notes-panel { order: -1; }   /* the chat right under the tracks */
   .pl > .side { display: block; }  /* scrolls with the page: no hidden inner scrolling, nothing cut off */
   .pl .more { margin-top: var(--sp-7); }
 }
+@media (max-width: 899px) { .pl:has(.more:not(:empty)) > .pl-wide { margin-top: calc(var(--sp-7) * -1); } }   /* panels keep one rhythm across the two blocks */
 .pl-page { padding-top: var(--sp-10); padding-bottom: var(--sp-18); }
 .side h1, .side h2 { font-size: var(--fs-page); line-height: var(--lh-display); letter-spacing: var(--ls-display); margin: var(--sp-5) 0 var(--sp-2); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 .side .meta { font: var(--fs-meta) var(--mono); color: var(--mut); margin-top: var(--sp-4);
@@ -938,7 +943,7 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .plays > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); padding: 0; }
 .plays > summary h4 { margin: 0; display: inline-flex; align-items: baseline; gap: var(--sp-2); }   /* inline in the summary, its badge still 8 px off */
 .plays > summary small { color: var(--mut); font: var(--fs-cap) var(--mono); }
-.pl-body { margin-top: var(--sp-3); }
+.pl-body { margin-top: var(--sp-3); container-type: inline-size; }   /* its rows follow the panel's width, not the window's */
 .ps-ctl { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
 .ps-ctl select { width: auto; font-size: var(--fs-small); padding: var(--sp-1) var(--sp-7) var(--sp-1) var(--sp-2); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
@@ -964,10 +969,11 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .pl-recent h5 { margin: 0 0 var(--sp-2); }
 /* each play is its own grid, so every column has a fixed share: an auto last column ("43%" vs "finished") would shift the names */
 .pl-play { display: grid; grid-template-columns: 92px minmax(0, .8fr) minmax(0, 1.2fr) 118px; gap: var(--sp-2); padding: var(--sp-1) 0; border-top: 1px solid var(--line); font-size: var(--fs-small); align-items: baseline; }
+.pl-play > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-play small { color: var(--mut); font: var(--fs-cap) var(--mono); white-space: nowrap; }
 .pl-play > small:last-child { text-align: right; }
 .pl-recent .btn { margin-top: var(--sp-2); }
-@media (max-width: 560px) {
+@container (max-width: 480px) {
   .pl-row { grid-template-columns: minmax(0, 1fr) auto; } .pl-row .pl-bar { grid-column: 1 / -1; grid-row: 2; }
   .pl-play { grid-template-columns: 92px minmax(0, 1fr) auto; } .pl-play > span:nth-child(2) { display: none; }
 }
