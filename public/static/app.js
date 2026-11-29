@@ -400,9 +400,10 @@ function drawWave() {
 }
 function tick() { drawWave(); if (!E.paused) requestAnimationFrame(tick); }
 
-/* Listening stats (see apiListen on the server): seconds actually heard (seeking doesn't count), the furthest point,
+/* Listening stats (see apiListen on the server): seconds actually heard (seeking doesn't count; after a long gap, as on
+   a locked phone, only as much as the clock allows), the furthest point,
    and whether the track was finished. Sent on pause, track change, leaving the page, and once a minute. */
-const L = { cur: null, last: null };
+const L = { cur: null, last: null, at: 0 };
 function listenStart(t) {
   listenFlush();
   L.cur = Q.ctx?.slug && !t.remote && !S.site?.admin
@@ -418,8 +419,8 @@ function listenFlush() {
 A.addEventListener('timeupdate', () => {
   const p = L.cur; if (!p || E !== native) return;
   const at = A.currentTime;
-  if (L.last !== null && !A.paused) { const d = at - L.last; if (d > 0 && d < 1.5) p.sec += d; }
-  L.last = at; p.max = Math.max(p.max, at); if (A.duration) p.dur = A.duration;
+  if (L.last !== null && !A.paused) { const d = at - L.last, real = (Date.now() - L.at) / 1000 * (A.playbackRate || 1); if (d > 0 && d < real + 1.5) p.sec += d; }
+  L.last = at; L.at = Date.now(); p.max = Math.max(p.max, at); if (A.duration) p.dur = A.duration;
 });
 A.addEventListener('seeking', () => { L.last = null; });
 setInterval(() => { if (!A.paused) listenFlush(); }, 60000);
@@ -1262,7 +1263,10 @@ function viewWhy() {
 /* ------------------------------------------------------------ playlist page */
 
 const metaLine = p => [p.kind === 'release' ? 'Release' : 'Playlist', p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
-const keyOf = slug => { const k = new URLSearchParams(location.search).get('k'); const ks = store.get('keys', {}); if (k) { ks[slug] = k; store.set('keys', ks); } return ks[slug]; };
+/* The private link for a release: the one in the address if that release's page is open, else the one remembered. The
+   player also asks for releases that are not on the page; they must not take over the link in the address. */
+const onPage = slug => { try { return decodeURIComponent(location.pathname).replace(/\/$/, '') === '/p/' + slug; } catch { return false; } };
+const keyOf = slug => { const k = onPage(slug) && new URLSearchParams(location.search).get('k'); const ks = store.get('keys', {}); if (k) { ks[slug] = k; store.set('keys', ks); } return ks[slug]; };
 const qsOf = slug => { const q = new URLSearchParams(); const k = keyOf(slug), g = store.get('grants', {})[slug]; if (k) { q.set('k', k); q.set('d', devId()); } if (g) q.set('g', g); return q; };
 const ctxOf = p => ({ title: p.title, artist: p.artist, cover: p.cover, id: p.id, slug: p.slug, href: '/p/' + p.slug + (keyOf(p.slug) ? '?k=' + keyOf(p.slug) : ''), chapters: chaptersOf(p) });
 /* the stream names the playlist it plays from (and the private link, if any) so the server can check access */

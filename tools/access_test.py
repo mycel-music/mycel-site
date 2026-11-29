@@ -5,9 +5,11 @@
 It takes one playlist (default: first-release), switches it through every visibility and asks, as seven different
 people, for the playlist and for a stream of its first track. Every answer is compared with what should happen.
 It makes its own private links, a team member with and without access and a superfan, and removes them afterwards.
+Then it checks whose name a play, a chat message and a vote get: a signed-in team member must never
+become the person a remembered link was made for. Its test plays stay in the local database.
 Needs mail to be off (local), because sign-in links are then returned instead of mailed.
 """
-import json, sys, time, urllib.request, urllib.parse
+import json, secrets, sys, time, urllib.request, urllib.parse
 
 B = 'http://localhost:8787'
 SLUG = sys.argv[1] if len(sys.argv) > 1 else 'first-release'
@@ -36,6 +38,49 @@ def signin(link):
     code, _, hd = call('/api/signin', {'t': t})
     assert code == 200, 'sign-in failed'
     return hd['set-cookie'].split('site_s=')[1].split(';')[0]
+
+
+def names(pid, tid, guest, team, fan):
+    """Whose name it gets, through a link made for someone else (a guest) that the browser still remembers."""
+    call('/api/admin/playlist/' + pid, {'visibility': 'private'}, ADM)
+    bad = 0
+    own = call('/api/admin/share', {'playlist': pid, 'label': 'team-in', 'download': 1}, ADM)[1]['token']
+    people = [('guest, not signed in', None, guest, 'test valid'), ('superfan', fan, guest, 'test valid'),
+              ('team, has access', team['team, has access'][0], guest, 'team-in'),
+              ('team, no access', team['team, no access'][0], guest, 'team-out'),
+              ('team, own link', team['team, has access'][0], own, 'team-in'),
+              ('team, no link', team['team, has access'][0], None, 'team-in')]
+    print('\nwhose name it gets')
+    made = []
+    try:
+        for who, ck, k, want in people:
+            q, got = ('?k=' + k) if k else '', {}
+            play = 'test-' + secrets.token_hex(8)
+            call('/api/listen' + q, {'id': play, 'slug': SLUG, 'track': tid, 'sec': 30, 'max': 30, 'dur': 300}, ck)
+            d = call('/api/admin/plays/' + SLUG, ck=ADM)[1]
+            w = d['rows'][-1]['w'] if d['rows'] else None
+            got['play'] = d['who'].get(w, {}).get('name', w)
+            text = 'test ' + play
+            c, m, _ = call('/api/feedback' + q, {'slug': SLUG, 'text': text, 'chat': 1}, ck)
+            th = call('/api/thread/' + SLUG, ck=ADM)[1]['messages']
+            row = next((x for x in th if x['text'] == text), {})
+            got['chat'] = row.get('name')
+            made += [row['id']] if row.get('id') else []
+            mine = [x for x in call('/api/thread/' + SLUG + q, ck=ck)[1].get('messages', []) if x['text'] == text]
+            got['edit'] = want if mine and mine[0]['mine'] else 'cannot edit it'
+            before = {x['who'] for x in call('/api/thread/' + SLUG, ck=ADM)[1]['votes'] if x['track_id'] == tid}
+            call('/api/vote' + q, {'slug': SLUG, 'track': tid, 'v': 'in'}, ck)
+            after = {x['who'] for x in call('/api/thread/' + SLUG, ck=ADM)[1]['votes'] if x['track_id'] == tid}
+            got['vote'] = next(iter(after - before), 'no new vote')
+            call('/api/vote' + q, {'slug': SLUG, 'track': tid, 'v': ''}, ck)
+            wrong = {a: b for a, b in got.items() if b != want}
+            bad += len(wrong)
+            print(f"  {'ok  ' if not wrong else 'FAIL'} {who:21} should be {want:10}", ' '.join(f'{a}: {b};' for a, b in got.items()))
+    finally:
+        for m in made:
+            call(f'/api/admin/feedback/{m}', method='DELETE', ck=ADM)
+        call('/api/admin/share/' + own, method='DELETE', ck=ADM)
+    return bad
 
 
 def main():
@@ -84,6 +129,7 @@ def main():
                 fine = tracks == bool(ok) and (c2 in (200, 206)) == bool(ok) and (c3 in (200, 206)) == exp_bare and chat == exp_chat
                 bad += not fine
                 print(f"  {'ok  ' if fine else 'FAIL'} {name:17} tracks {'yes' if tracks else 'no ':3}  stream {c2}  stream without playlist {c3}  team chat {'yes' if chat else 'no'}")
+        bad += names(pid, tid, good, {'team, has access': (team_in, 'team-in'), 'team, no access': (team_out, 'team-out')}, fan)
         for path in ('/api/admin/shop', '/api/admin/all', '/api/admin/backup', '/api/admin/subscribers.csv', '/api/team/home'):
             for name, ck in (('visitor', None), ('superfan', fan), ('team, no access', team_out)):
                 c = call(path, ck=ck)[0]

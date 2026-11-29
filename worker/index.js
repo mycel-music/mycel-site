@@ -457,7 +457,7 @@ async function rightsOf(c, role) {
   return Object.fromEntries(RIGHTS.map(k => [k, !!v[k]]));
 }
 /* how a message or vote is tagged: '' = you, a share token, or 'u:<id>' for a team member; null = not on the team */
-async function tagOf(c, p) { return p._only ? null : await c.admin() ? '' : p._share ? p._share.token : p._member && p._member.rights.chat ? 'u:' + p._member.id : null; }
+async function tagOf(c, p) { return p._only ? null : await c.admin() ? '' : p._me ? 'u:' + p._me.id : p._share ? p._share.token : p._member && p._member.rights.chat ? 'u:' + p._member.id : null; }
 async function visible(c, slug, teaser = false) {
   const p = await c.first('SELECT * FROM playlists WHERE slug=?', slug);
   if (!p) throw new Err(404, 'Nothing here.');
@@ -467,9 +467,13 @@ async function visible(c, slug, teaser = false) {
   if (expired) p._share = null;
   /* a browser keeps every private link it opened; a team member's link left there must not make the next person who
      signs in on it speak as that member */
-  if (p._share && p._share.user_id && !await c.admin()) { const u = await c.member(); if (u && u.id !== p._share.user_id) p._share = null; }
+  const signed = p._share && !await c.admin() ? await c.member() : null;
+  if (signed && p._share.user_id && signed.id !== p._share.user_id) p._share = null;
   /* a track link opens just one track of the release; you, and team members who have the whole release, ignore it */
   if (p._share && p._share.track_id && (await c.admin() || await memberOf(c, p.id))) p._share = null;
+  /* a guest's link (tied to no account) opens what it opens, but what a signed-in team member does there goes under
+     their own name. Their own link stays as it is, so older messages and votes made through it remain theirs. */
+  p._me = p._share && !p._share.user_id && signed && signed.role !== FAN_ROLE ? signed : null;
   p._only = p._share && p._share.track_id ? String(p._share.track_id).split(',') : null;   // a track link: the tracks it opens (one or several)
   if (!p._share && !await c.admin()) p._member = await memberOf(c, p.id);
   if (p._member && !p._member.rights.listen) p._member = null;   // their role may not open releases
@@ -501,7 +505,7 @@ async function canStream(c, id) {
 async function dlVia(c, p) {
   if (await c.admin()) return { via: 'admin', email: '' };
   if (p._member && p._member.rights.download) return { via: 'team:' + p._member.name, email: '' };
-  if (p._share && p._share.download) return { via: 'share:' + (p._share.label || ''), email: '' };
+  if (p._share && p._share.download) return { via: p._me ? 'team:' + p._me.name : 'share:' + (p._share.label || ''), email: '' };
   if (p.download === 'free') return { via: 'free', email: '' };
   if (p.download === 'promo' && c.q.get('g')) return readGrant(c, c.q.get('g'), p.id);
   return null;
@@ -707,7 +711,7 @@ async function apiFeedback(c) {
     t = await c.first('SELECT t.title FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=? AND pt.track_id=?', p.id, track);
     if (!t) throw new Err(400, 'That track is not on this release.');
   }
-  const name = admin ? (String(b.name || '').trim() || c.artist) : p._member ? p._member.name : String(b.name || '').trim().slice(0, 200) || (p._share && p._share.label) || '';
+  const name = admin ? (String(b.name || '').trim() || c.artist) : p._me || p._member ? (p._me || p._member).name : String(b.name || '').trim().slice(0, 200) || (p._share && p._share.label) || '';
   const [contact, recent] = await c.batch([
     c.st('SELECT status FROM contacts WHERE email=?', email),
     c.st("SELECT COUNT(*) AS n FROM feedback WHERE playlist_id=? AND email=? AND name=? AND (at IS NOT NULL OR track_id!='' OR ?) AND created>?", p.id, email, name, team ? 1 : 0, now() - 1800)]);
@@ -740,7 +744,7 @@ async function apiListen(c) {
   await c.run(`INSERT INTO listens(id, playlist_id, track_id, share, seconds, maxpos, dur, done, created, updated)
     SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM playlist_tracks WHERE playlist_id=? AND track_id=?)
     ON CONFLICT(id) DO UPDATE SET seconds=max(seconds, excluded.seconds), maxpos=max(maxpos, excluded.maxpos), done=max(done, excluded.done), updated=excluded.updated`,
-    id, p.id, String(b.track || ''), p._share ? p._share.token : tag || '', sec, Math.min(max, dur || max), dur, b.done ? 1 : 0, now(), now(), p.id, String(b.track || ''));
+    id, p.id, String(b.track || ''), p._share && !p._me ? p._share.token : tag || '', sec, Math.min(max, dur || max), dur, b.done ? 1 : 0, now(), now(), p.id, String(b.track || ''));
   return json({ ok: true });
 }
 
@@ -827,7 +831,7 @@ async function apiThread(c, slug) {
   const votes = await c.all(`SELECT v.track_id, v.v, v.voter, COALESCE(s.label, u.name) AS label, COALESCE(s.color, u.color) AS color FROM votes v
     LEFT JOIN shares s ON 's:' || s.token = v.voter LEFT JOIN users u ON 'u:' || u.id = v.voter WHERE v.playlist_id=?`, p.id);
   const me = await voterOf(c, p);
-  const sh = me === 'admin' ? null : p._share, mb = me === 'admin' ? null : p._member;
+  const sh = me === 'admin' || p._me ? null : p._share, mb = me === 'admin' ? null : p._me || p._member;
   return json({ team: true, me: sh ? sh.label : mb ? mb.name : c.artist, meta: sh ? { color: sh.color, avatar: sh.avatar, role: sh.role } : mb ? { color: mb.color, role: mb.role } : { host: 1 }, messages: rows,
     votes: votes.map(v => ({ track_id: v.track_id, v: v.v, who: v.voter === 'admin' ? c.artist : v.label || 'Someone', host: v.voter === 'admin' || undefined, color: v.color, mine: v.voter === me })) });
 }
@@ -919,7 +923,7 @@ async function apiMsg(c, id, del) {
 }
 
 /* Tracklist votes: everyone on the team (each private link, and you) says in / maybe / out per track. */
-const voterOf = async (c, p) => p._only ? null : await c.admin() ? 'admin' : p._share ? 's:' + p._share.token : p._member && p._member.rights.vote ? 'u:' + p._member.id : null;
+const voterOf = async (c, p) => p._only ? null : await c.admin() ? 'admin' : p._me ? 'u:' + p._me.id : p._share ? 's:' + p._share.token : p._member && p._member.rights.vote ? 'u:' + p._member.id : null;
 async function apiVote(c) {
   const b = await c.body();
   const p = await visible(c, String(b.slug || ''));
