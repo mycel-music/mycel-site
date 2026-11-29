@@ -5,8 +5,10 @@ in every change.
 
 ## Shipping
 
-- **A push here deploys nothing by itself.** This repository is the framework; each site runs from its own copy.
-  Changes still reach those sites through updates, so check them as if they were going live.
+- **In a site's own repository, a push to `main` usually goes live by itself** (Cloudflare Workers Builds, about 30
+  seconds). Ask the site's owner before pushing there.
+- **In the framework repository (`mycel-site`), a push deploys nothing.** Its changes reach the sites through updates,
+  so check them as if they were going live.
 - **Database changes are numbered migrations** (`MIGRATIONS` in `worker/index.js`). Each one runs once per site. Add
   a new function at the end; never edit or reorder one that has shipped, because sites that already ran it will not
   run it again.
