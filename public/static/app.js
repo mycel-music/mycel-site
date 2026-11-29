@@ -2106,9 +2106,14 @@ function playsPanel(p) {
     const box = h('div.pl-days'); box.innerHTML = svg;
     return h('div', box, h('div.pl-axis', h('small', lab(0)), h('small', `most: ${max} a day`), h('small', lab(n - 1))));
   }
+  /* date and time are put together here: in one call, Safari writes "23 Nov at 10:14", too long for the column */
+  function when(sec) {
+    const d = new Date(sec * 1000);
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
   function recent(rows) {
     const list = rows.slice().reverse(), show = V.all ? list : list.slice(0, 12);
-    return h('div.pl-recent', h('h5', 'Each play'), show.map(r => h('div.pl-play', h('small', new Date(r.t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })),
+    return h('div.pl-recent', h('h5', 'Each play'), show.map(r => h('div.pl-play', h('small', when(r.t)),
       h('span', wn(r.w).name), h('span.ls-t', tn[r.k]?.name || 'Removed track'), h('small', `${fmtTime(r.sec)} · ${r.f || r.r >= .9 ? 'finished' : Math.round(r.r * 100) + '%'}`))),
       list.length > 12 && h('button.btn', { type: 'button', onclick: () => { V.all = !V.all; draw(); } }, V.all ? 'Show fewer' : `Show all ${list.length}`));
   }

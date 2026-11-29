@@ -969,7 +969,7 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .pl-recent .btn { margin-top: var(--sp-2); }
 @media (max-width: 560px) {
   .pl-row { grid-template-columns: minmax(0, 1fr) auto; } .pl-row .pl-bar { grid-column: 1 / -1; grid-row: 2; }
-  .pl-play { grid-template-columns: 80px minmax(0, 1fr) auto; } .pl-play > span:nth-child(2) { display: none; }
+  .pl-play { grid-template-columns: 92px minmax(0, 1fr) auto; } .pl-play > span:nth-child(2) { display: none; }
 }
 .person-more > summary { padding: var(--sp-2) 0 var(--sp-0); }
 .person-more[open] > summary { color: var(--fg); }
