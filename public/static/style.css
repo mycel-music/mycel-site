@@ -952,8 +952,10 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .seg button.on { background: var(--inv); color: var(--on-inv); }
 .chip { border: 1px solid var(--acc); color: var(--acc); background: none; border-radius: var(--r-pill); font: var(--fs-meta) var(--sans); padding: var(--sp-1) var(--sp-2); cursor: pointer; }
 .plays .pl-sum { color: var(--mut); font: var(--fs-meta) var(--mono); margin: var(--sp-3) 0 var(--sp-2); }
-.pl-bars { display: grid; gap: var(--sp-0); }
-.pl-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) auto; gap: var(--sp-2); align-items: center; text-align: left;
+/* every row takes its columns from the list (subgrid), so they line up and the bars can be compared; the first
+   grid-template-columns is for browsers without subgrid */
+.pl-bars { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) auto; gap: var(--sp-0) var(--sp-2); }
+.pl-row { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) auto; grid-template-columns: subgrid; gap: var(--sp-2); align-items: center; text-align: left;
   background: none; border: 0; padding: var(--sp-1) var(--sp-1); color: var(--fg); font: var(--fs-small) var(--sans); cursor: pointer; border-radius: var(--r); }
 .pl-row:hover { background: var(--sunk); }
 .pl-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -967,15 +969,15 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .pl-axis { display: flex; justify-content: space-between; color: var(--mut); font: var(--fs-cap) var(--mono); }
 .pl-recent { margin-top: var(--sp-4); }
 .pl-recent h5 { margin: 0 0 var(--sp-2); }
-/* each play is its own grid, so every column has a fixed share: an auto last column ("43%" vs "finished") would shift the names */
-.pl-play { display: grid; grid-template-columns: 92px minmax(0, .8fr) minmax(0, 1.2fr) 118px; gap: var(--sp-2); padding: var(--sp-1) 0; border-top: 1px solid var(--line); font-size: var(--fs-small); align-items: baseline; }
+.pl-list { display: grid; grid-template-columns: auto minmax(0, .8fr) minmax(0, 1.2fr) auto auto; gap: 0 var(--sp-4); }   /* when, who, track, time, result */
+.pl-play { display: grid; grid-column: 1 / -1; grid-template-columns: 92px minmax(0, .8fr) minmax(0, 1.2fr) 48px 60px; grid-template-columns: subgrid; gap: var(--sp-4); padding: var(--sp-1) 0; border-top: 1px solid var(--line); font-size: var(--fs-small); align-items: baseline; }
 .pl-play > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-play small { color: var(--mut); font: var(--fs-cap) var(--mono); white-space: nowrap; }
-.pl-play > small:last-child { text-align: right; }
+.pl-play > .ls-t ~ small { text-align: right; }
 .pl-recent .btn { margin-top: var(--sp-2); }
 @container (max-width: 480px) {
-  .pl-row { grid-template-columns: minmax(0, 1fr) auto; } .pl-row .pl-bar { grid-column: 1 / -1; grid-row: 2; }
-  .pl-play { grid-template-columns: 92px minmax(0, 1fr) auto; } .pl-play > span:nth-child(2) { display: none; }
+  .pl-bars { grid-template-columns: minmax(0, 1fr) auto; } .pl-row .pl-bar { grid-column: 1 / -1; grid-row: 2; }
+  .pl-list { grid-template-columns: auto minmax(0, 1fr) auto auto; } .pl-list, .pl-play { column-gap: var(--sp-2); } .pl-play > span:nth-child(2) { display: none; }
 }
 .person-more > summary { padding: var(--sp-2) 0 var(--sp-0); }
 .person-more[open] > summary { color: var(--fg); }

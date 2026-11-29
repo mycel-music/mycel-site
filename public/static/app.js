@@ -2114,8 +2114,8 @@ function playsPanel(p) {
   }
   function recent(rows) {
     const list = rows.slice().reverse(), show = V.all ? list : list.slice(0, 12);
-    return h('div.pl-recent', h('h5', 'Each play'), show.map(r => h('div.pl-play', h('small', when(r.t)),
-      h('span', wn(r.w).name), h('span.ls-t', tn[r.k]?.name || 'Removed track'), h('small', `${fmtTime(r.sec)} · ${r.f || r.r >= .9 ? 'finished' : Math.round(r.r * 100) + '%'}`))),
+    return h('div.pl-recent', h('h5', 'Each play'), h('div.pl-list', show.map(r => h('div.pl-play', h('small', when(r.t)),
+      h('span', wn(r.w).name), h('span.ls-t', tn[r.k]?.name || 'Removed track'), h('small', fmtTime(r.sec)), h('small', r.f || r.r >= .9 ? 'finished' : Math.round(r.r * 100) + '%')))),
       list.length > 12 && h('button.btn', { type: 'button', onclick: () => { V.all = !V.all; draw(); } }, V.all ? 'Show fewer' : `Show all ${list.length}`));
   }
   if (el.open) load();
