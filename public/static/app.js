@@ -2,7 +2,7 @@
 /* Mycel — an artist site's single-page front end. No build step, no dependencies. */
 
 const $ = (s, el = document) => el.querySelector(s);
-const S = { site: null, pl: null, edit: false, lib: null };
+const S = { site: null, pl: null, edit: false };
 
 /* Typesetting for displayed text: ’ for apostrophes, “ ” for quotes, spaced – for dashes. Inputs keep what was typed. */
 const tp = v => typeof v !== 'string' ? v : v
@@ -71,6 +71,7 @@ const fmtSize = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(
 const endOfDay = d => d ? new Date(d + 'T23:59:59').getTime() / 1000 : null;
 const dayOf = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const stamp = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const nn = n => `${n} track${n === 1 ? '' : 's'}`;
 const cover = (name, small) => name ? `/media/c/${name}${small ? '_s' : ''}.jpg` : null;
 
 /* Theme: light or dark, remembered per browser; defaults to the system setting. */
@@ -98,6 +99,13 @@ function art(seed) {
   return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><rect width="400" height="400" fill="${day ? '#dcdbd2' : '#171816'}"/>${orb}${s}</svg>`);
 }
 const coverOf = (p, small) => cover(p.cover, small) || art(p.title || p.id);
+/* A track's small picture: its own cover, else the cover of a release it is on, else of a playlist; with no cover
+   anywhere, the drawn one. Needs t.appears. */
+function trackCover(t) {
+  const on = (t.appears || []).map(a => S.site.playlists.find(p => p.slug === a.slug)).filter(Boolean);
+  const home = on.find(p => p.cover && p.kind === 'release') || on.find(p => p.cover) || on[0];
+  return cover(t.cover, true) || coverOf(home || t, true);
+}
 
 const HOSTS = { spotify: 'Spotify', 'music.apple': 'Apple Music', bandcamp: 'Bandcamp', soundcloud: 'SoundCloud', youtu: 'YouTube', 'ra.co': 'RA', discogs: 'Discogs', beatport: 'Beatport', tidal: 'Tidal', deezer: 'Deezer', boomkat: 'Boomkat', hardwax: 'Hard Wax', instagram: 'Instagram', bandsintown: 'Bandsintown' };
 function parseLinks(text) {
@@ -212,7 +220,7 @@ const honeypot = () => h('input.hp', { type: 'text', tabIndex: -1, autocomplete:
 function openApply(pre = {}) {
   const f = { name: h('input', { type: 'text', value: pre.name || '', autocomplete: 'name', required: true, placeholder: 'Name / alias' }),
     email: h('input', { type: 'email', value: pre.email || '', autocomplete: 'email', required: true, placeholder: 'you@example.com' }),
-    role: h('select', ['DJ', 'Radio / podcast', 'Press / writer', 'Label', 'Promoter / venue', 'Other'].map(r => h('option', r))),
+    role: select(['DJ', 'Radio / podcast', 'Press / writer', 'Label', 'Promoter / venue', 'Other']),
     links: h('textarea', { rows: 3, placeholder: 'Where can we hear or read you? RA, SoundCloud, Instagram, your show, your magazine…' }),
     note: h('textarea', { rows: 2, placeholder: 'Anything else (optional)' }) };
   const hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
@@ -647,6 +655,7 @@ function pcmFile(a, bits, fmt) {
 }
 
 function openModal(...kids) {
+  closeList();
   const m = $('#modal');
   m.replaceChildren(h('div.sheet', h('button.ic.x', { onclick: closeModal, 'aria-label': 'Close' }, I('close')), ...kids));
   /* the backdrop closes only a click that also started on it: a drag that ends outside (a slider, selecting text) doesn't */
@@ -656,12 +665,13 @@ function openModal(...kids) {
 }
 /* closing the editor any way (Done, ×, Escape, click outside) redraws the page if something was saved in it */
 function closeModal() {
+  closeList();
   if (S.askDone) { const f = S.askDone; S.askDone = null; f(null); }
   const wasOpen = !$('#modal').hidden;
   $('#modal').hidden = true; $('#modal').replaceChildren();
-  if (wasOpen && S.dirty) { S.dirty = false; S.lib = null; Promise.resolve(S.pending).catch(() => {}).finally(route); }
+  if (wasOpen && S.dirty) { S.dirty = false; Promise.resolve(S.pending).catch(() => {}).finally(route); }
 }
-document.addEventListener('keydown', e => e.key === 'Escape' && closeModal());
+document.addEventListener('keydown', e => e.key === 'Escape' && (DD ? closeList(true) : closeModal()));
 
 /* in-page dialogs instead of the browser's confirm/prompt. ask() resolves the clicked button's value
    ({value, reason} when there is a reason field), or null on Cancel / × / Escape / click outside */
@@ -696,7 +706,6 @@ async function delTracks(ts, here) {   // delete from the library, one by one; r
 
 async function delPlaylist(p) {
   const ts = p.tracks, shared = elsewhereOf(ts, p.slug), only = ts.filter(t => !shared.includes(t));
-  const nn = n => `${n} track${n === 1 ? '' : 's'}`;
   const r = await ask({ title: `Delete “${p.title}”?`,
     lead: ts.length ? 'Its share links stop working. Choose what happens to its tracks.' : 'It has no tracks. Its share links stop working.',
     body: [shared.length > 0 && h('div.dlg-warn', h('h5', `${nn(shared.length)} also in other playlists`), dlgTracks(shared, p.slug),
@@ -711,7 +720,7 @@ async function delPlaylist(p) {
   go_.reason = r.reason || '';
   const n = go_.length ? await delTracks(go_) : 0;
   await api('admin/playlist/' + p.id, undefined, 'DELETE');
-  toast(n ? `Deleted the playlist and ${nn(n)}` : 'Deleted the playlist'); S.lib = null; S.edit = false; await loadSite(); go('/admin');
+  toast(n ? `Deleted the playlist and ${nn(n)}` : 'Deleted the playlist'); S.edit = false; await loadSite(); go('/admin');
 }
 
 /* ------------------------------------------------------------ home */
@@ -1304,7 +1313,7 @@ function trackRow(t, i, p, ctx, o = {}) {
       !o.edit && modOn('chat') && T.slug === p.slug && (T.team || S.site.admin) && exIc(p, 'chat', 'button.ic.chat-b', { title: 'Team chat about this track', onclick: () => openThread(p, t) },
         I('note'), h('small.chat-n-c', { 'data-tid': t.id }, String(T.msgs.filter(m => m.track_id === t.id).length || ''))),
       !o.edit && p.shop?.tracks[t.id] && h('button.btn.sm.buy-t', { title: 'Buy this track', onclick: () => openBuy(p, t) }, eur(p.shop.tracks[t.id].mp3)),
-      !o.edit && S.site.admin && !p.teaser && exIc(p, 'move', 'button.ic', { title: 'Move or copy to another release or playlist', onclick: () => moveCopy(t, p) }, I('plus')),
+      !o.edit && S.site.admin && !p.teaser && exIc(p, 'move', 'button.ic', { title: 'Move or copy to another release or playlist', onclick: () => moveCopy([t], p, move => move && route()) }, I('plus')),
       !o.edit && p.member?.rights.playlists && !o.own && exIc(p, 'add', 'button.ic', { title: 'Add to one of your playlists', onclick: () => addToList(t) }, I('plus')),
       o.own && h('button.ic', { title: 'Take it out of this playlist', onclick: async () => { try { await api('team/playlist/' + p.id, { remove: t.id }); toast(`Took out “${t.title}”`); route(); } catch (e) { toast(e.message); } } }, I('minus')),
       !p.teaser && (S.site.admin || p.member?.rights.share) && exIc(p, o.edit ? '' : 'share', 'button.ic', { title: 'Share this track — a private link to just this track', onclick: () => shareTrack(t, p) }, I('share')),
@@ -1391,8 +1400,7 @@ function coverBatch(pls, done) {
   const addFiles = files => {
     for (const f of files) {
       if (!/^image\//.test(f.type) && !/\.(jpe?g|png|webp|gif|tiff?)$/i.test(f.name)) continue;
-      const sel = h('select', { onchange: update }, h('option', { value: '' }, '— skip —'), pls.map(p => h('option', { value: p.id }, p.title + (p.catno ? ' · ' + p.catno : ''))));
-      sel.value = guessRelease(f.name, pls)?.id || '';
+      const sel = select({ onchange: update, 'aria-label': `Release for ${f.name}`, value: guessRelease(f.name, pls)?.id || '' }, [['', '— skip —'], ...pls.map(p => plOpt(p, { sub: p.catno }))]);
       const it = { f, sel };
       it.row = h('div', h('img.fit', { src: URL.createObjectURL(f), width: 40, height: 40, alt: '' }),
         h('div.g', h('b', f.name), h('small', sel.value ? 'matched by file name — check it' : 'no match — pick a release')),
@@ -1450,9 +1458,8 @@ function autoSave(el, st, key, o = {}) {
 }
 
 function fld(label, obj, key, save, o = {}) {
-  const el = h(o.area ? 'textarea' : o.opts ? 'select' : 'input', { placeholder: o.ph });
+  const el = o.opts ? select(o.opts) : h(o.area ? 'textarea' : 'input', { placeholder: o.ph });
   if (!o.area && !o.opts) el.type = o.type || 'text';
-  (o.opts || []).forEach(([v, l]) => el.append(h('option', { value: v }, l)));
   el.value = o.get ? o.get(obj[key]) : obj[key] ?? '';
   if (o.rows) el.rows = o.rows;
   el.onchange = async () => {
@@ -1474,7 +1481,6 @@ async function viewPlaylist(slug) {
   if (p.teaser) return viewTeaser(p);
   await loadThread(p.slug);
   if (!S.site.admin) S.edit = false;
-  if (S.edit && !S.lib) S.lib = (await api('admin/all')).tracks;
   document.title = `${p.title} – ${p.artist || S.site.settings.artist}`;
   const ctx = ctxOf(p), edit = S.edit, admin = S.site.admin;
   const save = async (body, key) => { const r = await api('admin/playlist/' + p.id, body); if (r.slug !== p.slug) { const ks = store.get('keys', {}); ks[r.slug] = ks[p.slug]; store.set('keys', ks); go('/p/' + r.slug, true); } };
@@ -1498,14 +1504,13 @@ async function viewPlaylist(slug) {
       sel.size > 0 && h('span.sel-acts',
         h('button.btn.sm', { title: 'A private link that opens only the ticked tracks', onclick: () => shareTracks(p.tracks.filter(t => sel.has(t.id)), p) }, 'Share…'),
         h('button.btn.sm', { title: 'Take them out of this playlist; they stay in your library and on their other playlists', onclick: removeSelected }, 'Remove'),
-        h('button.btn.sm', { title: 'Put them into another playlist and take them out of this one', onclick: () => moveSelected(true) }, 'Move to…'),
-        h('button.btn.sm', { title: 'Also put them into another playlist', onclick: () => moveSelected(false) }, 'Copy to…'),
+        h('button.btn.sm', { title: 'Put them into another release or playlist, or move them there', onclick: moveSelected }, 'Copy or move…'),
         h('button.btn.sm.danger', { title: 'Delete their audio for good, everywhere', onclick: delSelected }, 'Delete…'))));
   }
   /* take the ticked tracks out of this playlist only: the audio stays in the library and on its other playlists,
      and track links to them move to a playlist that still has them */
   async function removeSelected() {
-    const ts = p.tracks.filter(t => sel.has(t.id)), nn = n => `${n} track${n === 1 ? '' : 's'}`;
+    const ts = p.tracks.filter(t => sel.has(t.id));
     const nowhere = ts.filter(t => !(t.appears || []).some(a => a.slug !== p.slug));
     const r = await ask({ title: `Remove ${nn(ts.length)} from “${p.title}”?`,
       lead: 'They stay in your library and on their other playlists. Nothing is deleted.',
@@ -1516,42 +1521,17 @@ async function viewPlaylist(slug) {
     await setOrder(p.tracks.filter(t => !sel.has(t.id)).map(t => t.id));
     ts.forEach(t => sel.delete(t.id)); toast(`Removed ${nn(ts.length)} from “${p.title}”`);
   }
-  /* put the ticked tracks into another playlist (or a new one); move = also take them out of this one */
-  async function moveSelected(move) {
-    const ts = p.tracks.filter(t => sel.has(t.id)), nn = n => `${n} track${n === 1 ? '' : 's'}`;
-    const pls = S.site.playlists.filter(x => x.id !== p.id).sort((a, b) => a.title.localeCompare(b.title));
-    const NEW = '__new';
-    const pick = h('select', h('option', { value: NEW }, '+ New playlist…'),
-      h('optgroup', { label: 'Releases' }, pls.filter(x => x.kind === 'release').map(x => h('option', { value: x.id }, `${x.title} (${x.count})`))),
-      h('optgroup', { label: 'Playlists' }, pls.filter(x => x.kind !== 'release').map(x => h('option', { value: x.id }, `${x.title} (${x.count})`))));
-    const name = h('input', { type: 'text', placeholder: 'Name of the new playlist' });
-    const nameRow = h('label.f', h('span', 'New playlist name'), name);
-    pick.onchange = () => { nameRow.hidden = pick.value !== NEW; };
-    const r = await ask({ title: `${move ? 'Move' : 'Copy'} ${nn(ts.length)}`,
-      lead: move ? `They go into the playlist you pick and leave “${p.title}”.` : `They stay here and are added to the playlist you pick.`,
-      body: [h('ul.dlg-list', ts.map(t => h('li', h('b', t.title)))), h('label.f', h('span', 'Into'), pick), nameRow],
-      buttons: [{ label: move ? 'Move' : 'Copy', value: true, solid: true }] });
-    if (!r) return;
-    try {
-      let target;
-      if (pick.value === NEW) {
-        if (!name.value.trim()) return toast('Give the new playlist a name');
-        target = await api('admin/playlist', { title: name.value.trim(), kind: 'playlist' });
-        target.tracks = [];
-      } else target = await fetchPl(pls.find(x => x.id === pick.value).slug);
-      const have = new Set(target.tracks.map(t => t.id));
-      await api('admin/playlist/' + target.id, { tracks: [...target.tracks.map(t => t.id), ...ts.map(t => t.id).filter(id => !have.has(id))] });
-      if (move) await api('admin/playlist/' + p.id, { tracks: p.tracks.filter(t => !sel.has(t.id)).map(t => t.id) });
+  const moveSelected = () => {
+    const ts = p.tracks.filter(t => sel.has(t.id));
+    moveCopy(ts, p, async (move, to) => {
       ts.forEach(t => sel.delete(t.id));
-      toast(`${move ? 'Moved' : 'Copied'} ${nn(ts.length)} to “${target.title}”`);
-      await loadSite();
-      if (move && ts.length === p.tracks.length && await emptyNow()) return go('/p/' + target.slug);   // nothing left here
-      S.lib = null; await reload();
-    } catch (e) { toast(e.message); }
-  }
+      await reload(); drawSel();
+      if (move && !p.tracks.length && await emptyNow()) go('/p/' + to.slug);   // nothing left here
+    });
+  };
+  const addTracks = () => chooseTracks(p, async ids => { const have = (await fetchPl(p.slug)).tracks.map(t => t.id); await setOrder([...have, ...ids.filter(id => !have.includes(id))]); await loadSite(); drawSel(); });
   async function delSelected() {
     const ts = p.tracks.filter(t => sel.has(t.id)), shared = elsewhereOf(ts, p.slug), only = ts.filter(t => !shared.includes(t));
-    const nn = n => `${n} track${n === 1 ? '' : 's'}`;
     const r = await ask({ title: `Delete ${nn(ts.length)}?`,
       lead: 'Their audio is deleted for good and the sync tool won’t upload them again.',
       body: [shared.length > 0 && h('div.dlg-warn', h('h5', `${nn(shared.length)} also in other playlists — they disappear there too`), dlgTracks(shared, p.slug)),
@@ -1562,7 +1542,7 @@ async function viewPlaylist(slug) {
     const go = r.value === 'only' ? only : ts; go.reason = r.reason;
     const n = await delTracks(go);
     go.forEach(t => sel.delete(t.id));
-    toast(`Deleted ${nn(n)}`); S.lib = null; await reload();
+    toast(`Deleted ${nn(n)}`); await reload();
     if (!p.tracks.length) emptyNow();
   }
   async function emptyNow() {   // a move or delete left nothing here: keep it for later, or delete it
@@ -1589,7 +1569,6 @@ async function viewPlaylist(slug) {
   const img = h('img.cv', { src: coverOf(p), 'data-art': p.cover ? null : (p.title || p.id), alt: p.title });
   let side;
   if (edit) {
-    const others = S.lib.filter(t => !p.tracks.some(x => x.id === t.id));
     side = h('div.side',
       h('div.head', img, h('div.actions', h('button.btn.sm', { onclick: () => pickImage('/api/admin/cover/playlist/' + p.id, c => { p.cover = c; img.src = coverOf(p); toast('Cover saved'); }) }, 'Replace cover'),
         h('button.btn.sm.solid', { onclick: () => { S.edit = false; route(); } }, 'Done'))),
@@ -1611,9 +1590,7 @@ async function viewPlaylist(slug) {
       h('div.actions', h('button.btn.sm', { title: 'A private copy with the same tracks, cover and texts. The tracks themselves are shared, not copied.', onclick: async () => {
           try { const r = await api('admin/playlist/' + p.id + '/duplicate', {}); await loadSite(); toast('Copy made — it is private'); go('/p/' + r.slug); } catch (e) { toast(e.message); } } }, 'Duplicate playlist'),
         h('button.btn.sm.danger', { onclick: () => delPlaylist(p) }, 'Delete playlist…'))));
-    var extra = [syncHint('playlist'), others.length ? h('div.f.mt-4', h('span.label.mb-2', 'Add from library'),
-      picker(others.map(t => ({ value: t.id, label: t.title, sub: [t.artist, t.duration && fmtTime(t.duration)].filter(Boolean).join(' · '), img: cover(t.cover, true) })), 'Search the library…',
-        async v => { await setOrder([...p.tracks.map(t => t.id), v]); S.lib = null; route(); })) : null];
+    var extra = [syncHint('playlist'), h('div.mt-4', h('button.btn', { onclick: addTracks }, I('plus'), 'Add from library…'))];
   } else {
     var extras = gate(p);
     side = h('div.side', !admin && T.slug === p.slug && T.team && T.me && h('p.greet', { style: T.meta?.color ? `--pc:${T.meta.color}` : null }, greeting(T.me)), h('div.head.top', img,
@@ -1794,7 +1771,7 @@ function sharePanel(p) {
               onkeydown: e => { if (e.key === 'Escape') { e.stopPropagation(); e.target.value = s.label || ''; e.target.blur(); } } })),
             h('label.f', h('span', 'Avatar'), h('input.av-in', { type: 'text', value: s.avatar || '', placeholder: initials(s.label), maxLength: 4, title: 'Avatar: one character or emoji (empty = initials)', onchange: e => set({ avatar: e.target.value }) }))),
           h('div.person-edit',
-            h('select', { title: 'Role', 'aria-label': 'Role', onchange: e => set({ role: e.target.value, ...(e.target.value === 'mastering' ? { stems: 1 } : {}) }) }, ROLES.map(r => h('option', { value: r, selected: (s.role || 'other') === r }, r))),
+            select({ title: 'Role', 'aria-label': 'Role', value: s.role || 'other', onchange: e => set({ role: e.target.value, ...(e.target.value === 'mastering' ? { stems: 1 } : {}) }) }, ROLES),
             h('span.swatches', PALETTE.map(c => h('button.sw' + (c === col ? '.on' : ''), { type: 'button', title: c, style: `--pc:${c}`, onclick: () => set({ color: c }) }))),
             h('label.inline.mono', h('input', { type: 'checkbox', checked: !!s.download, onchange: e => set({ download: e.target.checked }) }), 'download'),
             owner && h('label.inline.mono', h('input', { type: 'checkbox', checked: !!stems, onchange: e => set({ stems: e.target.checked }) }), 'stems'),
@@ -1805,12 +1782,12 @@ function sharePanel(p) {
   };
   drawShares();
   const shLabel = h('input', { type: 'text', placeholder: owner ? 'Their first name, e.g. Paola' : 'Club or person, e.g. Berghain — Pablo' }), shDl = h('input', { type: 'checkbox', checked: true });
-  const shRole = h('select', { title: 'Role' }, ROLES.map(r => h('option', { value: r, selected: !owner && r === 'promoter' }, r)));
+  const shRole = select({ title: 'Role', 'aria-label': 'Role', value: owner ? null : 'promoter' }, ROLES);
   const shExp = h('input.exp', { type: 'date', title: 'The link stops working after this day. Empty = it never ends.' });
   const exp90 = () => { shExp.value = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10); }; exp90();   // new links end after 90 days unless you change it
   let shPick = null;
   const shHint = h('div');
-  whoField(shLabel, { onPick: pr => { shPick = pr; if (pr && ROLES.includes(pr.role)) shRole.value = pr.role; } }).then(([l, hn]) => { shLabel.after(l); shHint.replaceChildren(hn); });
+  whoField(shLabel, { onPick: pr => { shPick = pr; if (pr && ROLES.includes(pr.role)) shRole.value = pr.role; } }).then(hn => shHint.replaceChildren(hn));
   return h('div.panel', h('h4', owner ? 'Private share links' : 'Your private links'),
     h('p', owner ? 'A personal link for a label, mastering engineer or journalist. Works even while the playlist is private.'
       : 'Make one link per club, promoter or podcast and copy it into your mail. You see when each was opened and what was played; “Revoke” switches a link off.'),
@@ -2119,8 +2096,8 @@ function playsPanel(p) {
       V.who !== null && h('button.chip', { type: 'button', onclick: () => { V.who = null; draw(); } }, wn(V.who).name, ' ×')].filter(Boolean);
     const ctl = h('div.ps-ctl', seg([['track', 'Tracks'], ['who', 'People'], ['day', 'Days']], V.by, v => V.by = v),
       seg([[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']], V.range, v => V.range = v),
-      V.by !== 'day' && h('select', { onchange: e => { V.sort = e.target.value; save(); draw(); } },
-        [['plays', 'Most played'], ['heard', 'Most heard'], ['fin', 'Most finished'], ['last', 'Latest'], ['name', V.by === 'track' ? 'Track order' : 'Name']].map(([v, l]) => h('option', { value: v, selected: v === V.sort }, l))), ...chips);
+      V.by !== 'day' && select({ 'aria-label': 'Sort by', value: V.sort, onchange: e => { V.sort = e.target.value; save(); draw(); } },
+        [['plays', 'Most played'], ['heard', 'Most heard'], ['fin', 'Most finished'], ['last', 'Latest'], ['name', V.by === 'track' ? 'Track order' : 'Name']]), ...chips);
     const line = h('p.pl-sum', rows.length ? `${rows.length} play${rows.length > 1 ? 's' : ''} · ${fmtTime(heard)} heard · ${Math.round(rows.filter(fin).length / rows.length * 100)}% finished` : 'No plays in this range.');
     body.replaceChildren(ctl, line, rows.length ? V.by === 'day' ? days(rows, since) : bars(rows) : '', rows.length ? recent(rows) : '');
   }
@@ -2194,7 +2171,7 @@ function supForm(p, me, done) {
   let pic;   // undefined: keep, '': remove, data URL: new
   const name = h('input', { type: 'text', value: me.name || '', maxLength: 40, required: true, placeholder: 'Name or alias' });
   const text = h('textarea', { rows: 3, maxLength: 300, placeholder: 'A line about it (optional)' }); text.value = row.text || '';
-  const fav = h('select', h('option', { value: '' }, '—'), p.tracks.map(t => h('option', { value: t.id, selected: t.id === row.fav }, t.title)));
+  const fav = select({ value: row.fav || '' }, [['', '—'], ...p.tracks.map(t => [t.id, t.title])]);
   const prev = h('span.sup-prev'), show = () => prev.replaceChildren(supAv({ name: name.value || '?', pic: pic === undefined ? row.pic : pic }, true));
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { pic = await shrink(file.files[0]); show(); } catch (e) { toast(e.message); } } });
   name.oninput = show; show();
@@ -2209,43 +2186,137 @@ function supForm(p, me, done) {
       h('div.inline', h('button.btn.solid', { type: 'submit' }, 'Save'), me.row && h('button.btn', { type: 'button', onclick: () => send({ remove: true }) }, 'Remove me'))));
 }
 
-/* A searchable list instead of the system dropdown: type to narrow it, arrows and Enter to pick. */
-function picker(items, placeholder, onPick) {
-  const list = h('div.pk-l', { role: 'listbox' }), inp = h('input.pk-i', { type: 'text', enterKeyHint: 'search', placeholder, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false' });
-  let shown = [], at = 0;
-  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+/* Dropdowns. Every field that opens a list uses openList(), so they all look and behave the same (.dd in style.css):
+     select()   choose one of a few; a longer list gets a search field. Used like a <select>: .value, change events
+     suggest()  a text field that offers names; anything else can be typed too
+   An option is 'text', [value, label] or { value, label, sub, img, group }. The list opens below its field, or above
+   it where there is more room. Never use a plain <select> or <datalist>: they open the browser's own list. */
+const plain = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const ddItem = x => Array.isArray(x) ? { value: String(x[0]), label: String(x[1]) } : typeof x === 'object' ? { ...x, value: String(x.value) } : { value: String(x), label: String(x) };
+const ddRow = (x, pic) => [pic && (x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : h('span.dd-ph')), h('span.dd-t', h('b', x.label), x.sub && h('small', x.sub))];
+const plOpt = (p, o) => ({ value: p.id, label: p.title, img: coverOf(p, true), ...o });   // a release or playlist as an option
+const ddMatch = text => { const w = plain(text).split(/\s+/).filter(Boolean); return x => w.every(y => plain(`${x.label} ${x.sub || ''}`).includes(y)); };
+const ddRows = (shown, row) => { let g; return shown.length ? shown.flatMap((x, i) => { const head = x.group && x.group !== g && h('div.dd-g', { role: 'presentation' }, x.group); g = x.group; return [head, row(x, i)].filter(Boolean); }) : [h('p.dd-none', 'Nothing matches.')]; };
+let DD = null, ddN = 0;   // the open list
+function closeList(back) {
+  if (!DD) return;
+  const { field, box, veil, off } = DD; DD = null;
+  off.abort(); box.remove(); veil?.remove();
+  field.setAttribute('aria-expanded', 'false'); field.removeAttribute('aria-controls'); field.removeAttribute('aria-activedescendant');
+  if (back) field.focus({ preventScroll: true });
+}
+/* o: items, value (the chosen one), pick(item). In a text field nothing is picked until you move to it: typing something else is fine. */
+function openList(field, o) {
+  closeList();
+  const typed = field.tagName === 'INPUT', find = !typed && o.items.length > 8, pics = o.items.some(x => x.img), id = 'dd-' + ++ddN, off = new AbortController();
+  const rows = h('div.dd-rows', { id, role: 'listbox' });
+  const q = typed ? field : find ? h('input.dd-q', { type: 'text', placeholder: 'Search…', 'aria-label': 'Search this list', autocomplete: 'off', enterKeyHint: 'search', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': id }) : null;
+  const box = h('div.dd-l', !typed && q, rows);
+  let shown = [], at = -1, up = null, keys = '', last = 0;
+  const mark = (i, scroll) => {
+    at = i;
+    const all = rows.querySelectorAll('.dd-o'), b = all[i];
+    all.forEach((x, n) => x.classList.toggle('on', n === i));
+    for (const el of new Set([field, q])) if (el) b ? el.setAttribute('aria-activedescendant', b.id) : el.removeAttribute('aria-activedescendant');
+    if (b && scroll) rows.scrollTop = Math.max(Math.min(rows.scrollTop, i ? b.offsetTop : 0), b.offsetTop + b.offsetHeight - rows.clientHeight);
+  };
+  const place = () => {
+    if (!field.isConnected) return closeList();
+    const r = field.getBoundingClientRect(), v = window.visualViewport, top = (v ? v.offsetTop : 0) + 8, end = (v ? v.offsetTop + v.height : innerHeight) - 8, W = document.documentElement.clientWidth - 16;
+    box.style.minWidth = Math.min(r.width, W) + 'px'; box.style.maxWidth = Math.min(Math.max(r.width, 420), W) + 'px';
+    const need = Math.min(box.offsetHeight - rows.clientHeight + rows.scrollHeight, 380), below = end - r.bottom - 4, above = r.top - 4 - top;
+    if (up === null) up = below < need && above > below;   // the side stays the same while you type
+    const room = Math.max(up ? above : below, Math.min(160, end - top));
+    box.style.maxHeight = Math.min(need, room) + 'px';
+    const y = up ? r.top - 4 - box.offsetHeight : r.bottom + 4;
+    box.style.top = Math.max(top, Math.min(y, end - box.offsetHeight)) + 'px';
+    box.style.left = Math.max(8, Math.min(r.left, 8 + W - box.offsetWidth)) + 'px';
+  };
+  const choose = x => { closeList(!typed); o.pick(x); };
   const draw = () => {
-    const q = norm(inp.value).split(/\s+/).filter(Boolean);
-    shown = items.filter(x => q.every(w => norm(x.label + ' ' + (x.sub || '')).includes(w))).slice(0, 80);
-    at = Math.min(at, Math.max(0, shown.length - 1));
-    list.replaceChildren(...(shown.length ? shown.map((x, i) => h('button.pk-o' + (i === at ? '.on' : ''), { type: 'button', role: 'option', onmousedown: e => e.preventDefault(), onclick: () => pick(x) },
-      x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : h('span.pk-ph'), h('span.pk-t', h('b', x.label), x.sub && h('small', x.sub)))) : [h('p.pk-none', 'Nothing matches.')]));
-    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    shown = o.items.filter(ddMatch(q?.value));
+    if (typed && !shown.length) return closeList();
+    rows.replaceChildren(...ddRows(shown, (x, i) => h('button.dd-o', { type: 'button', id: `${id}-${i}`, role: 'option', tabIndex: -1, 'aria-selected': String(x.value === o.value),
+      onmousedown: e => e.preventDefault(), onmousemove: () => at !== i && mark(i), onclick: () => choose(x) }, ddRow(x, pics))));
+    mark(typed ? -1 : q?.value.trim() ? 0 : Math.max(0, shown.findIndex(x => x.value === o.value)), true);
+    place();
   };
-  const open = v => { box.classList.toggle('open', v); inp.setAttribute('aria-expanded', String(v)); if (v) draw(); };
-  const pick = x => { open(false); inp.value = ''; onPick(x.value); };
-  inp.onfocus = () => open(true); inp.oninput = () => { at = 0; open(true); };
-  inp.onblur = () => setTimeout(() => open(false), 120);
-  inp.onkeydown = e => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(1, shown.length); draw(); }
-    else if (e.key === 'Enter') { e.preventDefault(); shown[at] && pick(shown[at]); }
-    else if (e.key === 'Escape') { inp.blur(); }
+  const key = e => {
+    const n = shown.length, stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.key === 'Escape') { stop(); closeList(true); }
+    else if (e.key === 'Tab') closeList(!typed);
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); if (n) mark(at < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + n) % n, true); }
+    else if (!q && (e.key === 'Home' || e.key === 'End')) { stop(); mark(e.key === 'Home' ? 0 : n - 1, true); }
+    else if (e.key === 'Enter' || (!q && e.key === ' ' && !keys)) { if (typed && at < 0) return closeList(); stop(); if (!e.isComposing && shown[at]) choose(shown[at]); }
+    else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.stopPropagation();   // page shortcuts like "/" wait while a list is open
+      if (q) { if (document.activeElement !== q) q.focus(); return; }
+      e.preventDefault();   // no search field: jump to what you type
+      keys = e.timeStamp - last > 700 ? e.key : keys + e.key; last = e.timeStamp;
+      const i = shown.findIndex(x => plain(x.label).startsWith(plain(keys))); if (i >= 0) mark(i, true);
+    }
   };
-  const box = h('div.pk', inp, list);
-  return box;
+  /* behind the list: a tap outside only closes it, whatever it lands on */
+  const veil = typed ? null : h('div.dd-veil', { onclick: () => closeList(true) });
+  veil?.addEventListener('wheel', e => e.preventDefault(), { passive: false });
+  veil?.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  if (q && !typed) { q.oninput = draw; q.onkeydown = key; }
+  document.body.append(...[veil, box].filter(Boolean));
+  DD = { field, box, veil, off, key, draw };
+  field.setAttribute('aria-expanded', 'true'); field.setAttribute('aria-controls', id);
+  const fit = () => { up = null; place(); };   // the phone's keyboard came or went, or the phone was turned: choose the side again
+  for (const [t, n, f] of [[window, 'resize', fit], [window.visualViewport, 'resize', fit], [window.visualViewport, 'scroll', place]]) t?.addEventListener(n, f, { signal: off.signal });
+  window.addEventListener('scroll', e => { if (!box.contains(e.target)) place(); }, { capture: true, signal: off.signal });
+  if (!typed) field.focus({ preventScroll: true });   // Safari doesn't focus a clicked button
+  if (find && matchMedia('(pointer: fine)').matches) q.focus({ preventScroll: true });   // on touch the keyboard waits until you tap the search
+  draw();
+}
+/* o: value, ph (shown while nothing is chosen), onchange and other attributes. el.set(options, value) changes the options. */
+function select(o, opts) {
+  if (Array.isArray(o)) { opts = o; o = {}; }
+  const { value, ph, ...attrs } = o;
+  let items = [], now = '';
+  const el = h('button.dd', { type: 'button', role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', ...attrs });
+  const show = () => { const x = items.find(i => i.value === now); el.textContent = x ? tp(x.label) : ph || '\u00a0'; el.classList.toggle('dd-empty', !x); };
+  Object.defineProperty(el, 'value', { get: () => now, set: v => { now = items.some(x => x.value === String(v)) ? String(v) : ''; show(); } });
+  el.set = (list, v) => { items = list.filter(Boolean).map(ddItem); el.value = items.some(x => x.value === String(v)) || ph ? v ?? '' : items[0]?.value; };
+  const open = () => openList(el, { items, value: now, pick: x => {
+    if (x.value === now) return;
+    el.value = x.value;
+    for (const t of ['input', 'change']) el.dispatchEvent(new Event(t, { bubbles: true }));
+  } });
+  el.addEventListener('click', () => DD?.field === el ? closeList() : open());
+  el.addEventListener('keydown', e => {
+    if (DD?.field === el) DD.key(e);
+    else if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); open(); }
+  });
+  el.set(opts || [], value);
+  return el;
+}
+function suggest(inp, list) {
+  const items = list.map(ddItem);
+  const open = () => DD?.field === inp ? DD.draw() : openList(inp, { items, pick: x => {
+    inp.value = x.value;
+    for (const t of ['input', 'change']) inp.dispatchEvent(new Event(t, { bubbles: true }));
+    closeList();
+  } });
+  inp.autocomplete = 'off'; inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list'); inp.setAttribute('aria-expanded', 'false');
+  for (const t of ['focus', 'click', 'input']) inp.addEventListener(t, open);
+  inp.addEventListener('blur', () => setTimeout(() => { if (DD?.field === inp && document.activeElement !== inp) closeList(); }, 120));
+  inp.addEventListener('keydown', e => { if (DD?.field === inp) DD.key(e); else if (e.key === 'ArrowDown') { e.preventDefault(); open(); } });
+  return inp;
 }
 
 /* Search everything: releases, tracks (asked from the server), mixes, press, dates and merch. */
 function openSearch() {
   const s = S.site, inp = h('input.sr-i', { type: 'text', placeholder: 'Releases, tracks, mixes, dates…', autocomplete: 'off', enterKeyHint: 'search' }), out = h('div.sr-l');
-  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const hit = (q, ...f) => q.every(w => norm(f.join(' ')).includes(w));
+  const hit = (q, ...f) => q.every(w => plain(f.join(' ')).includes(w));
   let n = 0;
-  const row = (img, title, sub, act) => h('button.sr-o', { type: 'button', onclick: act }, img ? h('img', { src: img, alt: '', loading: 'lazy' }) : h('span.pk-ph'), h('span.pk-t', h('b', title), sub && h('small', sub)));
+  const row = (img, title, sub, act) => h('button.sr-o', { type: 'button', onclick: act }, ddRow({ img, label: title, sub }, true));
   const group = (name, rows) => rows.length ? [h('h5.sr-h', name), ...rows] : [];
   const goTo = async (url, then) => { closeModal(); await go(url); then?.(); };
   const draw = async () => {
-    const raw = inp.value.trim(), q = norm(raw).split(/\s+/).filter(Boolean), my = ++n;
+    const raw = inp.value.trim(), q = plain(raw).split(/\s+/).filter(Boolean), my = ++n;
     if (!q.length) return out.replaceChildren(h('p.mut', 'Type to search.'));
     const rel = s.playlists.filter(p => hit(q, p.title, p.artist, p.kind, (p.date || '').slice(0, 4))).slice(0, 8)
       .map(p => row(coverOf(p, true), p.title, [p.artist, p.kind, (p.date || '').slice(0, 4)].filter(Boolean).join(' · '), () => goTo('/p/' + p.slug)));
@@ -2283,9 +2354,8 @@ function gate(p) {
   function downloads() {
     const all = [...new Set(p.tracks.flatMap(t => t.formats))], lossless = all.includes('flac');
     const zipUrl = f => { const q = qsOf(p.slug); q.set('p', p.slug); q.set('fmt', f); return '/dl/zip?' + q; };
-    const sel = h('select', { 'aria-label': 'Format for single tracks', onchange: () => { store.set('fmt', sel.value); note(); } },
-      ['flac', 'wav', 'aiff', 'mp3'].filter(f => all.includes(f)).map(f => h('option', { value: f }, FMT[f])));
-    sel.value = all.includes(curFmt()) ? curFmt() : 'mp3';
+    const sel = select({ 'aria-label': 'Format for single tracks', value: all.includes(curFmt()) ? curFmt() : 'mp3', onchange: () => { store.set('fmt', sel.value); note(); } },
+      ['flac', 'wav', 'aiff', 'mp3'].filter(f => all.includes(f)).map(f => [f, FMT[f]]));
     store.set('fmt', sel.value);
     const hint = h('p.msg.dl-note');
     const note = () => { hint.textContent = ['wav', 'aiff'].includes(sel.value) ? `${FMT[sel.value]} is made in your browser from the FLAC — the same audio, bit for bit.` : ''; hint.hidden = !hint.textContent; };
@@ -2417,8 +2487,8 @@ function viewLocked(p) {
 function fanChat(p) {
   const el = h('div.panel.fan-chat'), list = h('div.chat-l'), box = h('textarea', { rows: 1, placeholder: `Write to ${ART()} and the other superfans…` });
   let st = null;
-  const aud = h('select', { title: 'Who sees your message' }, h('option', { value: 'fans' }, 'Superfans see it'), h('option', { value: 'team' }, 'Only me (a note)'));
-  const about = h('select', { title: 'About' }, h('option', { value: '' }, 'The whole playlist'), p.tracks.map(t => h('option', { value: t.id }, t.title)));
+  const aud = select({ title: 'Who sees your message', 'aria-label': 'Who sees your message' }, [['fans', 'Superfans see it'], ['team', 'Only me (a note)']]);
+  const about = select({ title: 'About', 'aria-label': 'About' }, [['', 'The whole playlist'], ...p.tracks.map(t => [t.id, t.title])]);
   const load = async () => { try { st = await api('fanchat/' + encodeURIComponent(p.slug)); } catch { st = null; } };
   const q = () => '?slug=' + encodeURIComponent(p.slug);
   const msgEl = m => {
@@ -2537,15 +2607,13 @@ function priceField(min) {
 function openBuy(p, t) {
   const o = p.shop; if (!o) return;
   const sellable = p.tracks.filter(x => o.tracks[x.id]);
-  const what = h('select', [o.whole && h('option', { value: '' }, `Whole release — ${o.whole.count} tracks`), sellable.map(x => h('option', { value: x.id }, x.title))].flat().filter(Boolean));
-  what.value = t ? t.id : o.whole ? '' : sellable[0].id;
-  const tier = h('select'), total = h('b'), ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err'), pf = priceField(0);
+  const what = select({ value: t ? t.id : o.whole ? '' : sellable[0].id }, [o.whole && ['', `Whole release — ${o.whole.count} tracks`], ...sellable.map(x => [x.id, x.title])]);
+  const tier = select([]), total = h('b'), ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err'), pf = priceField(0);
   const item = () => what.value ? o.tracks[what.value] : o.whole;
   const sum = () => { total.textContent = pf.cents() != null ? eur(pf.cents()) : '—'; }; pf.onchange = sum;
   const draw = first => {
     const c = item(), keep = first ? 'lossless' : tier.value;
-    tier.replaceChildren(...[c.lossless && h('option', { value: 'lossless' }, `Lossless (FLAC, WAV or AIFF) + MP3 — ${eur(c.lossless)}`), h('option', { value: 'mp3' }, `MP3 320 — ${eur(c.mp3)}`)].filter(Boolean));
-    tier.value = keep === 'lossless' && c.lossless ? 'lossless' : 'mp3';
+    tier.set([c.lossless && ['lossless', `Lossless (FLAC, WAV or AIFF) + MP3 — ${eur(c.lossless)}`], ['mp3', `MP3 320 — ${eur(c.mp3)}`]], keep === 'lossless' && c.lossless ? 'lossless' : 'mp3');
     pf.set(c[tier.value]); sum();
   };
   what.onchange = () => draw(); tier.onchange = () => { pf.set(item()[tier.value]); sum(); };
@@ -2598,7 +2666,7 @@ async function viewOrder(token) {
   const fmts = lossless ? ['flac', 'wav', 'aiff', 'mp3'].filter(f => d.tracks.some(t => t.formats.includes(f))) : ['mp3'];
   let fmt = fmts.includes(curFmt()) ? curFmt() : fmts[0];
   const list = h('div.list.order-tracks'), zip = h('a.btn.solid'), hint = h('p.msg');
-  const sel = h('select', { onchange: () => { fmt = sel.value; store.set('fmt', fmt); draw(); } }, fmts.map(f => h('option', { value: f }, FMT[f])));
+  const sel = select({ 'aria-label': 'Format', onchange: () => { fmt = sel.value; store.set('fmt', fmt); draw(); } }, fmts.map(f => [f, FMT[f]]));
   sel.value = fmt;
   const draw = () => {
     const z = fmt === 'mp3' || !lossless ? 'mp3' : 'flac';
@@ -2686,10 +2754,8 @@ function openTrack(t, p) {
 async function whoField(input, { onPick, onTeam } = {}) {
   let d = { people: [], team: [] };
   try { d = await api('team/people'); } catch {}
-  const id = 'who-' + Math.random().toString(36).slice(2, 8);
-  const list = h('datalist', { id }, d.people.map(x => h('option', { value: x.label }, `${x.role}${x.on.length ? ' · ' + x.on.join(', ') : ''}`)),
-    d.team.filter(u => !d.people.some(x => x.label.toLowerCase() === u.name.toLowerCase())).map(u => h('option', { value: u.name }, `on your team · ${u.role}`)));
-  input.setAttribute('list', id); input.autocomplete = 'off';
+  suggest(input, [...d.people.map(x => ({ value: x.label, label: x.label, sub: `${x.role}${x.on.length ? ' · ' + x.on.join(', ') : ''}` })),
+    ...d.team.filter(u => !d.people.some(x => x.label.toLowerCase() === u.name.toLowerCase())).map(u => ({ value: u.name, label: u.name, sub: `on your team · ${u.role}` }))]);
   const hint = h('div.who-hint');
   const check = () => {
     const v = input.value.trim().toLowerCase(), pr = d.people.find(x => x.label.toLowerCase() === v), tm = d.team.find(u => u.name.toLowerCase() === v);
@@ -2700,7 +2766,7 @@ async function whoField(input, { onPick, onTeam } = {}) {
     onPick?.(pr || null);
   };
   input.addEventListener('input', check); input.addEventListener('change', check);
-  return [list, hint];
+  return hint;
 }
 
 /* Send one track to one person: makes a small private playlist with just that track and a private link to it.
@@ -2736,10 +2802,10 @@ async function shareTracks(ts, p) {
   const until = h('input.exp', { type: 'date', value: new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10) });
   const note = h('textarea', { rows: 3, placeholder: one ? 'Shown on their page, e.g. “Would love to use your video for this track.”' : 'Shown on their page, e.g. “The four I talked about.”' });
   let picked = null, toTeam = null;
-  const [who, hint] = await whoField(name, { onPick: pr => { picked = pr; }, onTeam: S.site.admin && one ? tm => { toTeam = tm; closeModal(); } : null });
+  const hint = await whoField(name, { onPick: pr => { picked = pr; }, onTeam: S.site.admin && one ? tm => { toTeam = tm; closeModal(); } : null });
   const r = await ask({ title: `Share ${what}`, lead: one ? 'A private link to only this track. Nothing else from this release is visible.' : `A private link to only these tracks. Nothing else from “${p.title}” is visible.`,
     body: [!one && h('ul.dlg-list', ts.map(x => h('li', h('b', x.title)))),
-      h('label.f', h('span', 'Who is it for?'), name, who, hint), h('label.f', h('span', 'A line for them (optional)'), note),
+      h('label.f', h('span', 'Who is it for?'), name, hint), h('label.f', h('span', 'A line for them (optional)'), note),
       h('div.inline', mayDl && h('label.inline.mono', dl, 'can download'), h('label.inline.mono', 'until', until))],
     buttons: [{ label: 'Make the link', value: true, solid: true }] });
   if (toTeam) return sendTrack(t, p, toTeam.id);
@@ -2871,50 +2937,91 @@ async function viewTeamHome() {
 }
 
 /* A team member's own playlists: + on a track puts it into one of them (or a new one). */
-async function newList(first) {
+async function newList() {
   const name = h('input', { type: 'text', placeholder: 'e.g. For Kompakt, Club ideas, Late-night' });
   const r = await ask({ title: 'New playlist', lead: `Only you and ${ART()} see it, until you send someone a private link.`, body: h('label.f', h('span', 'Name'), name),
     buttons: [{ label: 'Make it', value: true, solid: true }] });
   if (!r) return null;
-  try { const d = await api('team/playlist', { title: name.value, add: first?.id }); toast(first ? `Added to “${d.title}”` : `Made “${d.title}”`); return d; } catch (e) { toast(e.message); return null; }
+  try { const d = await api('team/playlist', { title: name.value }); toast(`Made “${d.title}”`); return d; } catch (e) { toast(e.message); return null; }
 }
-/* You, while listening: + on a track moves or copies it to another release or playlist, without the editor.
-   Copy adds it at the end there; Move also takes it out of this one (its track links follow it). */
-async function moveCopy(t, p) {
-  const others = S.site.playlists.filter(x => x.id !== p.id && !x.locked)
-    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'release' ? 1 : -1) || a.title.localeCompare(b.title));   // playlists first: that's where tracks usually go
-  const has = new Set((t.appears || []).map(a => a.slug));
-  const find = h('input', { type: 'text', placeholder: 'Find a release or playlist…', autocomplete: 'off' });
-  const list = h('div.pick-l.mc-l');
-  const act = async (x, move) => {
-    try {
-      const tg = await fetchPl(x.slug);
-      if (!tg.tracks.some(y => y.id === t.id)) await api('admin/playlist/' + x.id, { tracks: [...tg.tracks.map(y => y.id), t.id] });
-      if (move) { await api('admin/playlist/' + p.id, { tracks: p.tracks.filter(y => y.id !== t.id).map(y => y.id) }); }
-      closeModal(); toast(`${move ? 'Moved' : 'Copied'} “${t.title}” to “${x.title}”`);
-      await loadSite(); if (move) route();
-    } catch (e) { toast(e.message); }
-  };
-  const draw = () => {
-    const q = find.value.trim().toLowerCase();
-    list.replaceChildren(...others.filter(x => !q || x.title.toLowerCase().includes(q)).map(x => h('div.pick.mc',
-      h('span', x.title, h('small', ` ${x.kind === 'release' ? 'release' : 'playlist'} · ${x.count}${x.visibility !== 'public' ? ' · ' + (x.visibility === 'fan' ? 'superfan' : x.visibility) : ''}`)),
-      has.has(x.slug) ? h('small', 'already in it') : h('span.mc-b',
-        h('button.btn.sm', { type: 'button', onclick: () => act(x, false) }, 'Copy'),
-        h('button.btn.sm.solid', { type: 'button', onclick: () => act(x, true) }, 'Move')))));
-  };
-  find.oninput = draw; draw();
-  openModal(h('h2', `“${t.title}”`), h('p.dlg-lead', `Copy it to another release or playlist, or move it there (it leaves “${p.title}”).`), find, list);
-  setTimeout(() => find.focus(), 60);
+
+/* Choosing from a long list in a dialog: choosePlaylist() and chooseTracks() both use choList(), a search field
+   (from 9 rows on) over rows with a picture. Items are the same as in the dropdowns; row(x) makes one row, once. */
+function choList(items, row) {
+  const rows = new Map(items.map(x => [x, row(x)])), list = h('div.cho-l' + (items.length > 8 ? '.cho-long' : ''));
+  const draw = () => list.replaceChildren(...ddRows(items.filter(ddMatch(find.value)), x => rows.get(x)));
+  const find = h('input', { type: 'text', placeholder: 'Search…', 'aria-label': 'Search this list', autocomplete: 'off', enterKeyHint: 'search', oninput: () => { draw(); list.scrollTop = 0; } });
+  draw();
+  if (items.length > 8 && matchMedia('(pointer: fine)').matches) setTimeout(() => find.isConnected && find.focus(), 60);
+  return [items.length > 8 && find, list];
 }
+/* Put tracks into a release or playlist. o: title, lead, items, and acts(x): the buttons of a row, as [label, run, solid].
+   x is null for a new playlist, and run(name) gets its name. The dialog closes when run() is done; a problem keeps it open. */
+function choosePlaylist({ title, lead, items, acts }) {
+  let busy = false;
+  const box = h('div.dlg.cho');
+  const btns = (x, name) => h('span.cho-acts', acts(x).map(([label, run, solid]) => h('button.btn.sm' + (solid ? '.solid' : ''), { type: 'button', 'aria-label': x ? `${label}: ${x.label}` : null, onclick: async () => {
+    const v = name?.value.trim();
+    if (busy) return;
+    if (name && !v) { name.focus(); return toast('Give the new playlist a name'); }
+    busy = true; box.classList.add('cho-busy');
+    try { await run(v, () => box.isConnected && closeModal()); } catch (e) { toast(e.message); }
+    busy = false; box.classList.remove('cho-busy');
+  } }, label)));
+  const name = h('input', { type: 'text', maxLength: 300, placeholder: 'Name of the new playlist', 'aria-label': 'Name of the new playlist' });
+  const form = h('div.cho-new', { hidden: items.length > 0 }, name, btns(null, name));
+  const open = h('button.cho-i.cho-open', { type: 'button', hidden: !items.length, onclick: () => { open.hidden = true; form.hidden = false; name.focus(); } }, h('span.dd-ph', I('plus')), h('span.dd-t', h('b', 'New playlist…')));
+  box.append(h('h2', title), h('p.dlg-lead', lead), open, form, ...choList(items, x => h('div.cho-i', ddRow(x, true), btns(x))).filter(Boolean));
+  openModal(box);
+}
+/* Tick tracks from the library and add them to p together, in the order you ticked them. */
+async function chooseTracks(p, add) {
+  let all;
+  try { all = (await api('admin/all')).tracks; } catch (e) { return toast(e.message); }
+  const here = new Set(p.tracks.map(t => t.id)), picked = new Set();
+  const items = all.filter(t => !here.has(t.id)).map(t => ({ value: t.id, label: t.title, sub: [t.artist, t.duration && fmtTime(t.duration)].filter(Boolean).join(' · '), img: trackCover(t) }));
+  if (!items.length) return toast('Every track of your library is already in here');
+  const go = h('button.btn.solid', { type: 'button', onclick: async () => {
+    const ids = [...picked];
+    go.disabled = true;
+    try { await add(ids); if (go.isConnected) closeModal(); toast(`Added ${nn(ids.length)}`); } catch (e) { toast(e.message); go.disabled = false; }
+  } });
+  const count = () => { go.disabled = !picked.size; go.textContent = picked.size ? `Add ${nn(picked.size)}` : 'Add'; };
+  count();
+  openModal(h('div.dlg.cho', h('h2', 'Add from library'), h('p.dlg-lead', `Tick the tracks for “${p.title}”. They are added at the end.`),
+    choList(items, x => h('label.cho-i', ddRow(x, true), h('input', { type: 'checkbox', onchange: e => { e.target.checked ? picked.add(x.value) : picked.delete(x.value); count(); } }))),
+    h('div.dlg-btns', h('button.btn', { type: 'button', onclick: closeModal }, 'Cancel'), go)));
+}
+/* You: copy or move one or several tracks from p, with + on a track or the ticked ones in the editor. Copy adds them
+   at the end there; Move also takes them out of p (their track links follow). done(move, to) runs afterwards.
+   The lists are fetched just before they are changed, so nothing that changed meanwhile is lost. */
+function moveCopy(ts, p, done) {
+  const ids = ts.map(t => t.id), what = ts.length === 1 ? `“${ts[0].title}”` : nn(ts.length);
+  const inIt = x => ts.filter(t => (t.appears || []).some(a => a.slug === x.slug)).length, idsOf = async slug => (await fetchPl(slug)).tracks.map(t => t.id);
+  let made;   // a new playlist is made only once, even if the next step has to be tried again
+  const put = (x, move) => async (name, close) => {
+    const to = x || (made ||= await api('admin/playlist', { title: name, kind: 'playlist' })), have = await idsOf(to.slug), add = ids.filter(id => !have.includes(id));
+    if (add.length) await api('admin/playlist/' + to.id, { tracks: [...have, ...add] });
+    if (move) await api('admin/playlist/' + p.id, { tracks: (await idsOf(p.slug)).filter(id => !ids.includes(id)) });
+    else for (const t of ts) if (!(t.appears ||= []).some(a => a.slug === to.slug)) t.appears.push({ slug: to.slug, title: to.title });
+    close(); toast(`${move ? 'Moved' : 'Copied'} ${what} to “${to.title}”`);
+    await loadSite(); await done?.(move, to);
+  };
+  const items = S.site.playlists.filter(x => x.id !== p.id && !x.locked)
+    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'release' ? 1 : -1) || a.title.localeCompare(b.title))   // playlists first: that's where tracks usually go
+    .map(x => { const n = inIt(x); return plOpt(x, { pl: x, all: n === ts.length, group: x.kind === 'release' ? 'Releases' : 'Playlists',
+      sub: [nn(x.count), x.visibility !== 'public' && (x.visibility === 'fan' ? 'superfan' : x.visibility), n > 0 && (n === ts.length ? 'already in it' : `${n} of ${ts.length} already in it`)].filter(Boolean).join(' · ') }); });
+  choosePlaylist({ title: `Copy or move ${what}`, lead: `Copy keeps ${ts.length === 1 ? 'it' : 'them'} in “${p.title}” too. Move takes ${ts.length === 1 ? 'it' : 'them'} out.`,
+    items, acts: x => x?.all ? [] : [['Copy', put(x?.pl, false)], ['Move', put(x?.pl, true), true]] });
+}
+/* Team members: add a track to their own playlists, or take it out. */
 async function addToList(t) {
   let d;
   try { d = await api('team/mine?track=' + encodeURIComponent(t.id)); } catch (e) { return toast(e.message); }
-  const list = h('div.pick-l', d.playlists.map(pl => h('button.pick' + (pl.has ? '.on' : ''), { type: 'button', onclick: async () => {
-    try { await api('team/playlist/' + pl.id, pl.has ? { remove: t.id } : { add: t.id }); toast(pl.has ? `Took it out of “${pl.title}”` : `Added to “${pl.title}”`); closeModal(); } catch (e) { toast(e.message); } } },
-    h('span', pl.title), h('small', pl.has ? 'in it · take out' : `${pl.n} track${pl.n === 1 ? '' : 's'}`))));
-  openModal(h('h2', `Add “${t.title}” to…`), d.playlists.length ? list : h('p.mut', 'No playlists yet — make the first one.'),
-    h('div.actions', h('button.btn' + (d.playlists.length ? '' : '.solid'), { onclick: async () => { closeModal(); await newList(t); } }, I('plus'), 'New playlist')));
+  const set = (x, body, say) => async (name, close) => { const r = await api('team/playlist' + (x ? '/' + x.value : ''), x ? body : { title: name, add: t.id }); close(); toast(say(x ? x.label : r.title)); };
+  choosePlaylist({ title: `Add “${t.title}”`, lead: `To your own playlists. Only you and ${ART()} see them, until you send someone a private link.`,
+    items: d.playlists.map(x => plOpt({ ...x, cover: S.site.playlists.find(y => y.slug === x.slug)?.cover }, { has: x.has, sub: nn(x.n) + (x.has ? ' · already in it' : '') })),
+    acts: x => x?.has ? [['Take out', set(x, { remove: t.id }, n => `Took it out of “${n}”`)]] : [['Add', set(x, { add: t.id }, n => `Added to “${n}”`), true]] });
 }
 function editOwn(p) {
   const title = h('input', { type: 'text', value: p.title }), notes = h('textarea', { rows: 4, value: p.notes || '', placeholder: 'A few lines for the people you send it to' });
@@ -2995,7 +3102,7 @@ async function viewAdmin(tab, quiet) {
       h('h4', setup ? 'First run — choose an admin password' : 'Admin'), h('label.f', h('span', 'Password'), pw), h('button.btn.solid', { type: 'submit' }, setup ? 'Set password' : 'Log in'), msg),
       !setup && h('div.panel.narrow.mt-4', h('h4', 'Team'), signinRequest())));
   }
-  const d = await api('admin/all'); S.lib = d.tracks;
+  const d = await api('admin/all');
   const tabs = ['library', 'media', 'pool', 'list', 'team', 'feedback', 'live', 'merch', 'shop', 'removed', 'settings'].filter(t => !({ pool: 'promo', team: 'team' }[t]) || modOn({ pool: 'promo', team: 'team' }[t]));
   const body = h('div');
   const add = (...k) => body.append(...k.flat(9).filter(x => x != null && x !== false && x !== ''));
@@ -3029,7 +3136,7 @@ async function viewAdmin(tab, quiet) {
       h('button.btn.solid', { onclick: async () => { const r = await api('admin/contacts', { text: ta.value, role: role.value }); toast(`${r.added} added`); again(); } }, 'Add'))),
       section('Contacts', { n: d.contacts.length, hot: req ? `${req} waiting` : null, acts: h('a.btn.sm', { href: '/api/admin/contacts.csv' }, 'Export CSV') },
       h('div.list', d.contacts.map(c => {
-        const sel = h('select', { onchange: async () => { await api('admin/contact', { email: c.email, status: sel.value }); toast('Saved'); again(); } }, ['promo', 'requested', 'donor', 'blocked'].map(s => h('option', { value: s }, s)));
+        const sel = select({ 'aria-label': `Status of ${c.email}`, onchange: async () => { await api('admin/contact', { email: c.email, status: sel.value }); toast('Saved'); again(); } }, ['promo', 'requested', 'donor', 'blocked']);
         sel.value = c.status;
         return h('div', h('div.g', h('b', c.email, c.status === 'requested' && h('span.tag.hot', 'wants in')), h('small', [c.name, c.role, c.note].filter(Boolean).join(' · '))), sel,
           h('button.ic', { onclick: del('admin/contact?email=' + encodeURIComponent(c.email), c.email) }, I('close')));
@@ -3070,10 +3177,10 @@ async function viewAdmin(tab, quiet) {
     const media = S.site.media || [];
     const f = { url: inp('Link — YouTube, SoundCloud, Mixcloud, or an article'), title: inp('Title (filled in automatically if empty)'),
       by: inp('By / outlet — e.g. Secret Thirteen, The Quietus'), date: inp('Date — 2015-12-14 or 2015') };
-    const kind = h('select', h('option', { value: 'listen' }, 'Mix / live / video'), h('option', { value: 'press' }, 'Press / article'));
+    const kind = select({ 'aria-label': 'Kind' }, [['listen', 'Mix / live / video'], ['press', 'Press / article']]);
     // pasting a link picks the kind: links that play here (SoundCloud, YouTube, Mixcloud) are mixes, others press
     f.url.addEventListener('input', () => { const u = f.url.value.trim(); if (/^https?:\/\//.test(u)) kind.value = /(soundcloud\.com|youtube\.com|youtu\.be|mixcloud\.com)\//i.test(u) ? 'listen' : 'press'; });
-    const artist = h('select', [...new Set([...namesOf(S.site.settings), ...media.map(m => m.artist).filter(Boolean)])].map(n => h('option', { value: n }, n)));
+    const artist = select({ 'aria-label': 'Artist' }, [...new Set([...namesOf(S.site.settings), ...media.map(m => m.artist).filter(Boolean)])]);
     const msg = h('div.msg'); let editing = null;
     const btn = h('button.btn.solid', { onclick: async () => {
       msg.className = 'msg'; msg.textContent = 'Saving…';
@@ -3122,7 +3229,7 @@ async function viewAdmin(tab, quiet) {
       await navigator.clipboard.writeText(r.link).catch(() => {});
       toast(r.sent ? `Sign-in link mailed to ${u.email} (and copied)` : 'Sign-in link copied — send it to them');
     };
-    const name = inp('Name, e.g. Maya'), email = inp('Email', 'email'), role = h('select', t.roles.map(r => h('option', { value: r }, r)));
+    const name = inp('Name, e.g. Maya'), email = inp('Email', 'email'), role = select({ 'aria-label': 'Role' }, t.roles);
     const roleHint = h('p.mut');
     const showRole = () => { const n = t.role_rights.find(r => r.name === role.value)?.releases.length || 0;
       roleHint.textContent = n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} from the start (set in Roles, below). Tick more after adding.` : `The ${role.value} role has no releases yet: tick them after adding, or set them for the role in Roles, below.`; };
@@ -3136,7 +3243,7 @@ async function viewAdmin(tab, quiet) {
         h('details.person-more', { open: (S.teamOpen ||= new Set()).has(u.id), ontoggle: e => e.target.open ? S.teamOpen.add(u.id) : S.teamOpen.delete(u.id) },
           h('summary', 'Role and releases'),
           h('div.person-edit',
-            h('select', { onchange: async e => { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); } }, t.roles.map(r => h('option', { value: r, selected: u.role === r }, r))),
+            select({ 'aria-label': `Role of ${u.name}`, value: u.role, onchange: async e => { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); } }, t.roles),
             accessList(u, t.playlists, { roleRels: t.role_rights.find(r => r.name === u.role)?.releases })))))),
       subSection('Add someone', h('div.inline', name, email, role,
         h('button.btn.solid.sm', { onclick: async () => {
@@ -3152,7 +3259,7 @@ async function viewAdmin(tab, quiet) {
     const sh = await api('admin/shop'), st = sh.settings, rd = sh.ready, base = +st.shop_track_price || 0;
     const keyMsg = (m, names) => { const k = (rd.keys || {})[m] || 'missing';
       return k === 'missing' ? `PayPal ${m} keys missing: add ${names} in Cloudflare` : k === 'unreachable' ? `PayPal ${m} could not be reached just now` : `PayPal ${k.replace('rejected', 'rejects the ' + m + ' keys')}: paste ${names} again in Cloudflare`; };
-    const pick = (opts, v) => { const s = h('select', opts.map(([k, l]) => h('option', { value: k }, l))); s.value = v || opts[0][0]; return s; };
+    const pick = (opts, v, name) => select({ value: v, 'aria-label': name }, opts);
     const mode = pick([['off', 'Off — nothing is for sale'], ['admin', 'Only me — buy buttons show when I am signed in as admin'], ['on', 'On — for everyone']], st.shop);
     const env = pick([['sandbox', 'PayPal sandbox — test money'], ['live', 'PayPal live — real money']], st.shop_env);
     const def = inp('e.g. 1,50'), tax = inp('e.g. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.');
@@ -3216,7 +3323,7 @@ async function viewAdmin(tab, quiet) {
     };
     const rels = sh.playlists.filter(p => p.tracks.length);
     const find = h('input', { type: 'search', placeholder: 'Find a release or track', value: S.shopFind || '' });
-    const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], ['public', 'Public only']], S.shopShow);
+    const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], ['public', 'Public only']], S.shopShow, 'Show releases');
     const listEl = h('div.shop-list'), countEl = h('p.msg');
     const count = () => { const n = rels.filter(p => state(p).whole).length, m = rels.filter(p => !state(p).whole && state(p).single.length).length;
       countEl.textContent = `${n} release${n === 1 ? '' : 's'} sold whole · ${m} with single tracks only · ${rels.length - n - m} not for sale`; };
@@ -3228,7 +3335,7 @@ async function viewAdmin(tab, quiet) {
     find.oninput = fill; show.onchange = fill; fill();
 const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes')) return; try { await api('admin/playlist/' + p.id, { visibility: v }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } };
     const fanNow = sh.playlists.filter(p => p.visibility === 'fan'), fanCan = sh.playlists.filter(p => p.visibility !== 'fan' && p.tracks.length);
-    const fanSel = h('select', h('option', { value: '' }, 'Choose a playlist…'), fanCan.map(p => h('option', { value: p.id }, `${p.title} — now ${p.visibility}`)));
+    const fanSel = select({ ph: 'Choose a playlist…', 'aria-label': 'Playlist' }, fanCan.map(p => plOpt(p, { sub: `now ${p.visibility}` })));
     /* the two halves of the pass, each its own card: what superfans get, and who they are */
     const fanPl = section('Superfan playlists', { fan: true, n: fanNow.length, about: 'The music: what the pass opens. Everyone else sees it locked.' },
       fanNow.length ? h('div.list', fanNow.map(p => h('div', h('span.g', h('b', p.title), h('small', `${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}`)),
@@ -3275,10 +3382,10 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         h('i', { style: `--v:${Math.round(g.c / list[0].c * 100)}` }))) : h('p.msg', empty));
       const kindOf = o => o.kind === 'pass' ? 'Superfan passes' : o.kind === 'tip' ? 'Tips' : o.kind === 'release' ? 'Whole releases' : 'Single tracks';
       const shown = mine.filter(o => flt === 'all' || (flt === 'paid' ? o.status === 'paid' || o.status === 'pending' : flt === 'open' ? o.status === 'new' : o.status === 'void'));
-      const pickS = (opts, v, set) => { const el = pick(opts, v); el.onchange = () => { set(el.value); drawSales(); }; return el; };
+      const pickS = (name, opts, v, set) => { const el = pick(opts, v, name); el.onchange = () => { set(el.value); drawSales(); }; return el; };
       salesEl.replaceChildren(
-        h('div.shop-bar', pickS([['live', 'Real sales'], ['test', 'Sandbox and test orders']], scope, v => S.salesScope = v),
-          pickS([['paid', 'Paid'], ['open', 'Unfinished checkouts'], ['void', 'Voided'], ['all', 'All orders']], flt, v => S.salesShow = v)),
+        h('div.shop-bar', pickS('Kind of sales', [['live', 'Real sales'], ['test', 'Sandbox and test orders']], scope, v => S.salesScope = v),
+          pickS('Status', [['paid', 'Paid'], ['open', 'Unfinished checkouts'], ['void', 'Voided'], ['all', 'All orders']], flt, v => S.salesShow = v)),
         h('div.tiles', tile('Revenue', eur(sum(paid)), `${paid.length} order${paid.length === 1 ? '' : 's'}`),
           tile('This month', eur(sum(thisMonth)), `${thisMonth.length} order${thisMonth.length === 1 ? '' : 's'}`),
           tile('Average order', sold.length ? eur(Math.round(sum(sold) / sold.length)) : '—', sold.length ? `${sold.filter(o => o.tier === 'lossless').length} lossless · ${sold.filter(o => o.tier !== 'lossless').length} MP3` : 'no sales yet'),
@@ -3329,7 +3436,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     add(section('Site', { form: true, about: 'Changes save by themselves: menus at once, text when you leave the field.' },
       f('Artist name', 'artist'), f('Tagline', 'tagline'),
       f('Intro under the tagline — empty = the standard text about free streaming, downloads and superfans', 'intro', { area: true, ph: introText({}) }),
-      (() => { const sel = (k, opts) => { const el = h('select', opts.map(([val, t]) => h('option', { value: val }, t))); el.value = st[k] || opts[0][0]; return autoSave(el, st, k); };
+      (() => { const sel = (k, opts) => { return autoSave(select({ value: st[k] }, opts), st, k); };
         return h('div.two', h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']])),
           h('label.f', h('span', 'Mycel form on that page — requests come to you'), sel('mycel_invite', [['off', 'off'], ['on', 'on']]))); })(),
       f('Bio', 'bio', { area: true }), f('Contact email (shown publicly)', 'contact'), f('Contact name — e.g. who handles booking', 'contact_name'),
@@ -3339,7 +3446,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       f('Links — one per line', 'socials', { area: true, ph: 'https://name.bandcamp.com\nBooking | https://…' }),
       f('Footer credit — e.g. who made the site (empty = none)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' })),
       section('Modules', { form: true, about: 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Shop.' },
-      h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = h('select', h('option', { value: 'on' }, 'on'), h('option', { value: 'off' }, 'off')); el.value = st['mod_' + k] || 'on'; autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
+      h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = select({ 'aria-label': label, value: st['mod_' + k] || 'on' }, ['on', 'off']); autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
         return h('label.f', h('span', h('b', label), ' — ', about), el); }))),
       section('Donations', { form: true }, f('Donation link — PayPal.me, Bandcamp, Ko-fi…', 'donation_url', { ph: 'https://' }), f('Text shown next to the donate button', 'donation_note', { area: true }),
       h('p.msg', 'People outside the promo pool can unlock a download after following this link. It is an honour system: the site does not check that a payment arrived.')),

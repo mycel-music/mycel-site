@@ -94,7 +94,7 @@
   --shadow-pop: 0 8px 28px var(--shade-pop);        /* menus, popups, the corner cards */
 
   /* layers */
-  --z-sticky: 6; --z-menu: 20; --z-ext: 29; --z-player: 30; --z-tooltip: 30; --z-float: 40; --z-modal: 50; --z-toast: 60;
+  --z-sticky: 6; --z-ext: 29; --z-player: 30; --z-tooltip: 30; --z-float: 40; --z-modal: 50; --z-menu: 55; --z-toast: 60;
 
   /* time */
   --dur-fast: .15s; --dur: .2s; --dur-slow: .3s;
@@ -109,7 +109,7 @@ body { margin: 0; background: var(--bg); font: var(--fs-body)/var(--lh-body) var
   min-height: 100vh; padding-bottom: calc(var(--player) + env(safe-area-inset-bottom)); }
 a { color: inherit; text-decoration: none; }
 img { display: block; max-width: 100%; }
-button, input, select, textarea { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 ::selection { background: var(--fg); color: var(--bg); }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
@@ -141,7 +141,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .name-price label, .access-h, .acc-h b, .sel-bar label.inline, .pl-recent h5, .sup-h, .sr-h {
   font: var(--cap); letter-spacing: var(--ls-cap); text-transform: uppercase; color: var(--mut); }
 /* figures: tabular wherever numbers stand in columns or change (track numbers, lengths, prices, counts) */
-.n, .d, .meta, .mono, small, .tile b, .kv, .tag, .inbox, .chat-n-c, input.price, .acc-t small, .pick small, .stat, td {
+.n, .d, .meta, .mono, small, .tile b, .kv, .tag, .inbox, .chat-n-c, input.price, .acc-t small, .stat, td {
   font-variant-numeric: tabular-nums; }
 /* line breaks: headings balanced, running text without a single last word */
 h1, h2, h3, .sec-h b, .sheet h2, .dlg h2 { text-wrap: balance; }
@@ -189,15 +189,17 @@ p, .dlg-lead, .msg, .notes, .who-hint { text-wrap: pretty; }
 /* --- fields. Typing and reading in forms uses the device's own UI font (--ui). 16 px, or iPhone zooms in. */
 label.f { display: flex; flex-direction: column; margin-bottom: var(--sp-3); }
 label.f span { display: block; margin-bottom: var(--sp-2); }
-input[type=text], input[type=email], input[type=password], input[type=date], input[type=url], input[type=search], select, textarea {
+input[type=text], input[type=email], input[type=password], input[type=date], input[type=url], input[type=search], .dd, textarea {
   width: 100%; min-height: var(--h-ctl); padding: var(--sp-2) var(--sp-3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-body); }
-input, select, textarea { font-family: var(--ui); line-height: var(--lh-text); }
+input, .dd, textarea { font-family: var(--ui); line-height: var(--lh-text); }
 input[type=search] { -webkit-appearance: none; appearance: none; }   /* a field like the others, not Safari's own search box */
-input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--fg); }
+input:focus, .dd:focus, .dd[aria-expanded="true"], textarea:focus { outline: 0; border-color: var(--fg); }
 input[type=file] { max-width: 100%; }
-:is(input, select, textarea)[aria-invalid="true"] { border-color: var(--acc); box-shadow: inset 3px 0 0 var(--acc); }   /* not saved */
+:is(input, .dd, textarea)[aria-invalid="true"] { border-color: var(--acc); box-shadow: inset 3px 0 0 var(--acc); }   /* not saved */
 textarea { min-height: 96px; resize: vertical; }
-select { -webkit-appearance: none; appearance: none; padding-right: var(--sp-8); background-image: var(--chev); background-repeat: no-repeat; background-position: right 11px center; }
+.dd { min-width: 0; max-width: 100%; padding-right: var(--sp-8); background-image: var(--chev); background-repeat: no-repeat; background-position: right 11px center;
+  text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a closed dropdown; its list is .dd-l */
+.dd-empty { color: var(--mut); }
 input[type=checkbox] { -webkit-appearance: none; appearance: none; flex: none; width: 16px; height: 16px; margin: 0; padding: 0; border: 1.5px solid var(--dim);
   border-radius: var(--r); background: transparent; cursor: pointer; display: inline-grid; place-content: center; vertical-align: middle; transition: border-color var(--dur-fast), background var(--dur-fast); }
 input[type=checkbox]::before { content: ""; width: 9px; height: 5px; border: solid var(--bg); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg) scale(0); transition: transform var(--dur-fast); }
@@ -210,15 +212,16 @@ label.check input { flex: none; margin-top: var(--sp-0); }
 
 /* --- layout rows: a line of controls, and simple 2- and 3-column field grids */
 .inline { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
-.inline select { width: auto; }
+.inline .dd { width: auto; }
 label.inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
 /* the small row: fields beside small buttons take their height, so the row reads as one line */
-.inline:has(> .btn.sm) > :where(input:not([type=checkbox]), select, label > input.exp) { min-height: var(--h-ctl-s); height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
+.inline:has(> .btn.sm) > :where(input:not([type=checkbox]), .dd, label > input.exp) { min-height: var(--h-ctl-s); height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
 .inline:has(> .btn.sm) > label.inline { min-height: var(--h-ctl-s); }
 /* small dropdowns keep room for the chevron */
-.list select, .person-edit select, .inline:has(> .btn.sm) > select, .chat-opts select { padding-right: var(--sp-7); background-position: right 9px center; }
+.list .dd, .person-edit .dd, .inline:has(> .btn.sm) > .dd, .chat-opts .dd { padding-right: var(--sp-7); background-position: right 9px center; }
 /* fields side by side line up at the bottom: a label that needs two lines must not push only its own field down */
 .two, .three { align-items: end; }
+:is(.two, .three) > * { min-width: 0; }   /* a long dropdown text must not widen its column */
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); }
 
@@ -446,13 +449,13 @@ details summary::-webkit-details-marker { display: none; }
 .sec .empty { margin: 0; padding: var(--sp-3) 0 0; }
 .sec-add { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
 .sec-add h3 { margin: 0 0 var(--sp-2); }
-.sec-add .inline select { flex: 1 1 200px; min-width: 0; }   /* too narrow for both: the button goes below */
+.sec-add .inline .dd { flex: 1 1 200px; min-width: 0; }   /* too narrow for both: the button goes below */
 .sec .row.lib { grid-template-columns: 28px minmax(0, 1fr) auto auto; }   /* the library's rows have no handle */
 /* phones: a row with two or more controls gives its text the whole width and puts them below, together (beside a
    picture or avatar, the rest of the width); three fields stack, so their hints can be read */
 @media (max-width: 620px) {
-  .sec .list > div:has(> :is(.btn, .ic, select) ~ :is(.btn, .ic, select)) > .g { flex-basis: 100%; }
-  .sec .list > div:has(> img):has(> :is(.btn, .ic, select) ~ :is(.btn, .ic, select)) > .g { flex-basis: calc(100% - 40px - var(--sp-3)); }
+  .sec .list > div:has(> :is(.btn, .ic, .dd) ~ :is(.btn, .ic, .dd)) > .g { flex-basis: 100%; }
+  .sec .list > div:has(> img):has(> :is(.btn, .ic, .dd) ~ :is(.btn, .ic, .dd)) > .g { flex-basis: calc(100% - 40px - var(--sp-3)); }
   .sec .person-top:has(> .btn ~ .btn) { flex-wrap: wrap; }
   .sec .person-top:has(> .btn ~ .btn) > .g { flex-basis: calc(100% - var(--av) - var(--sp-2)); }
   .sec-acts:has(> .btn ~ .btn) { flex-basis: 100%; margin: var(--sp-1) 0 0; }
@@ -462,7 +465,7 @@ details summary::-webkit-details-marker { display: none; }
 .list > div > .g { flex: 1; min-width: 180px; }
 .list b { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 .list small { display: block; color: var(--mut); font: var(--fs-cap) var(--mono); overflow-wrap: anywhere; }
-.list select { width: auto; min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
+.list .dd { width: auto; min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
 .list img { border-radius: var(--r-xs); }
 .fb { white-space: pre-wrap; margin: var(--sp-2) 0 0; }
 .narrow { max-width: 420px; margin: 12vh auto; }
@@ -590,7 +593,7 @@ section:not(.all) .fx { display: none; }
 .person-top { display: flex; align-items: center; gap: var(--sp-2); }
 .person-top .g { flex: 1; min-width: 0; }
 .person-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0 0 var(--sp-10); }
-.person-edit select { width: auto; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-meta); }
+.person-edit .dd { width: auto; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-meta); }
 .swatches { display: inline-flex; gap: var(--sp-1); }
 .sw { width: 16px; height: 16px; border-radius: var(--r-round); background: var(--pc); border: 2px solid transparent; padding: 0; cursor: pointer; }
 .sw.on { border-color: var(--fg); }
@@ -685,7 +688,7 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .checks li.no { color: var(--acc); }
 .shop-bar { display: flex; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-1); }
 .shop-bar input { flex: 1; min-width: 0; }
-.shop-bar select { flex: 0 0 auto; width: auto; }
+.shop-bar .dd { flex: 0 0 auto; width: auto; }
 .shop-list > .msg { margin: var(--sp-2) 0; }
 .rel { border-top: 1px solid var(--line); }
 .rel:last-child { border-bottom: 1px solid var(--line); }
@@ -799,7 +802,7 @@ input.price { width: 92px; min-height: var(--h-ctl-s); padding: var(--sp-1) var(
 .fan-chat > p.mut { margin: 0 0 var(--sp-3); font-size: var(--fs-small); }
 .chat-opts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .chat-opts:empty { display: none; }
-.chat-opts select { font-size: var(--fs-small); width: auto; max-width: 100%; }
+.chat-opts .dd { font-size: var(--fs-small); width: auto; max-width: 100%; }
 .bub-m .about { color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 .bub-m .tag { margin: 0; }
 .bub.note .bub-c { border-style: dashed; background: transparent; }
@@ -823,12 +826,6 @@ b.fog { filter: blur(5px); user-select: none; opacity: .75; }
 .new-pl { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); min-height: 160px; border: 1px dashed var(--line); background: none; color: var(--mut); cursor: pointer; font: inherit; }
 .new-pl:hover { color: var(--fg); border-color: var(--fg); }
 .new-pl h3 { margin: 0; }
-.pick-l { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-3); }
-.pick { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-l); }
-.pick:hover, .pick:focus-visible { border-color: var(--fg); }
-.pick small { font: var(--fs-cap) var(--mono); color: var(--mut); white-space: nowrap; }
-.pick.on { border-color: var(--acc); }
-.pick.on small { color: var(--acc); }
 
 /* Exclusive: things a visitor would not get here. One colour, a dim dotted outline, and on hover a note saying why. */
 .ex { position: relative; outline: 1px dotted var(--ex-line); outline-offset: 2px; border-radius: var(--r); }
@@ -911,7 +908,6 @@ b.fog { filter: blur(5px); user-select: none; opacity: .75; }
 
 /* menus: tab bars and pick lists share one rhythm */
 .tabs a, .pill a { line-height: var(--lh-snug); }
-.pick span { font-weight: var(--fw-medium); }
 .person-edit .acc, .acc { flex: 1 1 100%; width: 100%; }
 .acc-h small { font: var(--fs-cap) var(--mono); }
 /* small dropdowns keep room for the chevron */
@@ -955,17 +951,13 @@ label.f .who-hint span, .who-hint span { display: inline; margin: 0; font: var(-
 /* edit mode: the drag handle sits on the title's line, like the tick and the number */
 
 /* move / copy a track */
-.mc-l { max-height: 52vh; overflow-y: auto; margin-top: var(--sp-2); }
-.pick.mc { cursor: default; }
-.pick.mc small { margin-left: var(--sp-2); }
-.mc-b { display: inline-flex; gap: var(--sp-2); flex: none; }
 /* share list: click a link's name to rename it */
 
 /* nothing may push the page wider than the screen (iPhone: no sideways scroll, no zoomed-out page), and the page does
    not bounce sideways: iPhone Safari rubber-bands a page left and right even when it fits */
 html, body { overflow-x: clip; overscroll-behavior-x: none; }
 #top, #app, #foot, #player { overflow-x: clip; }   /* iPhone Safari does not apply the clip on html and body to the page itself; on these blocks it does (clip, not hidden: sticky bars keep working) */
-.notes, i.note, .dlg-lead, .access p, .mail-text, .fan-box p, .who-hint, .bub p, .pick span, .ch-l li, .acc-t b, .kv div { overflow-wrap: anywhere; }
+.notes, i.note, .dlg-lead, .access p, .mail-text, .fan-box p, .who-hint, .bub p, .ch-l li, .acc-t b, .kv div { overflow-wrap: anywhere; }
 a.note-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
 a.note-link:hover { text-decoration-color: currentColor; }
 .qr-chart { display: flex; align-items: flex-end; gap: var(--sp-0); height: 60px; margin: var(--sp-3) 0; }
@@ -983,7 +975,7 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .plays > summary small { color: var(--mut); font: var(--fs-cap) var(--mono); }
 .pl-body { margin-top: var(--sp-3); container-type: inline-size; }   /* its rows follow the panel's width, not the window's */
 .ps-ctl { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
-.ps-ctl select { width: auto; font-size: var(--fs-small); padding: var(--sp-1) var(--sp-7) var(--sp-1) var(--sp-2); }
+.ps-ctl .dd { width: auto; font-size: var(--fs-small); padding: var(--sp-1) var(--sp-7) var(--sp-1) var(--sp-2); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .seg button { white-space: nowrap; letter-spacing: 0; height: auto; min-height: 30px; border: 0; background: none; color: var(--mut); font: var(--fs-meta) var(--sans); padding: var(--sp-1) var(--sp-2); cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -1055,18 +1047,39 @@ a.note-link:hover { text-decoration-color: currentColor; }
 @keyframes back-in { from { opacity: 0; transform: translateY(-6px); } }
 .find { width: 30px; height: 30px; display: grid; place-items: center; color: var(--mut); }
 .find:hover { color: var(--fg); }
-/* picker (searchable list) */
-.pk { position: relative; }
-.pk-i { width: 100%; }
-.pk-l { display: none; position: absolute; z-index: var(--z-menu); left: 0; right: 0; top: calc(100% + 4px); max-height: 320px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-pop); padding: var(--sp-1); text-transform: none; letter-spacing: 0; font: var(--fs-text)/var(--lh-snug) var(--sans); }
-.pk.open .pk-l { display: block; }
-.pk-o, .sr-o { display: flex; gap: var(--sp-2); align-items: center; width: 100%; text-align: left; padding: var(--sp-2) var(--sp-2); border-radius: var(--r); color: var(--fg); }
-.pk-o.on, .pk-o:hover, .sr-o:hover, .sr-o:focus-visible { background: var(--sunk); }
-.pk-o img, .sr-o img, .pk-ph { width: 34px; height: 34px; flex: none; object-fit: cover; border-radius: var(--r-xs); background: var(--sunk); }
-.pk-t { display: grid; min-width: 0; }
-.pk-t b { font-weight: var(--fw-medium); font-size: var(--fs-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pk-t small { color: var(--mut); font: var(--fs-cap) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pk-none { color: var(--mut); font-size: var(--fs-small); padding: var(--sp-2); margin: 0; }
+/* the list every dropdown opens (openList in app.js); it sits over dialogs and the player. Its rows are used by the search too */
+.dd-veil { position: fixed; inset: 0; z-index: var(--z-menu); }
+.dd-l { position: fixed; z-index: var(--z-menu); display: flex; flex-direction: column; padding: var(--sp-1); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+  box-shadow: var(--shadow-pop); font: var(--fs-text)/var(--lh-snug) var(--sans); }
+.dd-l .dd-q { flex: none; margin-bottom: var(--sp-1); }
+.dd-rows { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.dd-o, .sr-o { display: flex; gap: var(--sp-2); align-items: center; width: 100%; text-align: left; padding: var(--sp-2); border-radius: var(--r); color: var(--fg); }
+.dd-o.on, .sr-o:hover, .sr-o:focus-visible { background: var(--sunk); }
+.dd-o[aria-selected="true"]::after { content: ""; flex: none; width: 9px; height: 5px; margin: 0 var(--sp-1) var(--sp-1) auto; border: solid var(--acc); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+.dd-o img, .sr-o img, .cho-i img, .dd-ph { width: 34px; height: 34px; flex: none; }
+.dd-o img, .sr-o img, .cho-i img { object-fit: cover; border-radius: var(--r-xs); background: var(--sunk); }   /* .dd-ph, for rows without a picture, only keeps the texts in line */
+.dd-t { display: grid; min-width: 0; }
+.dd-t b { font-weight: var(--fw-medium); font-size: var(--fs-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-t small { color: var(--mut); font: var(--fs-cap) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cho-i .dd-t :is(b, small) { white-space: normal; overflow-wrap: anywhere; }
+.dd-o .dd-t b { font-weight: var(--fw-regular); overflow-wrap: anywhere; white-space: normal; }
+.dd-g { padding: var(--sp-3) var(--sp-2) var(--sp-1); font: var(--cap); color: var(--mut); text-transform: uppercase; letter-spacing: var(--ls-cap); }
+.dd-none { color: var(--mut); font-size: var(--fs-small); padding: var(--sp-2); margin: 0; }
+@media (pointer: coarse) { .dd-o { min-height: 44px; } }
+/* choosing a playlist or tracks in a dialog (choList in app.js): rows like a dropdown's, with buttons or a tick at the end */
+.cho-l { margin-top: var(--sp-2); max-height: min(46vh, 520px); overflow: hidden auto; overscroll-behavior: contain; }
+.cho-long { height: min(46vh, 520px); }   /* the dialog keeps its size while you search */
+.cho-i { display: flex; gap: var(--sp-3); align-items: center; width: 100%; min-height: 54px; padding: var(--sp-2) var(--sp-1); text-align: left; border-bottom: 1px solid var(--line); }
+.cho-l > .cho-i:last-child { border-bottom: 0; }
+.cho-i > .dd-t { flex: 1; }
+label.cho-i, .cho-open { cursor: pointer; }
+label.cho-i:hover, .cho-open:hover { background: var(--hover); }
+.cho-open { margin-bottom: var(--sp-2); }
+.cho-open .dd-ph { display: grid; place-items: center; }
+.cho-acts { display: inline-flex; gap: var(--sp-2); flex: none; }
+.cho-new { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--sp-3); }
+.cho-new input { flex: 1 1 200px; width: auto; min-width: 0; }
+.cho-busy { opacity: .6; }
 /* search */
 .sr { display: grid; gap: var(--sp-2); }
 .sheet:has(.sr) > .x { display: none; }
@@ -1263,4 +1276,4 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .hp { position: absolute; left: -9999px; }   /* the honeypot field: off screen for people, there for bots */
 /* touch screens: iPhone Safari zooms into any field under 16 px when it is tapped, and the page then pans sideways.
    Every field is 16 px there, whatever its component sets: the html:root body prefix outranks the component rules. */
-@media (pointer: coarse) { html:root body :is(input:not([type=checkbox]):not([type=radio]), textarea, select) { font-size: max(var(--fs-body), 16px); } }
+@media (pointer: coarse) { html:root body :is(input:not([type=checkbox]):not([type=radio]), textarea, .dd) { font-size: max(var(--fs-body), 16px); } }

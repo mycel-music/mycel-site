@@ -1714,7 +1714,8 @@ async function rehomeTrackLinks(c, pid) {
 }
 async function setTracks(c, pid, ids) {
   const seen = [...new Set(ids.map(String))];
-  const exist = new Set((await c.all(`SELECT id FROM tracks WHERE id IN (${seen.map(() => '?').join(',') || "''"})`, ...seen)).map(r => r.id));
+  /* the ids go in as one JSON value: D1 takes at most 100 values per query, and a playlist can be longer */
+  const exist = new Set((await c.all('SELECT id FROM tracks WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(seen))).map(r => r.id));
   const list = seen.filter(id => exist.has(id));
   await c.batch([c.st('DELETE FROM playlist_tracks WHERE playlist_id=?', pid),
     ...list.map((tid, i) => c.st('INSERT INTO playlist_tracks VALUES(?,?,?)', pid, tid, i + 1)),

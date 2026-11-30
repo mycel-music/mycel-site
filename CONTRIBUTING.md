@@ -33,6 +33,11 @@ in every change.
   an option to the component, so all pages get it.
 - **Fields side by side go into `.two` or `.three`**, which line the fields up even if one label needs two lines. A form
   in a section uses `form: true`, so its fields keep a comfortable width.
+- **Every dropdown opens the same list** (`openList()` in `app.js`, `.dd` in `style.css`): `select()` to choose one,
+  `suggest()` for a text field that offers names. Never use a plain `<select>` or `<datalist>`: they open the
+  browser's own list. For releases and playlists use `plOpt()`, which adds the cover.
+- **Putting tracks somewhere has two dialogs:** `choosePlaylist()` for where they go and `chooseTracks()` for which
+  ones. Both draw their rows with `choList()`. Use them instead of making another list.
 
 ## Script: `public/static/app.js`
 
