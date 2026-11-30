@@ -695,6 +695,22 @@ const dlgTracks = (ts, here) => h('ul.dlg-list', ts.map(t => {
   return h('li', h('b', t.title), other.length > 0 && h('ul', other.map(a => h('li', 'also in ', h('i', a.title)))));
 }));
 const elsewhereOf = (ts, here) => ts.filter(t => (t.appears || []).some(a => a.slug !== here));
+/* Take tracks out of p only: the audio stays in the library and on its other playlists, and track links move to a
+   playlist that still has them. dropTracks() saves (the list is fetched right before, so nothing else is lost);
+   removeTracks() asks first and says whether it was done. */
+async function dropTracks(ids, p) {
+  await api('admin/playlist/' + p.id, { tracks: (await fetchPl(p.slug)).tracks.map(t => t.id).filter(id => !ids.includes(id)) });
+}
+async function removeTracks(ts, p) {
+  const one = ts.length === 1, what = one ? `“${ts[0].title}”` : nn(ts.length), nowhere = ts.length - elsewhereOf(ts, p.slug).length;
+  const r = await ask({ title: `Remove ${what} from “${p.title}”?`,
+    lead: `${one ? 'It stays' : 'They stay'} in your library and on any other playlists. Nothing is deleted.`,
+    body: [!one && h('ul.dlg-list', ts.map(t => h('li', h('b', t.title)))),
+      nowhere > 0 && h('div.dlg-warn', h('h5', one ? 'On no other playlist' : `${nn(nowhere)} on no other playlist`), h('p', `${nowhere === 1 ? 'It stays' : 'They stay'} in the library (Admin → Library), but nobody can hear ${nowhere === 1 ? 'it' : 'them'} anywhere until you add ${nowhere === 1 ? 'it' : 'them'} to a playlist again.`))],
+    buttons: [{ label: one ? 'Remove' : `Remove ${what}`, value: true, solid: true }] });
+  if (!r) return false;
+  try { await dropTracks(ts.map(t => t.id), p); await loadSite(); toast(`Removed ${what} from “${p.title}”`); return true; } catch (e) { toast(e.message); return false; }
+}
 async function delTracks(ts, here) {   // delete from the library, one by one; returns how many went
   let n = 0;
   for (const t of ts) {
@@ -1507,19 +1523,11 @@ async function viewPlaylist(slug) {
         h('button.btn.sm', { title: 'Put them into another release or playlist, or move them there', onclick: moveSelected }, 'Copy or move…'),
         h('button.btn.sm.danger', { title: 'Delete their audio for good, everywhere', onclick: delSelected }, 'Delete…'))));
   }
-  /* take the ticked tracks out of this playlist only: the audio stays in the library and on its other playlists,
-     and track links to them move to a playlist that still has them */
   async function removeSelected() {
     const ts = p.tracks.filter(t => sel.has(t.id));
-    const nowhere = ts.filter(t => !(t.appears || []).some(a => a.slug !== p.slug));
-    const r = await ask({ title: `Remove ${nn(ts.length)} from “${p.title}”?`,
-      lead: 'They stay in your library and on their other playlists. Nothing is deleted.',
-      body: [h('ul.dlg-list', ts.map(t => h('li', h('b', t.title)))),
-        nowhere.length > 0 && h('div.dlg-warn', h('h5', `${nn(nowhere.length)} on no other playlist`), h('p', 'They stay in the library (Admin → Library) but nobody can hear them anywhere until you add them to a playlist again.'))],
-      buttons: [{ label: `Remove ${nn(ts.length)}`, value: true, solid: true }] });
-    if (!r) return;
-    await setOrder(p.tracks.filter(t => !sel.has(t.id)).map(t => t.id));
-    ts.forEach(t => sel.delete(t.id)); toast(`Removed ${nn(ts.length)} from “${p.title}”`);
+    if (!await removeTracks(ts, p)) return;
+    ts.forEach(t => sel.delete(t.id));
+    await reload(); drawSel();
   }
   const moveSelected = () => {
     const ts = p.tracks.filter(t => sel.has(t.id));
@@ -1553,7 +1561,7 @@ async function viewPlaylist(slug) {
   }
   function drawTracks() {
     list.replaceChildren(...p.tracks.map((t, i) => {
-      const r = trackRow(t, i, p, ctx, { edit, own, remove: () => setOrder(p.tracks.filter(x => x !== t).map(x => x.id)) });
+      const r = trackRow(t, i, p, ctx, { edit, own, remove: async () => { try { await dropTracks([t.id], p); await reload(); } catch (e) { toast(e.message); } } });
       if (edit) r.querySelector('.n').prepend(h('input.sel', { type: 'checkbox', checked: sel.has(t.id), title: 'Select to delete from the library',
         onchange: e => { e.target.checked ? sel.add(t.id) : sel.delete(t.id); drawSel(); } }));
       return r;
@@ -2746,7 +2754,8 @@ function openTrack(t, p) {
     appears,
     h('div.actions', h('button.btn.solid', { onclick: done }, 'Done'),
       h('button.btn', { onclick: () => pickImage('/api/admin/cover/track/' + t.id, () => toast('Track artwork saved')) }, 'Track artwork'),
-      h('button.btn.danger', { onclick: () => delTrack(t, done) }, 'Delete track')));
+      p.id && h('button.btn', { title: 'It stays in your library and on its other playlists', onclick: async () => { if (await removeTracks([t], p)) route(); } }, `Remove from this ${p.kind === 'release' ? 'release' : 'playlist'}…`),
+      h('button.btn.danger', { title: 'Its audio is deleted for good', onclick: () => delTrack(t, async () => { await loadSite(); route(); }) }, 'Delete everywhere…')));
 }
 
 /* "Who is it for?": suggests the people you already made links for (and your team). Picking one says who they are
@@ -3002,7 +3011,7 @@ function moveCopy(ts, p, done) {
   const put = (x, move) => async (name, close) => {
     const to = x || (made ||= await api('admin/playlist', { title: name, kind: 'playlist' })), have = await idsOf(to.slug), add = ids.filter(id => !have.includes(id));
     if (add.length) await api('admin/playlist/' + to.id, { tracks: [...have, ...add] });
-    if (move) await api('admin/playlist/' + p.id, { tracks: (await idsOf(p.slug)).filter(id => !ids.includes(id)) });
+    if (move) await dropTracks(ids, p);
     else for (const t of ts) if (!(t.appears ||= []).some(a => a.slug === to.slug)) t.appears.push({ slug: to.slug, title: to.title });
     close(); toast(`${move ? 'Moved' : 'Copied'} ${what} to “${to.title}”`);
     await loadSite(); await done?.(move, to);
