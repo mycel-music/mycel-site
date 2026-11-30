@@ -137,7 +137,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .empty { color: var(--mut); padding: var(--sp-6) 0; margin: 0; }
 /* the caption role: small mono capitals for labels and small headings (capitals need air, lowercase does not).
    The elements below take it wherever they appear. */
-.t-cap, .label, label.f span, .kv div span, .sheet h5, .panel h4, .adm h2, th, .nt-h, .tl h4, .trk.hd, .tile small, .rank h5, .fans h5,
+.t-cap, .label, label.f span, .kv div span, .sheet h5, .panel h4, th, .nt-h, .tl h4, .trk.hd, .tile small, .rank h5, .sec-add h3,
 .name-price label, .access-h, .acc-h b, .sel-bar label.inline, .pl-recent h5, .sup-h, .sr-h {
   font: var(--cap); letter-spacing: var(--ls-cap); text-transform: uppercase; color: var(--mut); }
 /* figures: tabular wherever numbers stand in columns or change (track numbers, lengths, prices, counts) */
@@ -194,6 +194,7 @@ input[type=text], input[type=email], input[type=password], input[type=date], inp
 input, select, textarea { font-family: var(--ui); line-height: var(--lh-text); }
 input[type=search] { -webkit-appearance: none; appearance: none; }   /* a field like the others, not Safari's own search box */
 input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--fg); }
+input[type=file] { max-width: 100%; }
 :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--acc); box-shadow: inset 3px 0 0 var(--acc); }   /* not saved */
 textarea { min-height: 96px; resize: vertical; }
 select { -webkit-appearance: none; appearance: none; padding-right: var(--sp-8); background-image: var(--chev); background-repeat: no-repeat; background-position: right 11px center; }
@@ -216,6 +217,8 @@ label.inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .inline:has(> .btn.sm) > label.inline { min-height: var(--h-ctl-s); }
 /* small dropdowns keep room for the chevron */
 .list select, .person-edit select, .inline:has(> .btn.sm) > select, .chat-opts select { padding-right: var(--sp-7); background-position: right 9px center; }
+/* fields side by side line up at the bottom: a label that needs two lines must not push only its own field down */
+.two, .three { align-items: end; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); }
 
@@ -427,10 +430,37 @@ details summary::-webkit-details-marker { display: none; }
 .tabs a:hover { color: var(--fg); }
 .tabs a.on { background: var(--inv); color: var(--on-inv); }
 .adm { padding-bottom: var(--sp-18); }
-.adm h2 { margin: var(--sp-10) 0 var(--sp-3); }
+/* the admin section: a .panel with a real title. app.js draws every one with section() and subSection(), so a change
+   here changes all of admin. .sec-fan: what belongs to superfans */
+.sec { margin-top: var(--sp-8); padding: var(--sp-5) var(--sp-4); }
+.sec.sec-fan { border-top-color: var(--ex); }
+.sec-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-height: var(--h-ctl-s); }
+.sec-top h2 { margin: 0; font-size: var(--fs-title); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
+.sec-top .tag { margin: 0; vertical-align: 0; }
+.sec-fan .sec-top .tag { border-color: var(--ex); color: var(--ex); }
+.sec-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
+.sec-top + .msg { margin: var(--sp-1) 0 var(--sp-3); }
+.sec-top + :not(.msg) { margin-top: var(--sp-3); }
+.sec > .msg:last-child, .sec > .measure-m > :last-child { margin-bottom: 0; }
+.sec .list > :last-child { border-bottom: 0; }
+.sec .empty { margin: 0; padding: var(--sp-3) 0 0; }
+.sec-add { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.sec-add h3 { margin: 0 0 var(--sp-2); }
+.sec-add .inline select { flex: 1 1 200px; min-width: 0; }   /* too narrow for both: the button goes below */
+.sec .row.lib { grid-template-columns: 28px minmax(0, 1fr) auto auto; }   /* the library's rows have no handle */
+/* phones: a row with two or more controls gives its text the whole width and puts them below, together (beside a
+   picture or avatar, the rest of the width); three fields stack, so their hints can be read */
+@media (max-width: 620px) {
+  .sec .list > div:has(> :is(.btn, .ic, select) ~ :is(.btn, .ic, select)) > .g { flex-basis: 100%; }
+  .sec .list > div:has(> img):has(> :is(.btn, .ic, select) ~ :is(.btn, .ic, select)) > .g { flex-basis: calc(100% - 40px - var(--sp-3)); }
+  .sec .person-top:has(> .btn ~ .btn) { flex-wrap: wrap; }
+  .sec .person-top:has(> .btn ~ .btn) > .g { flex-basis: calc(100% - var(--av) - var(--sp-2)); }
+  .sec-acts:has(> .btn ~ .btn) { flex-basis: 100%; margin: var(--sp-1) 0 0; }
+  .sec .three { grid-template-columns: 1fr; }
+}
 .list > div { display: flex; gap: var(--sp-3); align-items: center; padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .list > div > .g { flex: 1; min-width: 180px; }
-.list b { font-weight: var(--fw-medium); }
+.list b { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 .list small { display: block; color: var(--mut); font: var(--fs-cap) var(--mono); overflow-wrap: anywhere; }
 .list select { width: auto; min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
 .list img { border-radius: var(--r-xs); }
@@ -737,10 +767,6 @@ input.price { width: 92px; min-height: var(--h-ctl-s); padding: var(--sp-1) var(
 .fan-in { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
 .fan-in summary { cursor: pointer; color: var(--mut); font-size: var(--fs-small); }
 .fan-in form { margin-top: var(--sp-2); }
-.fans { margin: var(--sp-2) 0 var(--sp-4); }
-.fans h5 { margin: var(--sp-4) 0 var(--sp-2); color: var(--mut); font: var(--fs-micro) var(--mono); text-transform: uppercase; letter-spacing: var(--ls-cap); }
-.fans .inline { margin-top: var(--sp-2); }
-
 /* name your price */
 .name-price { margin: var(--sp-1) 0 var(--sp-3); margin-top: var(--sp-3); }
 /* a field like What and Format above it: label on top, the amount starting at the same left edge */
@@ -751,7 +777,6 @@ input.price { width: 92px; min-height: var(--h-ctl-s); padding: var(--sp-1) var(
 .name-price small.err { color: var(--acc); }
 .tip-own { display: flex; gap: var(--sp-2); margin-top: var(--sp-2); }
 .tip-own input.price { width: 110px; min-height: 30px; text-align: left; }
-.fans .inline select { flex: 1; min-width: 0; }
 
 /* card meta line: tags sit flush with the title's left edge and stay centred on their line, also when it wraps */
 

@@ -27,6 +27,13 @@ in every change.
   `.back` is the round back button and `.mc-l` a scroll box. Reusing them broke the message cards twice. Prefix a
   new component's classes with its own name (`.mail`, `.mail-face`, …).
 
+- **One component per pattern, in one place.** Before drawing something new, look for what already does it. Every admin
+  section is made with `section()` (a smaller part inside it with `subSection()`), and its look is `.panel.sec`: do not
+  write headings, counts, cards or their buttons by hand, and give no page its own version. If something is missing, add
+  an option to the component, so all pages get it.
+- **Fields side by side go into `.two` or `.three`**, which line the fields up even if one label needs two lines. A form
+  in a section uses `form: true`, so its fields keep a comfortable width.
+
 ## Script: `public/static/app.js`
 
 - `h()` drops `false`, `null` and `undefined` children; **`replaceChildren` and `append` do not** and print `false`,

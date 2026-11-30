@@ -1642,18 +1642,17 @@ async function viewPlaylist(slug) {
 
 /* Admin → Settings: how many people came through the QR stickers (counted at /q, no personal data) */
 function qrPanel() {
-  const el = h('div.qr-panel', h('h2', 'QR stickers'), h('p.mut', 'Loading…'));
+  const el = h('div.qr-panel', h('p.mut', 'Loading…'));
   api('admin/scans').then(d => {
     const top = Math.max(1, ...d.days.map(x => x.n)), last30 = d.days.reduce((a, x) => a + x.n, 0);
     const byDay = Object.fromEntries(d.days.map(x => [x.day, x.n]));
     const days = Array.from({ length: 30 }, (_, i) => new Date(Date.now() - (29 - i) * 864e5).toISOString().slice(0, 10));
-    el.replaceChildren(...[h('h2', 'QR stickers'),
-      h('p.msg', `The stickers point at ${location.host}/q. Each scan is counted here (day and batch only, nothing about the person), then forwards to the home page. For a separate count, print a batch with its own address, e.g. /q/fest.`),
+    el.replaceChildren(...[      h('p.msg', `The stickers point at ${location.host}/q. Each scan is counted here (day and batch only, nothing about the person), then forwards to the home page. For a separate count, print a batch with its own address, e.g. /q/fest.`),
       h('div.tiles', h('div.tile', h('small', 'All scans'), h('b', String(d.total))), h('div.tile', h('small', 'Last 30 days'), h('b', String(last30)))),
       h('div.chart.qr-chart', days.map(day => h('span.cbar', { title: `${day}: ${byDay[day] || 0}`, style: `--v:${Math.round((byDay[day] || 0) / top * 100)}` }))),
       d.tags.length > 1 ? h('div.qr-tags', d.tags.map(t => h('span', h('b', '/q' + (t.tag === 'sticker' ? '' : '/' + t.tag)), ` ${t.n}`))) : null,
       stickerFiles(d.files || [])].filter(Boolean));   // replaceChildren would print null and false as text
-  }).catch(e => el.replaceChildren(h('h2', 'QR stickers'), h('p.msg', e.message)));
+  }).catch(e => el.replaceChildren(h('p.msg', e.message)));
   return el;
 }
 
@@ -2974,6 +2973,16 @@ async function delTrack(t, after) {
   catch (e) { toast(e.message); }
 }
 
+/* The section every admin page is built from (.panel.sec in style.css); nothing else draws admin sections.
+   o.n: a number or short fact beside the title; o.hot: one that needs attention; o.about: one line on what it is;
+   o.acts: buttons on the right of the title; o.form: the fields keep a comfortable width; o.fan: the superfan colour.
+   subSection(): a smaller part inside one, such as "Add someone" under the list. */
+function section(title, o, ...kids) {
+  return h('section.panel.sec' + (o.fan ? '.sec-fan' : ''), h('div.sec-top', h('h2', title), o.n != null && h('span.tag', String(o.n)), o.hot && h('span.tag.hot', o.hot), o.acts && h('div.sec-acts', o.acts)),
+    o.about && h('p.msg.measure-m', o.about), o.form ? h('div.measure-m', kids) : kids);
+}
+const subSection = (title, ...kids) => h('div.sec-add', h('h3', title), h('div.measure-m', kids));
+
 /* quiet: a redraw after a saved setting (it runs inside a save, so it must not wait for the saves) */
 async function viewAdmin(tab, quiet) {
   const at = location.pathname;
@@ -3002,64 +3011,59 @@ async function viewAdmin(tab, quiet) {
     const ctx = { title: 'Library', artist: S.site.settings.artist, href: '/admin' };
     const lp = { tracks: d.tracks, artist: S.site.settings.artist, can_download: false };
     add(
-      h('div.actions', h('button.btn.solid', { onclick: mk('playlist') }, '+ New playlist'), h('button.btn', { onclick: mk('release') }, '+ New release')),
-      h('h2', `Playlists & releases — ${S.site.playlists.length}`),
+      section('Playlists & releases', { n: S.site.playlists.length, acts: [h('button.btn.sm.solid', { onclick: mk('playlist') }, '+ New playlist'), h('button.btn.sm', { onclick: mk('release') }, '+ New release')] },
       h('div.list', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
         h('a.g', { href: '/p/' + p.slug }, h('b', p.title), h('small', `${p.kind} · ${p.visibility} · downloads ${p.download} · ${p.count} tracks`)),
-        h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')))),
-      h('h2', 'Covers'), coverBatch(S.site.playlists, again),
-      h('h2', `All tracks — ${d.tracks.length}`), syncHint('library'),
-      h('div.tracks.mt-4', d.tracks.map((t, i) => { const r = trackRow(t, i, lp, ctx, { edit: true, remove: () => delTrack(t, again) }); r.querySelector('.grip').remove(); r.style.gridTemplateColumns = '28px 1fr auto auto';
-        r.querySelector('.tt').append(h('i', t.appears.length ? 'In: ' + t.appears.map(a => a.title).join(', ') : 'Not in any playlist')); return r; })));
+        h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')))), !S.site.playlists.length && h('p.empty', 'Nothing here yet.')),
+      section('Covers', {}, coverBatch(S.site.playlists, again)),
+      section('All tracks', { n: d.tracks.length }, syncHint('library'),
+      h('div.tracks.mt-4', d.tracks.map((t, i) => { const r = trackRow(t, i, lp, ctx, { edit: true, remove: () => delTrack(t, again) }); r.querySelector('.grip').remove(); r.classList.add('lib');
+        r.querySelector('.tt').append(h('i', t.appears.length ? 'In: ' + t.appears.map(a => a.title).join(', ') : 'Not in any playlist')); return r; }))));
     if (d.tracks.some(t => t.status === 'processing')) setTimeout(() => location.pathname.startsWith('/admin') && again(), 2000);
   }
 
   if (tab === 'pool') {
     const ta = h('textarea', { placeholder: 'Paste email addresses — one per line.\nName <email@example.com> works too.' }), role = inp('Group / role (optional) — e.g. DJ, press');
     const req = d.contacts.filter(c => c.status === 'requested').length;
-    add(h('h2', 'Add to promo pool'), ta, h('div.inline.mt-2', role,
-      h('button.btn.solid', { onclick: async () => { const r = await api('admin/contacts', { text: ta.value, role: role.value }); toast(`${r.added} added`); again(); } }, 'Add'),
-      h('a.btn', { href: '/api/admin/contacts.csv' }, 'Export CSV')),
-      h('h2', `Contacts — ${d.contacts.length}` + (req ? ` · ${req} waiting` : '')),
+    add(section('Add to promo pool', { form: true }, ta, h('div.inline.mt-2', role,
+      h('button.btn.solid', { onclick: async () => { const r = await api('admin/contacts', { text: ta.value, role: role.value }); toast(`${r.added} added`); again(); } }, 'Add'))),
+      section('Contacts', { n: d.contacts.length, hot: req ? `${req} waiting` : null, acts: h('a.btn.sm', { href: '/api/admin/contacts.csv' }, 'Export CSV') },
       h('div.list', d.contacts.map(c => {
         const sel = h('select', { onchange: async () => { await api('admin/contact', { email: c.email, status: sel.value }); toast('Saved'); again(); } }, ['promo', 'requested', 'donor', 'blocked'].map(s => h('option', { value: s }, s)));
         sel.value = c.status;
         return h('div', h('div.g', h('b', c.email, c.status === 'requested' && h('span.tag.hot', 'wants in')), h('small', [c.name, c.role, c.note].filter(Boolean).join(' · '))), sel,
           h('button.ic', { onclick: del('admin/contact?email=' + encodeURIComponent(c.email), c.email) }, I('close')));
-      })), !d.contacts.length && h('p.empty', 'Nobody yet. People in the pool get free downloads after leaving feedback.'));
+      })), !d.contacts.length && h('p.empty', 'Nobody yet. People in the pool get free downloads after leaving feedback.')));
   }
 
   if (tab === 'feedback') {
-    add(h('div.actions', h('a.btn', { href: '/api/admin/feedback.csv' }, 'Export CSV')),
-      h('h2', `Feedback — ${d.feedback.length}`),
+    add(section('Feedback', { n: d.feedback.length, acts: h('a.btn.sm', { href: '/api/admin/feedback.csv' }, 'Export CSV') },
       h('div.list', d.feedback.map(f => h('div', h('div.g', h('b', f.name || f.email, h('span.tag', f.status || 'outsider')),
         h('small', [f.email, f.playlist || 'deleted playlist', f.track && (f.track + (f.at != null ? ' @ ' + fmtTime(f.at) : '')), stamp(f.created)].filter(Boolean).join(' · ')), h('p.fb', f.text)),
         h('button.ic', { onclick: del('admin/feedback/' + f.id, 'this feedback') }, I('close'))))),
-      !d.feedback.length && h('p.empty', 'No feedback yet.'),
-      h('h2', 'Recent downloads'),
+      !d.feedback.length && h('p.empty', 'No feedback yet.')),
+      section('Recent downloads', { n: d.downloads.length },
       h('div.list', d.downloads.map(x => h('div', h('div.g', h('b', x.track || (x.track_id === '*' ? 'Whole release (.zip)' : 'Unlock')), h('small', `${x.playlist || ''} · ${x.fmt || '—'} · ${x.email || x.via} · ${stamp(x.created)}`))))),
-      !d.downloads.length && h('p.empty', 'No downloads yet.'));
+      !d.downloads.length && h('p.empty', 'No downloads yet.')));
   }
 
   if (tab === 'live') {
     const f = { date: inp('', 'date'), city: inp('City, country'), venue: inp('Venue / event'), url: inp('Ticket or info link'), note: inp('Note — e.g. live, b2b…') };
-    add(h('h2', 'Add a date'), h('div.three', f.date, f.city, f.venue), h('div.two.mt-3', f.url, f.note),
-      h('div.actions', h('button.btn.solid', { onclick: async () => { if (!f.date.value) return toast('Pick a date'); await api('admin/show', Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]))); again(); } }, 'Add date')),
-      h('p.msg', 'Past and upcoming are split automatically by date.'),
-      h('h2', `Dates — ${d.shows.length}`),
+    add(section('Add a date', { about: 'Past and upcoming are split automatically by date.', form: true }, h('div.three', f.date, f.city, f.venue), h('div.two.mt-3', f.url, f.note),
+      h('div.actions', h('button.btn.solid', { onclick: async () => { if (!f.date.value) return toast('Pick a date'); await api('admin/show', Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]))); again(); } }, 'Add date'))),
+      section('Dates', { n: d.shows.length },
       h('div.list', d.shows.map(s => h('div', h('div.g', h('b', `${fmtDate(s.date)} — ${s.city}`), h('small', [s.venue, s.note, s.url].filter(Boolean).join(' · '))),
-        h('button.ic', { onclick: del('admin/show/' + s.id, 'this date') }, I('close'))))));
+        h('button.ic', { onclick: del('admin/show/' + s.id, 'this date') }, I('close'))))), !d.shows.length && h('p.empty', 'No dates yet.')));
   }
 
   if (tab === 'list') {
     const subs = await api('admin/subscribers');
     const n = st => subs.filter(x => x.status === st).length;
-    add(h('div.actions', h('a.btn', { href: '/api/admin/subscribers.csv' }, 'Export confirmed (CSV)')),
-      h('p.msg', `${n('confirmed')} confirmed · ${n('pending')} waiting for confirmation · ${n('unconfirmed')} added before emails were set up · ${n('unsubscribed')} unsubscribed. The CSV includes each person’s unsubscribe link — put it in every newsletter.`),
-      h('h2', `Subscribers — ${subs.length}`),
+    add(section('Subscribers', { n: subs.length, about: `${n('confirmed')} confirmed · ${n('pending')} waiting for confirmation · ${n('unconfirmed')} added before emails were set up · ${n('unsubscribed')} unsubscribed. The CSV holds the confirmed ones, each with their unsubscribe link — put it in every newsletter.`,
+      acts: h('a.btn.sm', { href: '/api/admin/subscribers.csv' }, 'Export CSV') },
       h('div.list', subs.map(x => h('div', h('div.g', h('b', x.email), h('small', `${x.status} · ${stamp(x.created)}${x.confirmed ? ' · confirmed ' + stamp(x.confirmed) : ''}`)),
         h('button.ic', { title: 'Remove', onclick: async () => { if (await sure(`Remove ${x.email}?`, 'They stop getting the mailing list.', 'Remove')) { await api('admin/subscriber?email=' + encodeURIComponent(x.email), undefined, 'DELETE'); again(); } } }, I('close'))))),
-      !subs.length && h('p.empty', 'No subscribers yet.'));
+      !subs.length && h('p.empty', 'No subscribers yet.')));
   }
 
   if (tab === 'media') {
@@ -3084,34 +3088,31 @@ async function viewAdmin(tab, quiet) {
       h('div.g', h('b', m.title, m.artist && m.artist !== ART() && h('span.tag', m.artist)), h('small', [fmtDate(m.date), m.by, PROVIDER[m.provider] || 'link'].filter(Boolean).join(' · '))),
       h('a.btn.sm', { href: m.url, target: '_blank', rel: 'noopener' }, 'Open', I('out')), h('button.btn.sm', { onclick: () => fill(m) }, 'Edit'),
       h('button.ic', { onclick: async () => { if (await sure(`Remove “${m.title}”?`, null, 'Remove')) { await api('admin/media/' + m.id, undefined, 'DELETE'); await loadSite(); again(); } } }, I('close'))));
-    add(h('h2', 'Add a mix, video or article'), f.url, h('div.two.mt-3', f.title, f.by), h('div.three.mt-3', f.date, kind, artist),
-      h('div.actions', btn), msg,
-      h('p.msg', 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.'),
-      h('h2', `Mixes & live — ${media.filter(m => m.kind === 'listen').length}`), h('div.list', list('listen')),
-      h('h2', `Press — ${media.filter(m => m.kind === 'press').length}`), h('div.list', list('press')));
+    add(section('Add a mix, video or article', { about: 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.', form: true }, f.url, h('div.two.mt-3', f.title, f.by), h('div.three.mt-3', f.date, kind, artist),
+      h('div.actions', btn), msg),
+      ...[['Mixes & live', 'listen', 'No mixes yet.'], ['Press', 'press', 'No articles yet.']].map(([t, k, none]) => { const l = list(k); return section(t, { n: l.length }, l.length ? h('div.list', l) : h('p.empty', none)); }));
   }
 
   if (tab === 'merch') {
     const f = { title: inp('Item'), price: inp('Price — e.g. €25'), url: inp('Shop link') }; let file = null;
     const pick = h('input', { type: 'file', accept: 'image/*', onchange: e => { file = e.target.files[0]; } });
-    add(h('h2', 'Add an item'), h('div.three', f.title, f.price, f.url), h('div.actions', pick,
+    add(section('Add an item', { form: true }, h('div.three', f.title, f.price, f.url), h('div.actions', pick,
       h('button.btn.solid', { onclick: async () => {
         if (!f.title.value) return toast('Give it a name');
         const r = await api('admin/merch', Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])));
         if (file) await uploadCover('merch', r.id, file).catch(e => toast(e.message));
-        again(); } }, 'Add item')),
-      h('h2', `Items — ${d.merch.length}`),
+        again(); } }, 'Add item'))),
+      section('Items', { n: d.merch.length },
       h('div.list', d.merch.map(m => h('div', h('img', { src: cover(m.image, true) || art(m.title), width: 40, height: 40, alt: '' }),
-        h('div.g', h('b', m.title), h('small', [m.price, m.url].filter(Boolean).join(' · '))), h('button.ic', { onclick: del('admin/merch/' + m.id, m.title) }, I('close'))))));
+        h('div.g', h('b', m.title), h('small', [m.price, m.url].filter(Boolean).join(' · '))), h('button.ic', { onclick: del('admin/merch/' + m.id, m.title) }, I('close'))))), !d.merch.length && h('p.empty', 'No items yet.')));
   }
 
   if (tab === 'removed') {   // the log of deleted tracks; the sync skips everything listed here
     const rm = await api('admin/removed');
-    add(h('h2', `Removed — ${rm.length}`),
-      h('p.mut', 'Tracks you deleted. The sync tool never uploads these files again (same audio or same file path). “Allow again” lets the next sync pick a file up once more.'),
+    add(section('Removed', { n: rm.length, about: 'Tracks you deleted. The sync tool never uploads these files again (same audio or same file path). “Allow again” lets the next sync pick a file up once more.' },
       h('div.list', rm.map(r => h('div', h('div.g', h('b', r.title || '(untitled)'), h('small', [fmtDate(new Date(r.removed * 1000).toISOString()), r.reason, r.path].filter(Boolean).join(' · '))),
         h('button.btn.sm', { onclick: async () => { await api('admin/removed/' + r.id, undefined, 'DELETE'); toast('The sync may upload it again'); again(); } }, 'Allow again')))),
-      !rm.length && h('p.empty', 'Nothing removed yet.'));
+      !rm.length && h('p.empty', 'Nothing removed yet.')));
   }
 
   if (tab === 'team') {   // people with their own sign-in: what they may share
@@ -3126,8 +3127,7 @@ async function viewAdmin(tab, quiet) {
     const showRole = () => { const n = t.role_rights.find(r => r.name === role.value)?.releases.length || 0;
       roleHint.textContent = n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} from the start (set in Roles, below). Tick more after adding.` : `The ${role.value} role has no releases yet: tick them after adding, or set them for the role in Roles, below.`; };
     role.onchange = showRole; showRole();
-    add(h('h2', `Team — ${t.users.length}`),
-      h('p.mut', 'People with their own sign-in. They see only the releases you tick; what they may do there comes from their role (Roles, below). They can’t change anything else. No passwords: they get a one-time link by email and stay signed in for 90 days. Remove signs them out at once; links they made keep working until you revoke them.'),
+    add(section('Team', { n: t.users.length, about: 'People with their own sign-in. They see only the releases you tick; what they may do there comes from their role (Roles, below). They can’t change anything else. No passwords: they get a one-time link by email and stay signed in for 90 days. Remove signs them out at once; links they made keep working until you revoke them.' },
       h('div.list', t.users.map(u => h('div.person',
         h('div.person-top', avatarEl(u.name, u.color),
           h('div.g', h('b', u.name), h('small', `${u.email} · ${u.role} · ${u.last ? 'last sign-in ' + ago(u.last) : 'not signed in yet'}`)),
@@ -3138,13 +3138,13 @@ async function viewAdmin(tab, quiet) {
           h('div.person-edit',
             h('select', { onchange: async e => { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); } }, t.roles.map(r => h('option', { value: r, selected: u.role === r }, r))),
             accessList(u, t.playlists, { roleRels: t.role_rights.find(r => r.name === u.role)?.releases })))))),
-      h('div.panel', h('h4', 'Add someone'), h('div.inline', name, email, role,
+      subSection('Add someone', h('div.inline', name, email, role,
         h('button.btn.solid.sm', { onclick: async () => {
           try { const r = await api('admin/team', { name: name.value, email: email.value, role: role.value });
             await navigator.clipboard.writeText(r.link).catch(() => {});
             toast(r.sent ? 'Added — invite mailed (link copied too)' : 'Added — invite link copied, send it to them'); again(); }
           catch (e) { toast(e.message); } } }, 'Add & invite')),
-        roleHint),
+        roleHint)),
       rolesPanel(t, again, del, inp));
   }
 
@@ -3229,22 +3229,23 @@ async function viewAdmin(tab, quiet) {
 const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes')) return; try { await api('admin/playlist/' + p.id, { visibility: v }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } };
     const fanNow = sh.playlists.filter(p => p.visibility === 'fan'), fanCan = sh.playlists.filter(p => p.visibility !== 'fan' && p.tracks.length);
     const fanSel = h('select', h('option', { value: '' }, 'Choose a playlist…'), fanCan.map(p => h('option', { value: p.id }, `${p.title} — now ${p.visibility}`)));
-    const fanPl = h('div.fans', h('h5', `Superfan playlists — ${fanNow.length}`),
-      fanNow.length ? h('div.list', fanNow.map(p => h('div', h('span.g', h('b', p.title), h('small', `${p.tracks.length} tracks · locked for everyone without a pass`)),
+    /* the two halves of the pass, each its own card: what superfans get, and who they are */
+    const fanPl = section('Superfan playlists', { fan: true, n: fanNow.length, about: 'The music: what the pass opens. Everyone else sees it locked.' },
+      fanNow.length ? h('div.list', fanNow.map(p => h('div', h('span.g', h('b', p.title), h('small', `${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}`)),
         h('a.btn.sm', { href: '/p/' + p.slug }, 'Open'), h('button.btn.sm', { title: 'Back to private: only you and private links', onclick: setVis(p, 'private') }, 'Make private'))))
         : h('p.msg', 'None yet. Pick one below, or choose “Superfan” under “Who can see it” in a playlist’s editor.'),
-      h('div.inline', fanSel, h('button.btn', { onclick: () => { const p = sh.playlists.find(x => x.id === fanSel.value); if (!p) return toast('Choose a playlist first');
+      subSection('Add a playlist', h('div.inline', fanSel, h('button.btn', { onclick: () => { const p = sh.playlists.find(x => x.id === fanSel.value); if (!p) return toast('Choose a playlist first');
         setVis(p, 'fan', p.visibility === 'public' ? { t: `Lock “${p.title}” for superfans?`, b: 'It is public now. Visitors without a pass will only see the blurred cover and the title.' }
-          : p.visibility === 'private' ? { t: `Show “${p.title}” as a locked superfan playlist?`, b: 'It is private now. Its title and blurred cover become visible on the home page; the music stays locked.' } : null)(); } }, 'Make it a superfan playlist')));
+          : p.visibility === 'private' ? { t: `Show “${p.title}” as a locked superfan playlist?`, b: 'It is private now. Its title and blurred cover become visible on the home page; the music stays locked.' } : null)(); } }, 'Make it a superfan playlist'))));
     const fanAct = (u, action, q) => async () => { if (q && !await sure(q, null, 'Yes')) return; try { await api('admin/fan/' + u.id, { action }); toast('Done'); again(); } catch (e) { toast(e.message); } };
     const gMail = inp('their@email', 'email'), gName = inp('Name'), gSelf = h('input', { type: 'checkbox', checked: true });
-    const fansEl = h('div.fans', h('h5', `Superfans — ${sh.fans.filter(u => u.fan_until > Date.now() / 1000).length} active`),
+    const fansEl = section('Superfans', { fan: true, n: `${sh.fans.filter(u => u.fan_until > Date.now() / 1000).length} active`, about: 'The people: who has a pass, and until when.' },
       sh.fans.length ? h('div.list', sh.fans.map(u => { const on = u.fan_until > Date.now() / 1000;
         return h('div', h('span.g', h('b', u.name, u.role !== 'superfan' && h('span.tag', 'team: ' + u.role)), h('small', [u.email, (on ? 'until ' : 'ended ') + new Date(u.fan_until * 1000).toISOString().slice(0, 10), u.last ? 'last seen ' + stamp(u.last).slice(0, 10) : 'never signed in'].join(' · '))),
           h('button.btn.sm', { title: 'Add 12 months', onclick: fanAct(u, 'extend', `Give ${u.name} another 12 months?`) }, '+ 12 months'),
           on && h('button.btn.sm.danger', { title: 'End the pass now and sign them out', onclick: fanAct(u, 'revoke', `End ${u.name}’s pass now?`) }, 'End pass')); }))
         : h('p.msg', 'No superfans yet.'),
-      h('div.inline', gName, gMail, h('label.inline.mono', { title: 'No mail from the site: you get the sign-in link to put into your own message' }, gSelf, 'I send the link myself'),
+      subSection('Give a pass for free', h('div.inline', gName, gMail, h('label.inline.mono', { title: 'No mail from the site: you get the sign-in link to put into your own message' }, gSelf, 'I send the link myself'),
         h('button.btn', { onclick: async () => { try {
           const r = await api('admin/fan/new', { email: gMail.value, name: gName.value, nomail: gSelf.checked });
           if (r.link) {
@@ -3255,7 +3256,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
             copy().catch(() => {});
           } else toast(r.mailed ? 'Pass given — sign-in link sent' : 'Pass given (no mail: mail is not set up)');
           again(); } catch (e) { toast(e.message); } } }, 'Give a pass')),
-      h('p.msg', 'Give a pass for free, to a friend or to yourself on another address to try it out. The site mails them a sign-in link, or you send it yourself.'));
+      h('p.msg', 'To a friend, or to yourself on another address to try it out. The site mails them a sign-in link, or you send it yourself.')));
     /* sales dashboard: figures, a 30-day chart, best sellers, then the orders */
     const salesEl = h('div.sales');
     const drawSales = () => {
@@ -3300,25 +3301,24 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
           : h('p.msg', flt === 'paid' ? 'No paid orders here yet.' : 'Nothing in this view.'));
     };
     drawSales();
-    add(h('div.measure-m',
-      h('h2', 'Shop'), h('p.msg', 'Changes save by themselves: menus at once, text and prices when you leave the field. Opening the shop and taking real money ask first.'),
+    add(section('Shop', { form: true, about: 'Changes save by themselves: menus at once, text and prices when you leave the field. Opening the shop and taking real money ask first.' },
       h('label.f', h('span', 'Shop'), mode), h('label.f', h('span', 'Payments'), env),
-      h('div.two', h('label.f', h('span', 'Price of a single track (MP3), €'), def), h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax)),
-      h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
-      h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
-      h('h2', 'Superfan pass'), h('p.msg', 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal.'),
-      h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
-      h('label.f', h('span', 'Text in the popup (empty = the standard text)'), fanT),
-      fanPl,
-      fansEl,
       h('ul.checks', mark(rd.sandbox, 'PayPal accepts the sandbox keys', keyMsg('sandbox', 'PAYPAL_SANDBOX_CLIENT_ID and PAYPAL_SANDBOX_SECRET')),
         mark(rd.live, 'PayPal accepts the live keys', keyMsg('live', 'PAYPAL_CLIENT_ID and PAYPAL_SECRET')),
         mark(rd.mail, 'Receipt mail works (Resend)', 'No receipt mail: RESEND_API_KEY / MAIL_FROM are not set'),
-        mark(rd.legal, 'Impressum is filled in', 'Impressum is empty: Settings → Legal'))),
-      h('h2', 'Prices'), h('p.msg', `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}.`),
+        mark(rd.legal, 'Impressum is filled in', 'Impressum is empty: Settings → Legal')),
+      h('div.two', h('label.f', h('span', 'Price of a single track (MP3), €'), def), h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax)),
+      h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
+      h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.')),
+      section('Superfan pass', { fan: true, form: true, about: 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal.' },
+      h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
+      h('label.f', h('span', 'Text in the popup (empty = the standard text)'), fanT)),
+      fanPl,
+      fansEl,
+      section('Prices', { about: `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}.` },
       h('div.shop-bar', find, show),
-      listEl,
-      h('h2', 'Sales'), salesEl);
+      listEl),
+      section('Sales', {}, salesEl));
   }
 
   if (tab === 'settings') {
@@ -3326,9 +3326,8 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     const f = (label, k, o = {}) => { const el = h(o.area ? 'textarea' : 'input', { placeholder: o.ph }); if (!o.area) el.type = o.type || 'text'; el.value = k === 'socials' ? linksText(st.socials) : st[k] ?? '';
       autoSave(el, st, k, { get: k === 'socials' ? () => parseLinks(el.value) : null, check: k === 'artist' ? x => !!x.trim() || 'The artist name can’t be empty.' : null });
       return h('label.f', h('span', label), el); };
-    add(h('div.measure-s',
-      h('p.msg', 'Changes save by themselves: menus at once, text when you leave the field.'),
-      h('h2', 'Site'), f('Artist name', 'artist'), f('Tagline', 'tagline'),
+    add(section('Site', { form: true, about: 'Changes save by themselves: menus at once, text when you leave the field.' },
+      f('Artist name', 'artist'), f('Tagline', 'tagline'),
       f('Intro under the tagline — empty = the standard text about free streaming, downloads and superfans', 'intro', { area: true, ph: introText({}) }),
       (() => { const sel = (k, opts) => { const el = h('select', opts.map(([val, t]) => h('option', { value: val }, t))); el.value = st[k] || opts[0][0]; return autoSave(el, st, k); };
         return h('div.two', h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']])),
@@ -3338,19 +3337,19 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       f('Other names you release under — comma-separated; tracks under these count as yours (for sale, tracklists, mixes)', 'aliases', { ph: 'Alias, Duo name' }),
       f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }),
       f('Links — one per line', 'socials', { area: true, ph: 'https://name.bandcamp.com\nBooking | https://…' }),
-      f('Footer credit — e.g. who made the site (empty = none)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' }),
-      h('h2', 'Modules'), h('p.msg', 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Shop.'),
+      f('Footer credit — e.g. who made the site (empty = none)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' })),
+      section('Modules', { form: true, about: 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Shop.' },
       h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = h('select', h('option', { value: 'on' }, 'on'), h('option', { value: 'off' }, 'off')); el.value = st['mod_' + k] || 'on'; autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
-        return h('label.f', h('span', h('b', label), ' — ', about), el); })),
-      h('h2', 'Donations'), f('Donation link — PayPal.me, Bandcamp, Ko-fi…', 'donation_url', { ph: 'https://' }), f('Text shown next to the donate button', 'donation_note', { area: true }),
-      h('p.msg', 'People outside the promo pool can unlock a download after following this link. It is an honour system: the site does not check that a payment arrived.'),
-      h('h2', 'Legal (Impressum)'), h('p.msg', 'German law requires a name and a postal address where you can be reached (not a P.O. box). They appear on the Impressum page.'),
-      f('Full name', 'legal_name', { ph: 'Vorname Nachname' }), f('Postal address', 'legal_address', { area: true, ph: 'Straße 1\n10999 Berlin\nGermany' }), f('Contact email', 'legal_email', { ph: 'you@…' }),
-      h('h2', 'Visitor statistics'), f('Cloudflare Web Analytics token (cookie-free; empty = off)', 'analytics_token', { ph: 'from Cloudflare → Analytics & Logs → Web Analytics' }),
-      modOn('qr') && qrPanel(),
-      h('h2', 'Notifications'), h('p.msg', 'Feedback, promo requests, donation unlocks and the first opening of a share link are sent to you. Set up in Cloudflare — see README → Notifications.'),
-      h('h2', 'Storage'), h('p.msg', `${fmtSize(d.storage_bytes)} of audio stored (FLAC + MP3). Cloudflare R2 is free up to 10 GB, then about $0.015 per GB a month.`),
-      h('h2', 'Password'), h('p.msg', 'The admin password and the sync token are set in Cloudflare (Worker → Settings → Variables and Secrets).'),
+        return h('label.f', h('span', h('b', label), ' — ', about), el); }))),
+      section('Donations', { form: true }, f('Donation link — PayPal.me, Bandcamp, Ko-fi…', 'donation_url', { ph: 'https://' }), f('Text shown next to the donate button', 'donation_note', { area: true }),
+      h('p.msg', 'People outside the promo pool can unlock a download after following this link. It is an honour system: the site does not check that a payment arrived.')),
+      section('Legal (Impressum)', { form: true, about: 'German law requires a name and a postal address where you can be reached (not a P.O. box). They appear on the Impressum page.' },
+      f('Full name', 'legal_name', { ph: 'Vorname Nachname' }), f('Postal address', 'legal_address', { area: true, ph: 'Straße 1\n10999 Berlin\nGermany' }), f('Contact email', 'legal_email', { ph: 'you@…' })),
+      section('Visitor statistics', { form: true }, f('Cloudflare Web Analytics token (cookie-free; empty = off)', 'analytics_token', { ph: 'from Cloudflare → Analytics & Logs → Web Analytics' })),
+      modOn('qr') && section('QR stickers', {}, qrPanel()),
+      section('Notifications', { about: 'Feedback, promo requests, donation unlocks and the first opening of a share link are sent to you. Set up in Cloudflare — see README → Notifications.' }),
+      section('Storage', { about: `${fmtSize(d.storage_bytes)} of audio stored (FLAC + MP3). Cloudflare R2 is free up to 10 GB, then about $0.015 per GB a month.` }),
+      section('Password and log out', { about: 'The admin password and the sync token are set in Cloudflare (Worker → Settings → Variables and Secrets).' },
       h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out'))));
   }
 
@@ -3384,8 +3383,7 @@ function rolesPanel(t, again, del, inp) {
   };
   const used = r => t.users.filter(u => u.role === r).length;
   const nu = inp('New role, e.g. booker');
-  return h('div.panel', h('h4', 'Roles'),
-    h('p.mut', 'Tick what each role may do on the releases its members are given. Changes apply at once to everyone with that role.'),
+  return section('Roles', { about: 'Tick what each role may do on the releases its members are given. Changes apply at once to everyone with that role.' },
     h('div.roles', h('table.roles-t',
       h('tr', h('th', ''), t.rights.map(k => h('th', RIGHT_LABELS[k] || k)), h('th', 'Releases'), h('th', '')),
       t.role_rights.map(r => { const row = h('tr', h('td', h('b', r.name), h('small.mut', ` ${used(r.name)}`)),
