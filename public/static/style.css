@@ -1267,6 +1267,188 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
 }
 @media (prefers-reduced-motion: reduce) { .wc-spore { animation: none; } }
 
+/* ---------------------------------------------------------------- Add music: the upload popup, the pill and the drop overlay
+   (upOpen and the up… functions in app.js). Bar lengths come in through --v. */
+/* ---------------------------------------------------------------- the popup: a dialog on a laptop, a full sheet on a phone */
+.up-open, .up-open body { overflow: hidden; }
+.up-shade { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: stretch; justify-content: center;
+  background: var(--shade); animation: up-fade var(--dur) both; }
+.up-pop { --up-g: var(--sp-4); position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; background: var(--bg);
+  border-top: 3px solid var(--fg); animation: up-rise var(--dur-slow) cubic-bezier(.2, .8, .2, 1) both; }
+.up-shade.still, .up-shade.still .up-pop { animation: none; }   /* redrawn in place: it doesn't come in again */
+@media (min-width: 700px) {
+  .up-shade { align-items: center; padding: var(--sp-6); }
+  .up-pop { --up-g: var(--sp-6); max-width: 860px; height: min(780px, 100%); box-shadow: var(--shadow-pop); }
+}
+@keyframes up-fade { from { opacity: 0; } }
+@keyframes up-rise { from { opacity: 0; transform: translateY(var(--sp-4)); } }
+@keyframes up-pop { from { opacity: 0; transform: scale(.7); } }
+
+.up-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-1); padding: var(--sp-3) var(--up-g); }
+.up-title { margin: 0 auto 0 0; font-size: var(--fs-title); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
+.up-steps { display: flex; gap: var(--sp-1); order: 3; flex-basis: 100%; }
+.up-step { display: inline-flex; align-items: center; gap: var(--sp-2); height: var(--h-ctl-s); padding: 0 var(--sp-3) 0 var(--sp-1); border-radius: var(--r-pill);
+  font-size: var(--fs-small); color: var(--mut); white-space: nowrap; transition: background var(--dur), color var(--dur); }
+.up-step:hover { color: var(--fg); }
+.up-step-n { display: grid; place-items: center; width: var(--sp-6); height: var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-round); font: var(--f-tag); }
+.up-step.did .up-step-n { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.up-step.on { background: var(--inv); color: var(--on-inv); }
+.up-step.on .up-step-n { border-color: transparent; background: var(--on-inv); color: var(--inv); }
+.up-step:not(.on) .up-step-t { display: none; }
+.up-step:not(.on) { padding-right: var(--sp-1); }
+@media (min-width: 700px) {
+  .up-steps { order: 0; flex-basis: auto; margin-right: var(--sp-3); }
+  .up-step:not(.on) .up-step-t { display: inline; }
+  .up-step:not(.on) { padding-right: var(--sp-3); }
+}
+
+/* the line that is always true, and the overall bar */
+/* behind them a band of mycelium, whose front is where the bar ends (upMyc in app.js) */
+.up-top { position: relative; overflow: hidden; padding: var(--sp-10) var(--up-g) 0; border-top: 1px solid var(--line); background: var(--panel); }
+.up-line { position: relative; z-index: 2; margin: 0; font: var(--fs-meta)/var(--lh-snug) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
+.up-line b { font: var(--fw-medium) var(--fs-title)/var(--lh-snug) var(--sans); letter-spacing: var(--ls-heading); color: var(--fg); }
+.up-lrow { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--sp-3); }
+.up-stop-b { font-size: var(--fs-meta); white-space: nowrap; color: var(--mut); }
+.up-stop { padding: var(--sp-3) var(--up-g); border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-text); }
+.up-stop p { margin: 0 0 var(--sp-2); }
+.up-stop-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.up-bar { position: relative; z-index: 2; height: 3px; margin: var(--sp-2) calc(var(--up-g) * -1) 0; background: var(--line); }
+.up-bar i { display: block; height: 100%; width: calc(var(--v, 0) * 1%); background: var(--acc); }
+.up-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--up-g) var(--sp-8); border-top: 1px solid var(--line); }
+.up-top:not([hidden]) + .up-body { border-top: 0; }
+.up-h { margin: 0 0 var(--sp-1); font-size: var(--fs-heading); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
+.up-sub { margin: 0 0 var(--sp-4); color: var(--mut); font-size: var(--fs-text); }
+.up-link { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.up-foot { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--up-g) max(var(--sp-3), env(safe-area-inset-bottom)); border-top: 1px solid var(--line); min-height: calc(var(--h-ctl) + var(--sp-6)); }
+.up-legal { margin-right: auto; font: var(--fs-cap) var(--mono); color: var(--mut); text-decoration: underline; text-underline-offset: 3px; }
+.up-legal:hover { color: var(--fg); }
+
+/* a choice among a few, drawn as cards (type, what gets stored, who can hear it, what next) */
+.up-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--sp-2); }
+.up-opt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: var(--sp-1) var(--sp-3); padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); text-align: left; cursor: pointer; transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }
+.up-opt:hover { border-color: var(--fg); }
+.up-opt.on, .up-opt:has(input:checked) { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+.up-opt:has(input:focus-visible) { outline: 2px solid var(--fg); outline-offset: 2px; }
+.up-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.up-opt b { font-weight: var(--fw-semi); line-height: var(--lh-snug); }
+.up-opt-n { font: var(--fs-meta) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
+.up-opt small { grid-column: 1 / -1; color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-text); }
+
+/* the files: one row each. Its waveform is its progress bar */
+.up-pick { display: grid; gap: var(--sp-1); width: 100%; margin: 0; padding: var(--sp-12) var(--sp-4); }
+.up-pick b { font-size: var(--fs-lead); font-weight: var(--fw-medium); color: var(--fg); }
+.up-list { position: relative; }
+.up-row { position: relative; z-index: 2; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); opacity: 0; transform: translateY(var(--sp-2)); transition: opacity var(--dur-slow), transform var(--dur-slow); }
+.up-row.in { opacity: 1; transform: none; }
+.up-cover { display: block; width: 40px; height: 40px; border-radius: var(--r-xs); background: var(--sunk); object-fit: cover; }
+img.up-cover { animation: up-pop var(--dur-slow) cubic-bezier(.2, .8, .2, 1) both; }
+img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't pop in twice */
+.up-what { min-width: 0; }
+.up-what b { display: block; font-weight: var(--fw-medium); letter-spacing: var(--ls-snug); line-height: var(--lh-snug); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-what small { display: block; font: var(--fs-cap)/var(--lh-text) var(--mono); color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-wave { display: block; grid-area: 2 / 1 / 3 / -1; width: 100%; height: 36px; }
+.up-stat { grid-area: 1 / 3; text-align: right; line-height: var(--lh-snug); }
+.up-word { display: block; font-size: var(--fs-small); font-weight: var(--fw-medium); }
+.up-stat small { font: var(--fs-cap) var(--mono); color: var(--mut); }
+.up-row:is([data-state="wait"], [data-state="read"], [data-state="done"], [data-state="skip"]) .up-word { color: var(--mut); font-weight: var(--fw-regular); }
+.up-row:is([data-state="err"], [data-state="fail"]) .up-word { color: var(--acc); }
+.up-row[data-state="skip"] :is(.up-what, .up-cover, .up-wave) { opacity: .45; }
+.up-err { grid-column: 1 / -1; margin: 0; color: var(--acc); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.up-acts { display: inline-flex; gap: var(--sp-3); margin-left: var(--sp-3); }
+.up-more { margin: var(--sp-3) 0 0; font-size: var(--fs-small); color: var(--mut); }
+.up-no { margin: 0 0 var(--sp-4); padding: var(--sp-4); border: 1px solid var(--acc); border-radius: var(--r); }
+.up-known { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-small); color: var(--mut); }
+.up-row.big { grid-template-columns: 56px minmax(0, 1fr) auto; }
+.up-row.big .up-cover { width: 56px; height: 56px; }
+.up-row.big .up-wave { height: 96px; margin-top: var(--sp-2); }
+.up-row.big .up-what b { font-size: var(--fs-lead); }
+@media (max-width: 699px) { .up-what small { white-space: normal; } }   /* a phone: the facts may take two lines */
+@media (min-width: 700px) {
+  .up-row:not(.big) { grid-template-columns: 40px minmax(0, 1.25fr) minmax(0, 1fr) 84px; }
+  .up-row:not(.big) .up-wave { grid-area: 1 / 3; }
+  .up-row:not(.big) .up-stat { grid-area: 1 / 4; }
+  .up-known { grid-column: 2 / -1; }
+}
+
+.up-keep { margin-top: var(--sp-6); }
+.up-keep h4 { margin: 0 0 var(--sp-2); }
+.up-meter { margin-top: var(--sp-6); }
+.up-meter-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
+.up-meter-t { font: var(--fs-meta) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
+.up-meter-t b { color: var(--fg); font-weight: var(--fw-semi); }
+.up-meter-bar { display: flex; height: var(--sp-2); margin-top: var(--sp-2); border-radius: var(--r-pill); background: var(--sunk); overflow: hidden; }
+.up-meter-bar i { display: block; width: calc(var(--v, 0) * 1%); transition: width var(--dur-slow); }
+.up-meter-bar .was { background: var(--fg); }
+.up-meter-bar .new { background: var(--acc); }
+.up-meter-bar .est { background: color-mix(in srgb, var(--acc) 38%, transparent); }
+
+/* details */
+.up-coverrow { display: flex; align-items: center; gap: var(--sp-4); margin: var(--sp-1) 0 var(--sp-4); }
+.up-coverrow img { width: 72px; height: 72px; border-radius: var(--r-xs); }
+.up-coverrow .msg { display: block; }
+.up-trks-h { margin: var(--sp-4) 0 var(--sp-1); }
+.up-trks { margin-bottom: var(--sp-4); }
+.up-trk { display: grid; grid-template-columns: 30px var(--sp-5) minmax(0, 1fr) var(--sp-2); align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
+.up-trk .n { font: var(--fs-meta) var(--mono); color: var(--mut); text-align: right; }
+.up-trk.dragging { background: var(--panel); opacity: .75; }
+.up-trk input { min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-text); }
+.up-trk-more { grid-column: 3; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+.up-dot { grid-area: 1 / 4; width: var(--sp-2); height: var(--sp-2); border-radius: var(--r-round); background: var(--line); }   /* how far this track's upload is */
+.up-dot[data-state="conv"], .up-dot[data-state="up"] { background: var(--acc); animation: up-beat 1.2s ease-in-out infinite alternate; }
+.up-dot[data-state="err"] { background: none; box-shadow: inset 0 0 0 2px var(--acc); }
+.up-dot[data-state="done"] { background: var(--fg); }
+@keyframes up-beat { from { opacity: .35; } }
+@media (min-width: 700px) {
+  .up-trk { grid-template-columns: 30px var(--sp-5) minmax(0, 1.2fr) minmax(0, 1.6fr) var(--sp-2); }
+  .up-trk-more { grid-column: auto; }
+  .up-dot { grid-area: auto; }
+}
+@media (max-width: 520px) { .up-pop .three { grid-template-columns: 1fr; } }
+
+/* who can hear it */
+.up-checks { display: grid; gap: var(--sp-3); margin-top: var(--sp-6); }
+.up-checks .check b { display: block; font-weight: var(--fw-medium); }
+.up-checks .check small { display: block; color: var(--mut); font-size: var(--fs-small); }
+
+/* done: the release as a card, and what to do next */
+.up-card { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--sp-4); padding: var(--sp-4); background: var(--panel); border-top: 3px solid var(--acc); }
+.up-card img { width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--r-xs); }
+.up-card h3 { margin: 0; font-size: var(--fs-heading); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); overflow-wrap: anywhere; }
+.up-card p { margin: var(--sp-1) 0 0; }
+.up-card-by { color: var(--body); }
+.up-card-facts { font: var(--fs-meta) var(--mono); color: var(--mut); }
+.up-card-who { font-size: var(--fs-small); color: var(--body); }
+.up-next-h { margin: var(--sp-6) 0 var(--sp-2); }
+.up-next.wait { opacity: .45; pointer-events: none; }
+.up-linkrow { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
+.up-linkrow input { flex: 1; min-width: 0; }
+@media (min-width: 700px) { .up-card { grid-template-columns: 136px minmax(0, 1fr); gap: var(--sp-6); padding: var(--sp-5); } }
+
+/* ---------------------------------------------------------------- the pill: the popup made small, while the upload runs */
+.up-pill { position: fixed; right: var(--sp-4); bottom: calc(var(--player) + var(--sp-4) + env(safe-area-inset-bottom)); z-index: var(--z-float); display: inline-flex; align-items: center; gap: var(--sp-2);
+  height: var(--h-ctl); padding: 0 var(--sp-4) 0 var(--sp-3); border-radius: var(--r-pill); background: var(--inv); color: var(--on-inv); font-size: var(--fs-text); font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums; box-shadow: var(--shadow-pop); animation: up-rise var(--dur-slow) both; }
+.up-pill:hover { opacity: .9; }
+.up-ring { width: var(--sp-5); height: var(--sp-5); border-radius: var(--r-round); background: conic-gradient(var(--acc) calc(var(--v, 0) * 1%), color-mix(in srgb, var(--on-inv) 28%, transparent) 0);
+  -webkit-mask: radial-gradient(circle, transparent 5.5px, #000 6px); mask: radial-gradient(circle, transparent 5.5px, #000 6px); }
+.up-pill.done .up-ring { background: var(--acc); -webkit-mask: none; mask: none; }
+
+/* ---------------------------------------------------------------- the drop overlay: files dragged over any admin page */
+.up-drop { position: fixed; inset: 0; z-index: var(--z-toast); display: grid; padding: var(--sp-5); background: var(--shade); pointer-events: none; animation: up-fade var(--dur-fast) both; }
+.up-drop-in { display: grid; place-content: center; justify-items: center; gap: var(--sp-2); padding: var(--sp-6); text-align: center; border: 2px dashed var(--fg); border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--bg) 90%, transparent); animation: up-rise var(--dur) both; }
+.up-drop-in .i { font-size: var(--sp-12); color: var(--acc); animation: up-bob .9s ease-in-out infinite alternate; }
+.up-drop-in b { font-size: var(--fs-sub); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
+.up-drop-in span { color: var(--body); }
+@keyframes up-bob { to { transform: translateY(var(--sp-2)); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .up-shade, .up-pop, .up-pill, .up-drop, .up-drop-in, .up-drop-in .i, img.up-cover, .up-dot { animation: none !important; }
+  .up-row, .up-meter-bar i, .up-step, .up-opt { transition: none; }
+}
+
 /* ================================================================ 6 helpers
    Single-purpose classes app.js adds where a component needs one adjustment. Last, so they win over components.
    Values that come from data (a bar's length, a person's colour) are passed as --v (0–100) and --pc; the rules

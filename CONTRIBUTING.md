@@ -72,6 +72,10 @@ in every change.
   second one compares each browser with `tools/mycel.py` and breaks the connection on purpose. The libraries in
   `static/vendor/` keep exactly their versions: another one changes the bytes, the self-test fails, and it has to be
   tested again, also on a real iPhone.
+- **After a change to the upload popup** (the "Add music" part of `app.js`, the `.up-` styles), run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/popup.mjs`: it uploads for real to an empty local site
+  in WebKit, Chromium and Firefox, at both sizes, light and dark. The site knows a file it has seen, so a test that uploads the
+  same file twice gets "already on your site" the second time.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
   always go with `static/vendor/`: never send those files without them. After a change to any of them, run
   `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;

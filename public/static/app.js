@@ -1338,20 +1338,20 @@ function trackRow(t, i, p, ctx, o = {}) {
       o.edit && h('button.ic', { title: 'Remove from playlist', onclick: o.remove }, I('close'))));
 }
 
-function sortable(list, done) {
+function sortable(list, done, row = '.row') {   // row: what one line of the list is
   let drag = null;
   list.addEventListener('pointerdown', e => {
     const g = e.target.closest('.grip'); if (!g) return;
-    drag = g.closest('.row'); drag.classList.add('dragging'); e.preventDefault();
+    drag = g.closest(row); drag.classList.add('dragging'); e.preventDefault();
     try { list.setPointerCapture(e.pointerId); } catch {}  // capture on the list: the row itself is re-inserted while dragging, which would drop it
   });
   list.addEventListener('pointermove', e => {
     if (!drag) return;
-    const rows = [...list.querySelectorAll('.row')].filter(r => r !== drag);
+    const rows = [...list.querySelectorAll(row)].filter(r => r !== drag);
     const next = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
     if (next) { if (next !== drag.nextElementSibling) list.insertBefore(drag, next); } else if (list.lastElementChild !== drag) list.append(drag);
   });
-  const end = () => { if (!drag) return; drag.classList.remove('dragging'); drag = null; done([...list.querySelectorAll('.row')].map(r => r.dataset.tid)); };
+  const end = () => { if (!drag) return; drag.classList.remove('dragging'); drag = null; done([...list.querySelectorAll(row)].map(r => r.dataset.tid)); };
   list.addEventListener('pointerup', end); list.addEventListener('pointercancel', end); list.addEventListener('lostpointercapture', end);
 }
 
@@ -1447,8 +1447,8 @@ function coverBatch(pls, done) {
   z.ondrop = e => { e.preventDefault(); z.classList.remove('over'); addFiles(e.dataTransfer.files); };
   return h('div', z, rows, h('div.actions', send), msg);
 }
-const syncHint = where => h('p.msg', `New tracks come from your laptop: put the bounce in a synced folder and run `, h('code', 'python3 tools/mycel.py sync'),
-  where === 'library' ? ' on the laptop — each folder becomes a private playlist.' : ', then add it here from your library.');
+const syncHint = () => h('p.msg', `New tracks come from Add music in your library, or from your laptop: put the bounce in a synced folder and run `, h('code', 'python3 tools/mycel.py sync'),
+  ', then add it here from your library.');
 
 /* Admin → Settings and Shop: a field saves itself when you leave it (a menu when you pick something). Saves run one
    after another, so the last change wins. st: the settings as saved. o.get: the value to save; o.check: false or a
@@ -1598,7 +1598,7 @@ async function viewPlaylist(slug) {
       h('div.actions', h('button.btn.sm', { title: 'A private copy with the same tracks, cover and texts. The tracks themselves are shared, not copied.', onclick: async () => {
           try { const r = await api('admin/playlist/' + p.id + '/duplicate', {}); await loadSite(); toast('Copy made — it is private'); go('/p/' + r.slug); } catch (e) { toast(e.message); } } }, 'Duplicate playlist'),
         h('button.btn.sm.danger', { onclick: () => delPlaylist(p) }, 'Delete playlist…'))));
-    var extra = [syncHint('playlist'), h('div.mt-4', h('button.btn', { onclick: addTracks }, I('plus'), 'Add from library…'))];
+    var extra = [syncHint(), h('div.mt-4', h('button.btn', { onclick: addTracks }, I('plus'), 'Add from library…'))];
   } else {
     var extras = gate(p);
     side = h('div.side', !admin && T.slug === p.slug && T.team && T.me && h('p.greet', { style: T.meta?.color ? `--pc:${T.meta.color}` : null }, greeting(T.me)), h('div.head.top', img,
@@ -3127,13 +3127,13 @@ async function viewAdmin(tab, quiet) {
     const ctx = { title: 'Library', artist: S.site.settings.artist, href: '/admin' };
     const lp = { tracks: d.tracks, artist: S.site.settings.artist, can_download: false };
     add(
-      section('Playlists & releases', { n: S.site.playlists.length, acts: [h('button.btn.sm.solid', { onclick: mk('playlist') }, '+ New playlist'), h('button.btn.sm', { onclick: mk('release') }, '+ New release')] },
+      section('Playlists & releases', { n: S.site.playlists.length, acts: [h('button.btn.sm.solid', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music'), h('button.btn.sm', { onclick: mk('playlist') }, '+ New playlist'), h('button.btn.sm', { onclick: mk('release') }, '+ New release')] },
       h('div.list', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
         h('a.g', { href: '/p/' + p.slug }, h('b', p.title), h('small', `${p.kind} · ${p.visibility} · downloads ${p.download} · ${p.count} tracks`)),
         h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')))), !S.site.playlists.length && h('p.empty', 'Nothing here yet.')),
       section('Covers', {}, coverBatch(S.site.playlists, again)),
-      section('All tracks', { n: d.tracks.length }, syncHint('library'),
-      h('div.tracks.mt-4', d.tracks.map((t, i) => { const r = trackRow(t, i, lp, ctx, { edit: true, remove: () => delTrack(t, again) }); r.querySelector('.grip').remove(); r.classList.add('lib');
+      section('All tracks', { n: d.tracks.length, acts: [h('button.btn.sm', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music')], about: 'Drag files or a folder anywhere onto this page, or use Add music.' },
+      h('div.tracks', d.tracks.map((t, i) => { const r = trackRow(t, i, lp, ctx, { edit: true, remove: () => delTrack(t, again) }); r.querySelector('.grip').remove(); r.classList.add('lib');
         r.querySelector('.tt').append(h('i', t.appears.length ? 'In: ' + t.appears.map(a => a.title).join(', ') : 'Not in any playlist')); return r; }))));
     if (d.tracks.some(t => t.status === 'processing')) setTimeout(() => location.pathname.startsWith('/admin') && again(), 2000);
   }
@@ -3516,3 +3516,635 @@ function rolesPanel(t, again, del, inp) {
     h('div.inline', nu, h('button.btn.sm', { onclick: async () => {
       try { await api('admin/role', { name: nu.value, rights: { listen: 1, chat: 1, vote: 1 } }); again(); } catch (e) { toast(e.message); } } }, 'Add role')));
 }
+
+/* ================================================================ Add music: the upload popup
+   Opened by Add music in Admin → Library, or by dropping files on any admin page. The engine (static/upload.js, loaded
+   only when the popup opens) converts and sends; this draws it and keeps the release in step. The release is made as a
+   private draft when the first file comes in, and every finished track is registered into it at once, so closing early
+   loses nothing. Who can hear it is applied when everything has arrived. Classes start with up-. */
+const R2_FREE_GB = 10;   // what Cloudflare stores for free (checked on its price page, 29 Nov 2026)
+const UP_RM = matchMedia('(prefers-reduced-motion: reduce)');
+const UP_AUDIO = /\.(wav|wave|aif|aiff|aifc|flac|mp3)$/i, UP_IMAGE = /\.(jpe?g|png|webp)$/i;
+const UP_KINDS = {
+  release: ['A release', 'An album, EP or single, with a cover and a track order.'],
+  mix: ['A mix or live set', 'One long file, with a written tracklist and chapters.'],
+  loose: ['Loose tracks', 'They go into a private playlist. Sort them out later.'],
+};
+const UP_STEPS = ['Type', 'Files', 'Details', 'Access', 'Done'];
+const UP_VIS = {
+  private: ['Only me', 'A private draft. Nobody else can open it.', 'Only you can hear it'],
+  public: ['Public', 'Everyone can hear it, and it shows on your site.', 'Everyone can hear it'],
+  teaser: ['Teaser', 'It shows on your site as coming soon. Nobody can hear it yet. You can write a text for visitors in the release’s editor. Planned for later: collecting pre-orders before a record or another analog edition is made.', 'It shows as coming soon'],
+  fan: ['Superfans', 'Only your superfans can hear it.', 'Your superfans can hear it'],
+};
+const UP_WORD = { wait: 'Waiting', read: 'Reading', conv: 'Converting', up: 'Uploading', done: 'Done', skip: 'On your site', err: 'Waiting', fail: 'Not uploaded' };
+const UP_TYPE = { wav: 'WAV', aiff: 'AIFF', flac: 'FLAC', mp3: 'MP3' };
+let UP = null, upEngine = null;   // the popup's state while it exists; the engine once it is loaded
+const upLoad = () => upEngine ||= Promise.all([import('/static/upload.js'), import('/static/upload-pcm.js')]).then(([e, pcm]) => ({ ...e, pcm })).catch(e => { upEngine = null; throw e; });
+const upV = (el, v) => el.style.setProperty('--v', String(Math.max(0, Math.min(100, v))));   // a bar's length
+const upMB = b => b >= 995e6 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
+const upPcm = f => f.type === 'wav' || f.type === 'aiff';
+const upLive = f => ['wait', 'read', 'conv', 'up'].includes(f.state);
+const upBusy = U => U.adding > 0 || U.files.some(upLive);
+const upShown = f => f.retry > Date.now() && upLive(f) ? 'err' : f.state;   // what the row says: a file that waits for the connection is still uploading
+
+/* The mycelium that is the overall progress: a band behind the header line. The colony is grown out of sight to its
+   end, and its pieces are shown from left to right exactly as far as the bar: the front is where the bar ends. So it
+   waits when the upload waits and is complete at 100 %. With reduced motion it is drawn fully grown, once. */
+function upMyc(host) {
+  const base = h('canvas.wc-myc', { 'aria-hidden': 'true' }), tipsCv = h('canvas.wc-myc', { 'aria-hidden': 'true' });
+  host.prepend(base, tipsCv);
+  const P = { ...MYC_DEFAULTS(), entries: 12, patches: 0 }, seed = myceliumSeed(), edge = s => Math.max(s[0], s[2]);
+  let C = null, sorted = [], shown = 0, W = 0, H = 0, p = 0, raf = 0, dead = false;
+  const glow = from => {   // the newest pieces glow like growing tips
+    const ctx = tipsCv.getContext('2d'), col = mycInk(); ctx.clearRect(0, 0, W, H);
+    if (p >= 1 || !shown) return;
+    for (let i = Math.max(from, shown - 6); i < shown; i++) { const s = sorted[i];
+      ctx.fillStyle = mycRgba(col, .1); ctx.beginPath(); ctx.arc(s[2], s[3], 2.6, 0, 7); ctx.fill();
+      ctx.fillStyle = mycRgba(col, .6); ctx.beginPath(); ctx.arc(s[2], s[3], .9, 0, 7); ctx.fill(); }
+  };
+  const showTo = most => {   // the pieces up to the progress, at most `most` in one go; true if there is more to show
+    const to = p >= 1 ? Infinity : p * W, from = shown;
+    while (shown < sorted.length && shown - from < most && edge(sorted[shown]) <= to) shown++;
+    mycDraw(base, sorted.slice(from, shown)); glow(from);
+    if (shown === sorted.length) mycCords(base, C);
+    return shown < sorted.length && edge(sorted[shown]) <= to;
+  };
+  const redraw = () => { base.getContext('2d').clearRect(0, 0, W, H); mycDraw(base, sorted.slice(0, shown)); if (shown === sorted.length) mycCords(base, C); glow(shown); };
+  const frame = () => { raf = 0; if (dead || !C || !base.isConnected) return; if (showTo(p >= 1 ? 600 : 160)) raf = requestAnimationFrame(frame); };
+  const setup = () => {
+    cancelAnimationFrame(raf); raf = 0;
+    const r = host.getBoundingClientRect(), dim = []; W = Math.round(r.width); H = Math.round(r.height);
+    if (W < 8 || H < 8) { C = null; return; }   // not on screen yet: the ResizeObserver comes back
+    mycSize(base, W, H); mycSize(tipsCv, W, H);
+    for (const e of host.querySelectorAll('.up-line')) {   // where the words are, the hyphae are drawn faint
+      const rg = document.createRange(); rg.selectNodeContents(e);
+      for (const b of rg.getClientRects()) if (b.width > 1 && b.height > 1) dim.push({ x: b.left - r.left - 2, y: b.top - r.top - 1, w: b.width + 4, h: b.height + 2 });
+    }
+    C = mycColony(W, H, seed, P, dim, [['b', 0, 1], ['t', 0, 1], ['l', 0, 1]]); C.maxLen = W * H * .11;
+    while (!C.done) C.step();
+    sorted = C.segs.slice().sort((a, b) => edge(a) - edge(b)); shown = 0;
+    base.getContext('2d').clearRect(0, 0, W, H);
+    if (UP_RM.matches) { shown = sorted.length; return redraw(); }
+    showTo(Infinity);
+  };
+  setup();
+  let rz = 0;
+  const ro = new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => {
+    if (dead || !host.isConnected) return;
+    const r = host.getBoundingClientRect();
+    if (!C || Math.abs(r.width - W) > 2 || Math.abs(r.height - H) > 2) setup();
+  }, C ? 200 : 0); });
+  ro.observe(host);
+  const mo = new MutationObserver(() => { if (C) redraw(); });   // the other theme: redraw in its ink
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  return {
+    set(v) { p = Math.max(0, Math.min(1, v)); if (C && !UP_RM.matches && !raf) raf = requestAnimationFrame(frame); },
+    info: () => C && { shown, of: sorted.length, done: shown === sorted.length, W, H },
+    remove() { dead = true; cancelAnimationFrame(raf); ro.disconnect(); mo.disconnect(); base.remove(); tipsCv.remove(); },
+  };
+}
+
+/* ---------------------------------------------------------------- files come in */
+/* what a file will take on the site, before it is converted: FLAC at about 0.65 of the WAV, MP3 320 at 40,000 bytes a
+   second, and the file itself when originals are kept (or when this browser can't make FLAC) */
+function upEst(U, f, keep) {
+  const mp3 = (f.sec || 0) * 40000, size = f.file.size;
+  if (f.type === 'mp3') return size;
+  if (f.type === 'flac') return size + mp3;
+  if (!upPcm(f)) return size;
+  return size * .65 * (f.fmt?.bits === 32 ? .75 : 1) + mp3 + (keep ? size : 0);
+}
+/* what it takes now: its real size once it is there, a projection while it converts, the estimate before */
+const upSize = (U, f, keep = f.keep ?? U.keep) => f.state === 'done' ? f.bytes : f.keep === keep && f.made && f.c > .03 ? (f.c >= 1 ? f.made : f.made / f.c) : upEst(U, f, keep);
+
+async function upRead(U, { file, path }) {   // one chosen file: what can be known before its turn comes
+  const E = U.E, f = { file, path: path || file.webkitRelativePath || file.name, key: 'f' + ++U.n, state: 'wait', c: 0, sent: 0, made: 0, retry: 0, own: {}, tags: {}, sec: 0 };
+  try {
+    f.type = await E.pcm.sniff(file);
+    const t = await E.readTags(file, f.type); f.tags = t.tags; f.pic = t.cover;
+    if (upPcm(f)) { const p = await E.pcm.openPcm(file); f.sec = p.frames / p.rate; f.fmt = { bits: p.bits, float: !!p.float, rate: p.rate }; }
+    else if (f.type === 'flac') {   // the first block says the rate, the bits and how many samples there are
+      const b = new Uint8Array(await file.slice(18, 26).arrayBuffer()), rate = b[0] << 12 | b[1] << 4 | b[2] >> 4;
+      f.fmt = { bits: ((b[2] & 1) << 4 | b[3] >> 4) + 1, rate };
+      f.sec = rate ? ((b[3] & 15) * 2 ** 32 + ((b[4] << 24) >>> 0) + (b[5] << 16 | b[6] << 8 | b[7])) / rate : 0;
+    }
+  } catch {}   // a file that can't be read says why when its turn comes
+  f.title = E.niceTitle(file.name, f.tags); f.artist = f.tags.artist || ''; f.remixer = f.tags.remixer || f.tags.tpe4 || '';
+  f.no = parseInt(f.tags.track, 10) || parseInt((/^\s*(\d{1,3})[\s._-]/.exec(file.name) || [])[1], 10) || 0;
+  return f;
+}
+function upGuess(fs) {   // one long file is a mix; an album tag, a folder or track numbers make a release
+  if (fs.length === 1) return fs[0].sec >= 1200 ? 'mix' : 'release';
+  const album = fs[0].tags.album && fs.every(f => f.tags.album === fs[0].tags.album), folder = fs.every(f => f.path.includes('/'));
+  return album || folder || fs.filter(f => f.no).length > fs.length / 2 ? 'release' : 'loose';
+}
+const upSaves = (U, fn) => U.saves = U.saves.then(fn).catch(e => toast(`Not saved: ${e.message}`));   // one after another, so the last change wins
+/* the private draft everything goes into */
+const upPl = U => U.plP ||= (async () => {
+  U.pl = await api('admin/playlist', { title: U.title.trim() || (U.kind === 'loose' ? 'New tracks' : 'New release'), kind: U.kind === 'loose' ? 'playlist' : 'release' });
+  const more = {};
+  for (const k of ['artist', 'date', 'label', 'catno', 'notes', 'tracklist']) if (U[k] && U[k] !== U.pl[k]) more[k] = U[k];
+  if (Object.keys(more).length) Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, more));
+  return U.pl;
+})().catch(e => { U.plP = null; throw e; });
+
+/* list: [{ file, path }], as chosen or dropped */
+async function upAdd(list) {
+  const U = UP; if (!U) return;
+  list = list.filter(x => !x.file.name.startsWith('.'));
+  const audio = list.filter(x => UP_AUDIO.test(x.file.name)), pic = list.find(x => UP_IMAGE.test(x.file.name));
+  if (!audio.length) return toast('No music in there. The upload takes WAV, AIFF, FLAC and MP3.');
+  const gen = U.gen, gone = () => UP !== U || U.gen !== gen;   // closed or stopped in between
+  U.adding++; if (!U.chosen) U.dropped = true; if (U.step < 2) U.step = 2; upDraw();
+  try {
+    if (!await U.ready || gone()) return;   // this browser can't: the pane says why
+    const fresh = [];
+    for (const x of audio) {
+      if (U.files.some(f => f.file.name === x.file.name && f.file.size === x.file.size && f.file.lastModified === x.file.lastModified)) continue;   // the same file twice
+      fresh.push(await upRead(U, x));
+    }
+    if (gone()) return;
+    U.files.push(...fresh);
+    if (!U.sorted) U.files.sort((a, b) => (a.no || 1e9) - (b.no || 1e9) || a.path.localeCompare(b.path, undefined, { numeric: true }));
+    const first = U.files[0];
+    if (!first) return;
+    if (!U.chosen) { U.kind = upGuess(U.files); U.chosen = U.guessed = true; U.dropped = false; }
+    if (!U.title) U.title = first.tags.album || (first.path.includes('/') ? first.path.split('/').slice(-2)[0] : '') || (U.files.length === 1 || U.kind === 'mix' ? first.title : '') || (U.kind === 'loose' ? 'New tracks' : 'New release');
+    if (!U.pl) for (const [k, v] of [['date', first.tags.date], ['label', first.tags.label || first.tags.organization || first.tags.publisher], ['catno', first.tags.catalognumber || first.tags.catalog]]) if (v && !U[k]) U[k] = String(v).slice(0, 200);
+    if (pic && !U.pic) U.pic = pic.file;   // a picture among the files is the cover, if the tags have none
+    upDraw();
+    await upPl(U);
+    if (gone()) return;
+    for (const f of fresh) upStart(U, f);
+    upCover(U);
+  } catch (e) { toast(e.message); } finally { U.adding--; if (UP === U) { upEnd(U); upDraw(); } }
+}
+function upStart(U, f) {
+  f.keep = U.keep && upPcm(f);
+  Object.assign(f, { state: 'wait', c: 0, sent: 0, made: 0, pk: null, error: null, retry: 0 });
+  const job = f.job = U.q.add(f.file, { release: U.pl.slug, path: f.path, original: U.keep, known: f.act === 'replace' ? 'replace' : 'skip', ...f.own });
+  job.on = e => upEvent(U, f, job, e);
+}
+function upEvent(U, f, job, e) {
+  if (UP !== U || f.job !== job) return;
+  if (e.type === 'state') {
+    if (e.state === 'done') {
+      const r = job.result;
+      Object.assign(f, { state: 'done', id: r.id, c: 1, peaks: r.peaks, sec: r.duration || f.sec, bytes: Object.values(r.files).reduce((a, x) => a + x.size, 0) });
+      if (Object.keys(f.own).length) upSaves(U, () => api('admin/track/' + f.id, f.own));   // details typed while it was on its way
+      upOrder(U);
+    } else if (e.state === 'skipped') { Object.assign(f, { state: 'skip', known: true, id: job.old?.id }); upOrder(U); }
+    else if (e.state === 'failed') { f.state = 'fail'; f.error = job.error?.message || 'Something went wrong.'; }
+    else if (e.state !== 'cancelled') f.state = { waiting: 'wait', checking: 'read', working: 'conv' }[e.state];
+    upEnd(U);
+  } else if (e.type === 'details') {
+    if (e.cover && !f.url) { f.url = URL.createObjectURL(e.cover.small); f.img?.replaceWith(f.img = h('img.up-cover', { src: f.url, alt: '', width: 40, height: 40 })); }
+  } else if (e.type === 'format') { f.fmt = e.format; f.sec = e.format.seconds; if (f.facts) f.facts.textContent = upFacts(U, f); }
+  else if (e.type === 'progress') {
+    Object.assign(f, { c: e.read, sent: e.sent, made: e.made, state: e.read < 1 ? 'conv' : 'up' });   // a wait for the connection stays shown until its time is up: other parts may still move
+    if (e.peaks) f.pk = { v: e.peaks, of: e.of };
+  } else if (e.type === 'retry') { f.retry = Date.now() + e.seconds * 1000; f.lost = e.lost; }
+  else if (e.type === 'note' && e.note === 'no-resume' && !U.noted) { U.noted = true; toast('This browser can’t remember the upload (a private window?). Keep this page open until it is finished.'); }
+  upPaint();
+}
+/* the order in the popup is the order of the release; tracks arrive in the order they finish */
+function upOrder(U, now) {
+  clearTimeout(U.ordT);
+  const save = () => upSaves(U, async () => {
+    const ids = U.files.filter(f => f.id && (f.state === 'done' || f.state === 'skip')).map(f => f.id);
+    if (U.pl && ids.length) await api('admin/playlist/' + U.pl.id, { tracks: ids });
+  });
+  if (now) save(); else U.ordT = setTimeout(save, 300);
+}
+/* the release's cover: one you chose, else the first picture in the tags, else a picture that came with the files */
+function upCover(U) {
+  if (U.cover || U.covering || !U.pl) return;
+  const blob = U.files.find(f => f.pic)?.pic || U.pic;
+  if (!blob) return;
+  U.covering = true;
+  uploadCover('playlist', U.pl.id, blob).then(c => { U.pl.cover = c; U.cover = cover(c, true); if (UP === U) { if (U.el.cvMsg) U.el.cvMsg.textContent = 'Found in your files.'; upDraw(); } }).catch(() => {}).finally(() => { U.covering = false; });
+}
+/* has everything arrived? Then the order is saved, who can hear it is applied, and the site's lists are read again */
+function upEnd(U) {
+  const was = U.finished;
+  U.finished = U.files.length > 0 && !upBusy(U);
+  if (!U.finished || was) return;
+  upOrder(U, true); upAccess(U); upSaves(U, async () => { await loadSite(); if (UP === U) upFresh(U); });
+}
+function upAccess(U) {   // only once every file is there: nobody is shown half a release
+  if (!U.pl || !U.finished || U.files.some(f => f.state === 'fail')) return;
+  const want = { visibility: U.vis, download: U.dl ? 'free' : 'off' };
+  upSaves(U, async () => { if (want.visibility !== U.pl.visibility || want.download !== U.pl.download) { Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, want)); await loadSite(); } });
+}
+const upFresh = U => { if (!U.min && /^\/admin(\/library)?\/?$/.test(location.pathname) && $('#modal').hidden) route(); };   // the library behind the popup shows what is new
+function upKeep(U, keep) {   // counts for files that are not finished: one that is on its way starts again
+  U.keep = keep; store.set('up-keep', keep);
+  for (const f of U.files) {
+    if (!upPcm(f) || !f.job) continue;
+    if (f.job.state === 'waiting') { f.keep = keep; f.job.opts.original = keep; }
+    else if (['checking', 'working'].includes(f.job.state) && f.keep !== keep) { const old = f.job; f.job = null; old.cancel(); upStart(U, f); }
+  }
+  upPaint(true);
+}
+function upOut(U, f) {   // take a file out of the list
+  const job = f.job; f.job = null; job?.cancel();
+  if (f.url) URL.revokeObjectURL(f.url);
+  U.files.splice(U.files.indexOf(f), 1); upEnd(U); upOrder(U); upAccess(U); upDraw();
+}
+/* Stop the upload: asked in the popup itself, with the numbers kept true while files still arrive */
+const upHere = f => f.state === 'done' || f.state === 'skip';
+function upStopAsk(open) {
+  const U = UP; if (!U) return;
+  const el = U.el;
+  if (!open || !upBusy(U)) { el.stop.hidden = true; upPaint(true); return; }
+  el.stopT = h('span'); el.stopKeep = h('button.btn.sm', { type: 'button', onclick: () => upStop(U, false) }); el.stopDel = h('button.btn.sm.danger', { type: 'button', onclick: () => upStop(U, true) });
+  const on = h('button.btn.sm', { type: 'button', onclick: () => upStopAsk(false) }, 'Carry on');
+  el.stop.replaceChildren(h('p', h('b', 'Stop the upload? '), el.stopT), h('div.up-stop-btns', on, el.stopKeep, el.stopDel));
+  el.stop.hidden = false; upPaint(true); on.focus();
+}
+const upMine = U => U.files.filter(f => f.state === 'done' && !f.known && f.id);   // what this upload brought; a file that was on the site before is never deleted
+const upOpened = U => !!U.pl && U.pl.visibility !== 'private';   // others can see it already: stopping neither hides nor deletes it
+async function upStop(U, del) {
+  if (UP !== U) return;
+  del = del && !upOpened(U);
+  U.gen++; clearTimeout(U.ordT);
+  const ends = [], late = [];
+  for (const f of U.files) if (!upHere(f)) {
+    const job = f.job; f.job = null;
+    if (job) { ends.push(job.cancel()); if (job.id && !f.known) late.push(job.id); }
+    if (f.url) URL.revokeObjectURL(f.url);
+  }
+  const kept = U.files.filter(upHere), mine = del ? upMine(U).map(f => f.id) : [];
+  let left = 0;
+  upSaves(U, async () => {
+    const drop = id => api('admin/track/' + id + '?reason=' + encodeURIComponent('Upload stopped'), undefined, 'DELETE');
+    for (const id of mine) await drop(id).catch(() => { left++; });
+    if (!late.length) return;
+    /* a file may have been on its way into the library at that very moment: those new ids are looked for once more */
+    await Promise.allSettled(ends); await new Promise(ok => setTimeout(ok, 1000));
+    const there = new Set((await api('admin/all')).tracks.map(t => t.id));
+    for (const id of late) if (there.has(id)) await drop(id).catch(() => { left++; });
+  });
+  if (del || !kept.length) {
+    for (const f of kept) if (f.url) URL.revokeObjectURL(f.url);
+    U.files = []; upClose();
+    toast('Stopping…'); await U.saves;
+    return toast(left ? `Stopped, but ${nn(left)} could not be deleted. Look in your library.` : mine.length ? 'Stopped. What this upload brought is deleted.' : 'Stopped. Nothing new was kept.');
+  }
+  U.files = kept; U.vis = U.pl.visibility; U.dl = U.pl.download === 'free'; U.el.stop.hidden = true;   // what was chosen for the whole is not applied to a part; what applies already stays
+  upEnd(U); upDraw(); upStep(5);
+  toast(`Stopped. ${kept.length === 1 ? '1 file is' : kept.length + ' files are'} kept${upOpened(U) ? '' : ' as a private draft'}.`);
+  await U.saves;
+  if (left) toast(`${nn(left)} could not be removed. Look in your library.`);
+}
+
+/* ---------------------------------------------------------------- the popup */
+const upFacts = (U, f) => {
+  const T = UP_TYPE[f.type] || 'Audio', fm = f.fmt && f.type !== 'mp3' ? ` · ${f.fmt.bits} bit${f.fmt.float ? ' float' : ''} · ${+(f.fmt.rate / 1000).toFixed(1)} kHz` : '';
+  const to = f.type === 'mp3' ? 'stored as it is' : f.type === 'flac' ? 'FLAC as it is + MP3 320' : !f.type ? '' : `${f.keep ?? U.keep ? T + ' + ' : ''}FLAC + MP3 320`;
+  return [f.sec ? fmtTime(f.sec) : null, T + fm + (to ? ' → ' + to : '')].filter(Boolean).join(' · ');
+};
+let UP_INK = null;
+const upInk = () => UP_INK ||= (st => ({ off: st.getPropertyValue('--wave').trim(), on: st.getPropertyValue('--wave-on').trim(), acc: st.getPropertyValue('--acc').trim() }))(getComputedStyle(document.documentElement));
+/* A row's waveform is its progress bar, in the player's look (2 px bars, 3 px apart). Not read yet: a low line.
+   Converted: the real peaks, in ink. Uploaded: the same bars again in the accent colour. */
+function upWave(U, f) {
+  const c = f.cv; if (!c || !c.clientWidth) return;
+  const dpr = devicePixelRatio || 1, w = c.clientWidth, hgt = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hgt * dpr); }
+  const g = c.getContext('2d'), k = upInk(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  const n = Math.floor(w / 3), size = upSize(U, f), uN = f.state === 'done' ? n : Math.round(Math.min(1, size ? f.sent / size : 0) * n);
+  let pk = f.peaks, of = pk ? pk.length : 0, top = 100;
+  if (!pk && f.pk) { pk = f.pk.v; of = f.pk.of; top = pk.reduce((a, v) => Math.max(a, v), 6000); }   // while it converts the values are raw; the loudest so far is full height
+  for (let i = 0; i < n; i++) {
+    const b = of ? Math.floor(i / n * of) : -1, got = b >= 0 && b < pk.length, bh = got ? Math.max(2, pk[b] / top * (hgt - 4)) : 2;
+    g.fillStyle = i < uN ? k.acc : got ? k.on : k.off;
+    g.fillRect(i * 3, (hgt - bh) / 2, 2, bh);
+  }
+}
+function upRow(U, f, i) {
+  f.cv = h('canvas.up-wave', { 'aria-hidden': 'true' });
+  f.word = h('span.up-word'); f.size = h('small'); f.errEl = h('div.up-err', { hidden: true, role: 'status' }); f.knownEl = h('div.up-known', { hidden: true });
+  f.img = f.url || U.cover ? h('img.up-cover' + (f.row ? '.still' : ''), { src: f.url || U.cover, alt: '', width: 40, height: 40 }) : h('span.up-cover');   // its own picture, else the release's
+  f.tEl = h('b', f.title); f.facts = h('small', upFacts(U, f));
+  const fresh = !f.row;
+  f.row = h('div.up-row' + (U.kind === 'mix' && U.files.length === 1 ? '.big' : '') + (fresh ? '' : '.in'), f.img, h('div.up-what', f.tEl, f.facts), f.cv, h('div.up-stat', f.word, f.size), f.knownEl, f.errEl);
+  if (fresh) setTimeout(() => f.row.classList.add('in'), UP_RM.matches ? 0 : 40 + Math.min(i, 12) * 45);   // new rows settle in, one after the other
+  return f.row;
+}
+/* what a row says besides its word: a file that is already on the site, or one that could not be uploaded */
+function upRowMore(U, f, st) {
+  const known = f.known && st !== 'done' ? f.act || 'skip' : '', err = st === 'err' ? 'err' + Math.ceil((f.retry - Date.now()) / 1000) : st === 'fail' ? 'fail' : '';
+  if (f.moreKey === known + '|' + err) return;
+  f.moreKey = known + '|' + err;
+  f.knownEl.hidden = !known; f.errEl.hidden = !err;
+  if (known) f.knownEl.replaceChildren(h('span', known === 'skip' ? 'Already on your site, so it joins this without being uploaded again.' : 'Already on your site. Its audio is replaced with this file.'),
+    h('div.seg', { role: 'group', 'aria-label': 'What to do with this file' }, [['skip', 'Use that one'], ['replace', 'Replace the audio']].map(([v, t]) =>
+      h('button' + (known === v ? '.on' : ''), { type: 'button', 'aria-pressed': String(known === v), onclick: () => {
+        if (known === v) return;
+        f.act = v;
+        if (v === 'replace') upStart(U, f); else { const job = f.job; f.job = null; job?.cancel(); f.state = 'skip'; }
+        upEnd(U); upPaint(true);
+      } }, t))));
+  if (st === 'err') f.errEl.replaceChildren(`${f.lost ? 'Lost the connection' : 'The site did not answer'}. Trying again in ${Math.max(1, Math.ceil((f.retry - Date.now()) / 1000))} s`);
+  if (st === 'fail') f.errEl.replaceChildren(h('span', f.error), h('span.up-acts',
+    h('button.up-link', { type: 'button', onclick: () => { if (f.job?.state === 'failed') { f.state = 'wait'; f.job.retry(); } else upStart(U, f); upEnd(U); upPaint(true); } }, 'Try again'),
+    h('button.up-link', { type: 'button', onclick: () => upOut(U, f) }, 'Take it out')));
+}
+function upCard(name, value, cur, title, text, side, pick) {   // one choice among a few: a radio button drawn as a card
+  return h('label.up-opt', h('input', { type: 'radio', name, value, checked: cur === value, onchange: () => pick(value) }), h('b', title), side && h('span.up-opt-n', side), h('small', text));
+}
+function upKind(k) {
+  const U = UP;
+  if (U.chosen && U.kind === k) return upStep(2);
+  const was = U.kind === 'loose' ? 'playlist' : 'release', now = k === 'loose' ? 'playlist' : 'release';
+  U.kind = k; U.chosen = true; U.guessed = false; U.step = 2;
+  if (U.pl && was !== now) upSaves(U, async () => { Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, { kind: now })); });
+  upDraw();
+}
+function upPick(folder) {   // the browser's own file window
+  const i = h('input', { type: 'file', multiple: true, accept: folder ? null : 'audio/*,.wav,.aif,.aiff,.flac,.mp3', webkitdirectory: folder || null });
+  i.onchange = () => upAdd([...i.files].map(file => ({ file, path: file.webkitRelativePath || file.name })));
+  i.click();
+}
+
+function upPaneType(U) {
+  return h('div.up-pane', h('h3.up-h', 'What are you adding?'),
+    h('p.up-sub', U.guessed ? 'Guessed from your files. Change it if it is something else.' : 'You can still change this later.'),
+    h('div.up-opts', Object.entries(UP_KINDS).map(([k, [t, d]]) => h('button.up-opt' + (U.chosen && U.kind === k ? '.on' : ''), { type: 'button', onclick: () => upKind(k) }, h('b', t), h('small', d)))));
+}
+function upPaneFiles(U) {
+  const el = U.el, n = U.files.length, empty = !n, cant = U.test && !U.test.ok, folders = 'webkitdirectory' in HTMLInputElement.prototype && !matchMedia('(pointer: coarse)').matches;
+  el.list = h('div.up-list', U.files.map((f, i) => upRow(U, f, i)));
+  el.was = h('i.was'); el.neu = h('i.new'); el.est = h('i.est'); el.meterT = h('b'); el.meterS = h('span'); el.sumC = h('span.up-opt-n'); el.sumK = h('span.up-opt-n');
+  el.meter = h('div.up-meter', { hidden: true }, h('div.up-meter-h', h('span.t-cap', 'Storage'), h('span.up-meter-t', el.meterT, el.meterS)), h('div.up-meter-bar', el.was, el.neu, el.est),
+    h('p.msg', `Cloudflare stores ${R2_FREE_GB} GB for free. The lighter part is this upload.`));
+  const guess = { mix: 'One long file: this looks like a mix or a live set.', release: n === 1 ? 'One file: this looks like a single.' : `${n} files that belong together: this looks like a release.`, loose: `${n} files with nothing in common: they go into a private playlist.` }[U.kind];
+  const keep = (v, title, text, side) => { const c = upCard('up-keep', v, U.keep ? 'yes' : 'no', title, text, null, x => upKeep(U, x === 'yes')); c.querySelector('small').before(side); return c; };
+  return h('div.up-pane',
+    h('h3.up-h', n === 1 ? 'Your file' : 'Your files'),
+    cant ? h('p.up-no', { role: 'alert' }, U.test.error ? [h('b', 'The upload could not start.'), ' ' + U.test.error] : [h('b', 'This browser can’t convert music, so it can’t upload here.'), ' Nothing is wrong with your files. Update the browser, or use a current Safari, Chrome or Firefox.'])
+      : empty ? h('p.up-sub', U.adding ? 'Reading your files…' : 'WAV, AIFF, FLAC or MP3, just as they are. Nothing to convert first.')
+        : h('p.up-sub', U.guessed ? guess + ' ' : 'They upload while you carry on. ', U.guessed && h('button.up-link', { type: 'button', onclick: () => upStep(1) }, 'Change')),
+    !cant && empty && !U.adding && h('button.drop.up-pick', { type: 'button', onclick: () => upPick() }, h('b', folders ? 'Drop files or a folder here' : 'Choose your files'), h('span', folders ? 'or choose files' : 'WAV, AIFF, FLAC or MP3')),
+    !cant && empty && !U.adding && folders && h('p.up-more', h('button.up-link', { type: 'button', onclick: () => upPick(true) }, 'Choose a folder')),
+    el.list,
+    !empty && h('p.up-more', h('button.up-link', { type: 'button', onclick: () => upPick() }, 'Add more files'), U.adding > 0 && h('span', ' Reading your files…')),
+    !empty && U.files.some(upPcm) && h('div.up-keep', h('h4.t-cap', 'What gets stored'),
+      h('div.up-opts', { role: 'radiogroup', 'aria-label': 'What gets stored' },
+        keep('no', 'Compact', 'FLAC + MP3 320. FLAC is lossless: nothing you can hear or measure is lost.', el.sumC),
+        keep('yes', 'Keep my originals', 'Your WAV or AIFF files exactly as they are, plus FLAC + MP3 320. Takes about 2.2 times the space.', el.sumK)),
+      h('p.msg', 'Counts for files that are not finished yet.')),
+    !empty && el.meter);
+}
+function upPaneDetails(U) {
+  const mix = U.kind === 'mix', loose = U.kind === 'loose', el = U.el, saved = {};
+  const fld = (label, key, o = {}) => {
+    const inp = h(o.area ? 'textarea' : 'input', { placeholder: o.ph || '' }); if (o.area) inp.rows = o.rows || 3; else inp.type = 'text';
+    inp.value = U[key]; let t = 0;
+    const save = () => {
+      clearTimeout(t);
+      if (!U.pl || saved[key] === U[key] || (key === 'title' && !U[key].trim())) return;
+      const v = saved[key] = U[key];
+      upSaves(U, async () => {
+        const slug = U.pl.slug; Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, { [key]: v }));
+        if (U.pl.slug !== slug) for (const f of U.files) if (f.job && ['waiting', 'checking', 'working'].includes(f.job.state)) f.job.edit({ release: U.pl.slug });   // the page's address followed the title
+      });
+    };
+    inp.oninput = () => { U[key] = inp.value; if (key === 'title') upPaint(true); clearTimeout(t); t = setTimeout(save, 700); };
+    inp.onchange = save;
+    return h('label.f', h('span', label), inp);
+  };
+  const trk = (f, i) => {
+    f.dot = h('span.up-dot');
+    const edit = (key, label, ph) => { const inp = h('input', { type: 'text', value: f[key], placeholder: ph || '', 'aria-label': label });
+      inp.onchange = () => {
+        const v = inp.value.trim();
+        if (key === 'title' && !v) { inp.value = f.title; return; }
+        f[key] = f.own[key] = v; if (key === 'title' && f.tEl) f.tEl.textContent = v;
+        if (f.id && (f.state === 'done' || f.state === 'skip')) upSaves(U, () => api('admin/track/' + f.id, { [key]: v })); else if (f.job && upLive(f)) f.job.edit({ [key]: v });
+      };
+      return inp; };
+    return h('div.up-trk', { 'data-tid': f.key }, h('span.grip', { title: 'Drag to change the order' }, I('grip')), h('span.n', String(i + 1)), edit('title', `Title of track ${i + 1}`),
+      h('div.up-trk-more', edit('artist', `Artist of track ${i + 1}`, U.artist || 'Artist'), edit('remixer', `Remixer of track ${i + 1}`, 'Remixer')), f.dot);
+  };
+  el.trks = !mix && h('div.up-trks', U.files.map(trk));
+  if (el.trks) sortable(el.trks, keys => { U.files = keys.map(k => U.files.find(f => f.key === k)).filter(Boolean); U.sorted = true; upOrder(U); upDraw(); }, '.up-trk');
+  return h('div.up-pane', h('h3.up-h', 'Details'),
+    h('p.up-sub', 'Filled in from your files. Change anything now; the upload carries on behind this.'),
+    h('div.two', fld(loose ? 'Playlist name' : 'Title', 'title'), fld('Artist', 'artist')),
+    !loose && h('div.three', fld('Date', 'date', { ph: '2026 or 2026-12-01' }), fld(mix ? 'Recorded at, or label' : 'Label', 'label'), fld('Catalogue number', 'catno', { ph: 'optional' })),
+    !loose && h('div.up-coverrow', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 72, height: 72 }),
+      h('div', h('button.btn.sm', { type: 'button', disabled: !U.pl, onclick: () => pickImage('/api/admin/cover/playlist/' + U.pl.id, c => { U.pl.cover = c; U.cover = cover(c, true); for (const i of el.pop.querySelectorAll('.up-cv')) i.src = U.cover; el.cvMsg.textContent = 'Your own picture.'; toast('Cover saved'); }) }, 'Change cover'),
+        el.cvMsg = h('small.msg', U.cover ? 'Found in your files.' : U.pl ? 'No picture found in your files.' : 'Add your files first.'))),
+    mix ? [fld('Tracklist', 'tracklist', { area: true, rows: 6, ph: '00:00 Artist – Title\n06:40 Artist – Title' }), h('p.msg', 'A time at the start of a line becomes a chapter.')]
+      : [h('h4.t-cap.up-trks-h', 'Tracks'), el.trks, !U.files.length && h('p.msg', 'Your files appear here.')],
+    fld('Notes', 'notes', { area: true, rows: 3 }));
+}
+function upPaneAccess(U) {
+  const vis = Object.entries(UP_VIS).filter(([k]) => k !== 'fan' || modOn('superfan'));
+  return h('div.up-pane', h('h3.up-h', 'Who can hear it?'),
+    h('p.up-sub', 'It starts private, and stays private until every file has arrived. You can change this at any time.'),
+    h('div.up-opts', { role: 'radiogroup', 'aria-label': 'Who can hear it' }, vis.map(([k, [t, d]]) => upCard('up-vis', k, U.vis, t, d, null, v => { U.vis = v; upAccess(U); upPaint(true); }))),
+    h('div.up-checks', h('label.check', h('input', { type: 'checkbox', checked: U.dl, onchange: e => { U.dl = e.target.checked; upAccess(U); } }),
+      h('span', h('b', 'Downloads'), h('small', 'People who can hear it can also download it: FLAC, MP3, WAV, AIFF.')))));
+}
+function upPaneDone(U) {
+  const el = U.el;
+  el.doneEye = h('p.eyebrow'); el.doneT = h('h3'); el.doneBy = h('p.up-card-by'); el.doneFacts = h('p.up-card-facts'); el.doneWho = h('p.up-card-who'); el.doneNote = h('p.msg'); el.link = h('div.up-linkrow', { hidden: true });
+  const next = (t, d, run) => h('button.up-opt', { type: 'button', onclick: run }, h('b', t), h('small', d));
+  el.next = h('div.up-opts.up-next',
+    next('Open the page', 'See it the way your listeners will.', () => { const slug = U.pl.slug; upClose(); go('/p/' + slug); }),
+    next('Make a private link', 'Send it to someone before it is public.', async () => {
+      try {
+        const url = `${location.origin}/p/${U.pl.slug}?k=${(await api('admin/share', { playlist: U.pl.id, label: '' })).token}`, inp = h('input', { type: 'text', readOnly: true, value: url, 'aria-label': 'Private link', onfocus: e => e.target.select() });
+        el.link.hidden = false;
+        el.link.replaceChildren(inp, h('button.btn.sm', { type: 'button', onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied'), () => inp.select()) }, 'Copy'));
+        navigator.clipboard.writeText(url).then(() => toast('Private link copied'), () => {});
+      } catch (e) { toast(e.message); }
+    }),
+    next(U.kind === 'mix' ? 'Add another mix' : U.kind === 'loose' ? 'Add more music' : 'Add another release', 'Start again with new files.', () => { upClose(); upOpen(); }));
+  return h('div.up-pane', el.doneEye,
+    h('div.up-card', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 120, height: 120 }), h('div', el.doneT, el.doneBy, el.doneFacts, el.doneWho)),
+    el.doneNote, h('h4.t-cap.up-next-h', 'What next?'), el.next, el.link);
+}
+
+function upBuild() {   // the popup's frame, once
+  const U = UP, el = U.el;
+  el.steps = h('nav.up-steps', { 'aria-label': 'Steps' }, UP_STEPS.map((s, i) => h('button.up-step', { type: 'button', onclick: () => upStep(i + 1) }, h('span.up-step-n', String(i + 1)), h('span.up-step-t', s))));
+  el.count = h('b'); el.rest = h('span'); el.bar = h('i');
+  el.stopB = h('button.up-link.up-stop-b', { type: 'button', hidden: true, onclick: () => upStopAsk(true) }, 'Stop the upload');
+  el.stop = h('div.up-stop', { hidden: true, role: 'group', 'aria-label': 'Stop the upload' });
+  el.top = h('div.up-top', { hidden: true }, h('div.up-lrow', h('p.up-line', { role: 'status' }, el.count, el.rest), el.stopB), h('div.up-bar', el.bar));
+  el.back = h('button.btn', { type: 'button', onclick: () => upStep(U.step - 1) }, 'Back');
+  el.fwd = h('button.btn.solid', { type: 'button', onclick: () => U.step === 5 ? upAskClose() : upStep(U.step + 1) });
+  el.body = h('div.up-body');
+  el.pop = h('div.up-pop', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add music', tabIndex: -1 },   // a div: every <section> gets a page's spacing
+    h('header.up-head', h('h2.up-title', 'Add music'), el.steps,
+      h('button.ic.up-min', { type: 'button', 'aria-label': 'Make it small', title: 'Make it small', onclick: upMin }, I('minus')),
+      h('button.ic', { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: upAskClose }, I('close'))),
+    el.top, el.stop, el.body,
+    h('footer.up-foot', h('a.up-legal', { href: '/third-party', target: '_blank', rel: 'noopener' }, 'Third-party software'), el.back, el.fwd));   // a new tab: the upload must not be left
+  el.shade = h('div.up-shade', { onpointerdown: e => { el.down = e.target === el.shade; }, onclick: e => { if (e.target === el.shade && el.down) upAskClose(); } }, el.pop);
+  document.body.append(el.shade);
+  document.documentElement.classList.add('up-open');
+  U.tick = setInterval(() => { if (UP === U && upBusy(U)) upPaint(); }, 500);
+  upDraw(); el.pop.focus({ preventScroll: true });
+}
+function upDraw() {   // the panes, again: after files came or went, or the type changed. What was typed is kept in U
+  const U = UP; if (!U?.el.pop) return;
+  const el = U.el, y = el.body.scrollTop;
+  el.panes = [upPaneType(U), upPaneFiles(U), upPaneDetails(U), upPaneAccess(U), upPaneDone(U)];
+  el.body.replaceChildren(...el.panes);
+  for (const f of U.files) f.seen = f.moreKey = null;
+  el.top.hidden = !U.files.length;
+  if (U.files.length && !U.myc) U.myc = upMyc(el.top);
+  upStep(U.step, true); el.body.scrollTop = y;
+}
+function upStep(n, quiet) {
+  const U = UP; if (!U) return;
+  n = Math.max(1, Math.min(5, n));
+  if (n > 1 && !U.chosen && !U.dropped) n = 1;   // dropped files are looked at first: the type is guessed from them
+  if (n > 2 && !U.files.length) n = 2;
+  U.step = n;
+  const el = U.el;
+  el.panes.forEach((p, i) => { p.hidden = i !== n - 1; });
+  [...el.steps.children].forEach((b, i) => { b.classList.toggle('on', i === n - 1); b.classList.toggle('did', i < n - 1); b.setAttribute('aria-current', i === n - 1 ? 'step' : 'false'); });
+  el.back.hidden = n === 1 || n === 5;
+  el.fwd.hidden = n === 1 || (n === 2 && !U.files.length);
+  if (!quiet) el.body.scrollTop = 0;
+  upPaint(true);
+}
+/* everything that changes while the upload runs. all: also what changes on a click (sizes, the release card) */
+function upPaint(all) {
+  const U = UP; if (!U?.el.panes) return;
+  const el = U.el, fs = U.files, n = fs.length, one = n === 1, now = Date.now();
+  let tot = 0, sent = 0, landed = 0, done = 0, failed = 0, sumC = 0, sumK = 0, secs = 0, moving = false, stuck = false;
+  for (const f of fs) {
+    const st = upShown(f), size = upSize(U, f);
+    if (st === 'done' || st === 'skip') done++;
+    if (st === 'fail') failed++;
+    if (st === 'err') stuck = true; else if (st === 'conv' || st === 'up' || st === 'read') moving = true;
+    if (st !== 'skip') { tot += size; sent += st === 'done' ? size : Math.min(size, f.sent); sumC += upSize(U, f, false); sumK += upSize(U, f, upPcm(f)); }
+    if (st === 'done') landed += size;
+    if (st !== 'fail') secs += f.sec || 0;
+    if (all || upLive(f) || f.seen !== st) {
+      f.seen = st;
+      if (f.row?.isConnected) { f.row.dataset.state = st; f.word.textContent = UP_WORD[st]; f.size.textContent = st === 'skip' ? '' : upMB(size); upRowMore(U, f, st); upWave(U, f); }
+      if (f.dot) { f.dot.dataset.state = st; f.dot.title = UP_WORD[st]; }
+    }
+  }
+  const clean = U.finished && !failed, p = clean ? 1 : tot ? Math.min(.999, sent / tot) : 0;
+  U.p = p;
+  U.marks.push([now, sent]); while (U.marks.length > 2 && now - U.marks[0][0] > 10000) U.marks.shift();   // the speed of the last ten seconds
+  const span = (now - U.marks[0][0]) / 1000, rate = span > 2 ? Math.max(0, sent - U.marks[0][1]) / span : 0, left = rate ? (tot - sent) / rate / 60 : 0;
+  el.count.textContent = !n ? 'Reading your files' : one ? `${Math.floor(p * 100)} %` : `${done} of ${n}`;
+  el.rest.textContent = !n ? '' : U.finished ? (failed ? ` · ${failed} not uploaded` : ` · all uploaded · ${upMB(landed)}`) : stuck && !moving ? ' · waiting for the connection'
+    : rate ? ` · ${left >= 1 ? Math.ceil(left) + ' min left' : 'under a minute left'} · ${Math.max(1, Math.round(rate * 60 / 1e6))} MB/min` : ' · getting ready';
+  upV(el.bar, p * 100);
+  U.myc?.set(p);
+  const busy = upBusy(U);
+  if (!busy) el.stop.hidden = true;
+  el.stopB.hidden = !busy || !el.stop.hidden;
+  if (!el.stop.hidden) {
+    el.stopT.textContent = done ? `${done} of ${n} ${done === 1 ? 'has' : 'have'} arrived. The rest is not uploaded.` : 'Nothing has arrived yet, so nothing is kept.';
+    el.stopKeep.hidden = !done; el.stopKeep.textContent = `Stop, keep ${done === 1 ? 'the 1 file' : 'the ' + done + ' files'}`;
+    const mine = upMine(U).length;
+    el.stopDel.hidden = done > 0 && upOpened(U);
+    el.stopDel.textContent = !done ? 'Stop' : mine ? `Stop and delete ${mine === 1 ? 'the 1 new file' : 'the ' + mine + ' new files'}` : 'Stop and delete the draft';
+  }
+  if (el.meter && U.used != null) {   // the storage meter: what was there, what has arrived, what is still to come
+    const G = 1e9, rest = Math.max(0, tot - landed), k = 100 / Math.max(R2_FREE_GB * G, U.used + tot);
+    el.meter.hidden = false;
+    el.meterT.textContent = `${((U.used + landed) / G).toFixed(1)} of ${R2_FREE_GB} GB`;
+    el.meterS.textContent = rest > 5e5 ? ` · ${upMB(rest)} still to come` : n ? ' · all of it has arrived' : '';
+    upV(el.was, U.used * k); upV(el.neu, landed * k); upV(el.est, rest * k);
+  }
+  if (el.sumC) { el.sumC.textContent = upMB(sumC); el.sumK.textContent = upMB(sumK); }
+  const state = (U.finished ? failed ? 'part' : 'done' : 'busy') + U.step + U.vis;
+  if (all || state !== el.state) {
+    el.state = state;
+    el.doneEye.textContent = !U.finished ? 'Still uploading' : failed ? `Uploaded, apart from ${failed} ${failed === 1 ? 'file' : 'files'}` : 'Uploaded';
+    el.doneT.textContent = U.title.trim() || 'Untitled'; el.doneBy.textContent = U.artist;
+    el.doneFacts.textContent = [U.kind === 'mix' && one ? null : nn(n - failed), `${Math.max(1, Math.round(secs / 60))} min`].filter(Boolean).join(' · ');
+    el.doneWho.replaceChildren(...[U.vis === 'private' && I('lock'), ' ' + UP_VIS[U.vis][2] + (U.vis !== 'private' && !clean ? ', once everything has arrived' : '')].filter(Boolean));
+    el.next.classList.toggle('wait', !U.finished || !done);
+    el.fwd.textContent = U.step === 5 ? (U.finished ? 'Close' : 'Carry on in the corner') : U.step === 4 ? 'Finish' : 'Next: ' + ['', '', 'Details', 'Access'][U.step];
+  }
+  if (U.step === 5) el.doneNote.textContent = !U.finished ? `${one ? Math.floor(p * 100) + ' %' : done + ' of ' + n} so far. You can close this window: the upload carries on in the corner, and what is finished is already saved as a private draft.`
+    : failed ? 'See Files for what went wrong. It stays private until every file has arrived, or the missing ones are taken out.' : 'Everything is on your site.';
+  if (el.pill) { upV(el.pill.firstChild, p * 100); el.pill.classList.toggle('done', U.finished);
+    el.pill.lastChild.textContent = U.finished ? (failed ? `${failed} not uploaded` : `Uploaded ${one ? '1 file' : n + ' of ' + n}`) : one ? `Uploading ${Math.floor(p * 100)} %` : `Uploading ${Math.min(n, done + 1)} of ${n}`; }
+}
+
+/* files: [{ file, path }] that were dropped; nothing when Add music was clicked (the type is asked first) */
+function upOpen(files) {
+  if (!S.site?.admin) return;
+  if (UP) { if (UP.min) upRestore(); if (files?.length) upAdd(files); return; }
+  const U = UP = { kind: 'release', chosen: false, guessed: false, files: [], step: files?.length ? 2 : 1, finished: false, min: false, adding: 0, n: 0, gen: 0, keep: !!store.get('up-keep', false),
+    vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', pl: null, cover: null, el: {}, myc: null, q: null, test: null, used: null, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0 };
+  /* the self-test, before anyone picks a file: this browser must make exactly the right bytes. Both FLAC and
+     MP3 must pass (ok), or it can't upload. (A site's own build of LAME counts if it works: ok says so, own doesn't decide.) */
+  U.ready = upLoad().then(async E => { U.E = E; U.test = await E.selfTest(); if (U.test.ok) U.q = new E.Queue(); return U.test.ok; })
+    .catch(e => { U.test = { ok: false, mp3: false, flac: false, error: e.message }; return false; }).finally(() => { if (UP === U) upDraw(); });
+  api('admin/all').then(d => { U.used = d.storage_bytes || 0; if (UP === U) upPaint(true); }).catch(() => {});
+  upBuild();
+  if (files?.length) upAdd(files);
+}
+function upMin() {
+  const U = UP; if (!U) return;
+  if (!upBusy(U)) return upClose();
+  U.min = true; U.el.shade.hidden = true; document.documentElement.classList.remove('up-open');
+  U.el.pill?.remove();
+  document.body.append(U.el.pill = h('button.up-pill', { type: 'button', onclick: upRestore, 'aria-label': 'Show the upload' }, h('span.up-ring'), h('span')));
+  upPaint();
+}
+function upRestore() { const U = UP; if (!U) return; U.min = false; U.el.pill?.remove(); U.el.pill = null; U.el.shade.hidden = false; document.documentElement.classList.add('up-open'); upPaint(true); }
+function upAskClose() { if (UP && upBusy(UP)) { upMin(); toast('Still uploading. It carries on down here.'); } else upClose(); }
+function upClose() {
+  const U = UP; if (!U) return;
+  UP = null; UP_INK = null; clearInterval(U.tick); U.myc?.remove(); U.el.shade.remove(); U.el.pill?.remove(); document.documentElement.classList.remove('up-open');
+  for (const f of U.files) if (f.url) URL.revokeObjectURL(f.url);
+  if (!U.pl && !U.plP) return;
+  if (U.files.some(f => f.id)) upOrder(U, true);
+  /* nothing arrived: no empty draft is left behind */
+  U.saves.then(() => U.plP).then(async () => { if (!U.files.some(f => f.id)) await api('admin/playlist/' + U.pl.id, undefined, 'DELETE'); await loadSite(); upFresh(U); }).catch(() => {});
+}
+
+/* files dragged over an admin page: one large target. Pictures alone are not for this (the covers have their own place). */
+let upDragN = 0;
+const upDrags = e => {
+  if (!S.site?.admin || !(UP || location.pathname.startsWith('/admin')) || ![...(e.dataTransfer?.types || [])].includes('Files')) return false;
+  const items = [...(e.dataTransfer.items || [])];
+  return !(items.length && items.every(i => /^image\//.test(i.type)));
+};
+const upDropHide = () => { upDragN = 0; $('.up-drop')?.remove(); };
+async function upDropped(dt) {   // everything in what was dropped, folders too; a folder is read in batches of 100, until it is empty
+  const plain = [...dt.files].map(file => ({ file, path: file.name })), entries = [...(dt.items || [])].map(i => i.webkitGetAsEntry?.()).filter(Boolean), out = [];
+  if (!entries.length) return plain;
+  const walk = async (en, base) => {
+    if (en.isFile) { const file = await new Promise((ok, no) => en.file(ok, no)).catch(() => null); if (file) out.push({ file, path: base + en.name }); return; }
+    const rd = en.createReader();
+    for (;;) { const part = await new Promise((ok, no) => rd.readEntries(ok, no)).catch(() => []); if (!part.length) break; for (const x of part) await walk(x, base + en.name + '/'); }
+  };
+  for (const en of entries) await walk(en, '').catch(() => {});
+  return out.length ? out : plain;   // a browser that won't open the entries still gave the files themselves
+}
+addEventListener('dragenter', e => { if (!upDrags(e)) return; e.preventDefault(); upDragN++;
+  if (!$('.up-drop')) document.body.append(h('div.up-drop', h('div.up-drop-in', I('down'), h('b', 'Drop to add music'), h('span', 'WAV, AIFF, FLAC or MP3. Folders too.')))); });
+addEventListener('dragover', e => { if (upDrags(e)) e.preventDefault(); });
+addEventListener('dragleave', e => { if (upDrags(e) && --upDragN <= 0) upDropHide(); });
+addEventListener('drop', async e => {
+  if (!upDrags(e)) return upDropHide();
+  upDropHide();
+  if (e.target.closest?.('.drop:not(.up-pick)')) return;   // another drop zone on the page took it
+  e.preventDefault();
+  const files = await upDropped(e.dataTransfer);
+  if (!files.some(x => UP_AUDIO.test(x.file.name))) return toast('No music in there. The upload takes WAV, AIFF, FLAC and MP3.');
+  upOpen(files);
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && UP && !UP.min && $('#modal').hidden && !DD) { if ($('.up-drop')) upDropHide(); else if (!UP.el.stop.hidden) upStopAsk(false); else upAskClose(); } });
+addEventListener('resize', () => { if (UP) upPaint(true); });
+addEventListener('beforeunload', e => { if (UP && upBusy(UP)) { e.preventDefault(); e.returnValue = ''; } });   // leaving the site asks first
+new MutationObserver(() => { UP_INK = null; if (UP) upPaint(true); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
