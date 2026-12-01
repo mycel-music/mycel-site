@@ -7,11 +7,13 @@ people, for the playlist and for a stream of its first track. Every answer is co
 It makes its own private links, a team member with and without access and a superfan, and removes them afterwards.
 Then it checks whose name a play, a chat message and a vote get: a signed-in team member must never
 become the person a remembered link was made for. Its test plays stay in the local database.
+The upload routes may only be used by the owner's own browser: their session and X-Site: 1, never a key.
+Set SITE to test another local address, and TOKEN to its ADMIN_TOKEN to check that the key alone is refused too.
 Needs mail to be off (local), because sign-in links are then returned instead of mailed.
 """
-import json, secrets, sys, time, urllib.request, urllib.parse
+import json, os, secrets, sys, time, urllib.request, urllib.parse
 
-B = 'http://localhost:8787'
+B = os.environ.get('SITE', 'http://localhost:8787')
 SLUG = sys.argv[1] if len(sys.argv) > 1 else 'first-release'
 ADM = sys.argv[2] if len(sys.argv) > 2 else 'localtestsession01'
 
@@ -83,6 +85,38 @@ def names(pid, tid, guest, team, fan):
     return bad
 
 
+def uploads(people):
+    """Uploading: every route refuses everyone but the owner's browser. Returns how many answers were wrong."""
+    key = 'audio/access-test.mp3'
+    routes = [('GET', 'known', None), ('PUT', f'put?key={key}', {'x': 1}), ('POST', f'mpu/create?key={key}', {}), ('PUT', f'mpu/part?key={key}&uploadId=x&n=1', {'x': 1}),
+              ('POST', f'mpu/complete?key={key}&uploadId=x', {'parts': []}), ('POST', f'mpu/abort?key={key}&uploadId=x', {}), ('POST', 'track', {'id': 'access-test'})]
+    tries = [(name, ck, {}) for name, ck in people]
+    tries += [('owner, no X-Site', ADM, {'X-Site': ''}),
+              ('owner, from another site', ADM, {'Sec-Fetch-Site': 'cross-site'}), ('owner, from a sister site', ADM, {'Sec-Fetch-Site': 'same-site'}),
+              ('owner, typed in directly', ADM, {'Sec-Fetch-Site': 'none'}), ('owner, with a key', ADM, {'Authorization': 'Bearer nonsense'}),
+              ('an old or made-up session', 'nosuchsession', {})]
+    if os.environ.get('TOKEN'):
+        tries += [('the right key, no session', None, {'Authorization': 'Bearer ' + os.environ['TOKEN']}), ('the right key and the owner', ADM, {'Authorization': 'Bearer ' + os.environ['TOKEN']})]
+    bad = 0
+    print('\nuploading')
+    for name, ck, headers in tries:
+        got = [call('/api/admin/upload/' + path, body, ck, method, headers)[0] for method, path, body in routes]
+        fine = all(g in (401, 403) for g in got)
+        bad += not fine
+        print(f"  {'ok  ' if fine else 'FAIL'} {name:29} {got}")
+    big = 10 * 1024 * 1024 + 1
+    for name, want, path, method, body in (('owner', 200, 'known', 'GET', None), ('owner, a brand file', 400, 'put?key=brand/og.png', 'PUT', {'x': 1}), ('owner, a cover in parts', 400, 'mpu/create?key=covers/abcdef.jpg', 'POST', {}),
+                                           ('owner, another path', 400, 'put?key=originals/../x.wav', 'PUT', {'x': 1}), ('owner, too large', 413, 'put?key=' + key, 'PUT', 'x' * big),
+                                           ('owner, part 0', 400, f'mpu/part?key={key}&uploadId=x&n=0', 'PUT', {'x': 1}), ('owner, nothing uploaded', 409, 'track', 'POST', {'id': 'access-test'})):
+        got = call('/api/admin/upload/' + path, body, ADM, method)[0]
+        bad += got != want
+        print(f"  {'ok  ' if got == want else 'FAIL'} {name:29} {got}")
+    got = [call('/api/tool/' + path, body, ADM, method)[0] for method, path, body in routes]
+    bad += any(g != 401 for g in got)
+    print(f"  {'ok  ' if all(g == 401 for g in got) else 'FAIL'} {'tool routes, owner session':29} {got}")
+    return bad
+
+
 def main():
     code, p, _ = call('/api/p/' + SLUG, ck=ADM)
     assert code == 200 and p.get('tracks'), 'admin cannot open the playlist: is the dev server running and the admin session valid?'
@@ -130,6 +164,7 @@ def main():
                 bad += not fine
                 print(f"  {'ok  ' if fine else 'FAIL'} {name:17} tracks {'yes' if tracks else 'no ':3}  stream {c2}  stream without playlist {c3}  team chat {'yes' if chat else 'no'}")
         bad += names(pid, tid, good, {'team, has access': (team_in, 'team-in'), 'team, no access': (team_out, 'team-out')}, fan)
+        bad += uploads([('visitor', None), ('superfan', fan), ('team, has access', team_in), ('team, no access', team_out)])
         for path in ('/api/admin/shop', '/api/admin/all', '/api/admin/backup', '/api/admin/subscribers.csv', '/api/team/home'):
             for name, ck in (('visitor', None), ('superfan', fan), ('team, no access', team_out)):
                 c = call(path, ck=ck)[0]

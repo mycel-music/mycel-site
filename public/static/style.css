@@ -493,7 +493,7 @@ details summary::-webkit-details-marker { display: none; }
 .ext-h button .i { font-size: var(--fs-text); }
 .grip .i { font-size: var(--fs-body); }
 
-/* footer links, consent note, legal page */
+/* footer links, consent note, legal page, third-party notices */
 .foot-l { display: flex; gap: var(--sp-4); flex-wrap: wrap; }
 .consent { font-size: var(--fs-meta); color: var(--mut); margin: -2px 0 var(--sp-4); }
 .consent a, .prose a { text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
@@ -503,6 +503,10 @@ details summary::-webkit-details-marker { display: none; }
 .prose p, .prose ul { margin: 0 0 var(--sp-3); }
 .prose ul { padding-left: 1.1em; }
 .prose li { margin-bottom: var(--sp-2); }
+/* third-party.html: licence texts as they are, long lines wrapped */
+.prose code { overflow-wrap: anywhere; }
+.tp-top { padding-top: var(--sp-6); }
+.tp-text { margin: 0 0 var(--sp-4); padding: var(--sp-4); background: var(--sunk); border-radius: var(--r-m); font: var(--fs-meta)/var(--lh-text) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* mailing list + bot check */
 .sub .inline input { flex: 1; min-width: 200px; }

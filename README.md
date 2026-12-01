@@ -8,6 +8,9 @@ file.
 Licence: [AGPL-3.0](LICENSE). Running your own copy is unaffected; if you run it as a service for others, share your
 changes.
 
+The upload in the browser uses LAME, FLAC and other people's software, each with its own licence. Credits and all licence
+texts are in the [third-party notices](public/third-party.html), which every site shows at `/third-party`.
+
 Rules for changing the code are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it fits together

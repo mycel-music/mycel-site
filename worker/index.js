@@ -1860,7 +1860,7 @@ async function admTrack(c, tid) {
    again — until you click "Allow again" in Admin → Removed. */
 async function admTrackDel(c, tid) {
   const t = await c.first('SELECT title, artist, path, fingerprint FROM tracks WHERE id=?', tid);
-  await c.env.BUCKET.delete([`audio/${tid}.flac`, `audio/${tid}.mp3`]);
+  await c.env.BUCKET.delete([`audio/${tid}.flac`, `audio/${tid}.mp3`, ...originalKeys(tid)]);
   const st = [c.st('DELETE FROM playlist_tracks WHERE track_id=?', tid), c.st('DELETE FROM tracks WHERE id=?', tid),
     c.st('DELETE FROM votes WHERE track_id=?', tid), c.st('DELETE FROM listens WHERE track_id=?', tid)];
   if (t) st.push(c.st('INSERT INTO removed(fingerprint, path, title, reason, removed) VALUES(?,?,?,?,?)', t.fingerprint || '', t.path || '',
@@ -2242,6 +2242,77 @@ async function toolTrack(c) {
   st.push(...await addToPlaylist(c, b, id, t));
   await c.batch(st);
   return json({ id, created: true });
+}
+
+/* ---------------------------------------------------------------- handlers: upload in the browser (static/upload.js)
+   The same steps as the sync tool, but for the signed-in owner's browser. The tool's key is never in the page, so these
+   have their own addresses and checks: the owner's session and X-Site: 1 (for reading too), and never a key. */
+const UP_PART = 10 * 1024 * 1024;   // the engine's part size, and the most one request may carry
+const ORIG_KEY = /^originals\/[\w-]{4,40}\.(wav|aiff)$/;
+const UP_TYPES = { flac: 'audio/flac', mp3: 'audio/mpeg', wav: 'audio/wav', aiff: 'audio/aiff', jpg: 'image/jpeg' };
+const originalKeys = id => ['wav', 'aiff'].map(x => `originals/${id}.${x}`);
+const fromBrowser = fn => (c, ...a) => {
+  const h = c.req.headers, site = h.get('sec-fetch-site');   // browsers set this themselves, a page cannot change it
+  if (h.get('authorization') || h.get('x-site') !== '1' || (site && site !== 'same-origin')) throw new Err(403, 'forbidden');
+  return fn(c, ...a);
+};
+function upKey(c, cover) {
+  const key = c.q.get('key') || '';
+  if (!AUDIO_KEY.test(key) && !ORIG_KEY.test(key) && !(cover && /^covers\/[\w-]{6,40}(_s)?\.jpg$/.test(key))) throw new Err(400, 'bad key');
+  return key;
+}
+function upLength(c) {
+  const n = +c.req.headers.get('content-length');
+  if (!(n > 0)) throw new Err(411, 'length required');
+  if (n > UP_PART) throw new Err(413, 'too large');
+}
+const upMeta = (c, key) => ({ httpMetadata: { contentType: UP_TYPES[key.split('.').pop()] }, customMetadata: { up: String(c.q.get('up') || '').slice(0, 40) } });
+
+async function upPut(c) {
+  const key = upKey(c, true);
+  upLength(c);
+  await c.env.BUCKET.put(key, c.req.body, upMeta(c, key));
+  return json({ ok: true });
+}
+
+/* An upload R2 no longer knows (finished, aborted or older than a week) answers 410: the browser starts that file again. */
+async function upMpu(c, step) {
+  const key = upKey(c);
+  if (step === 'create') return json({ uploadId: (await c.env.BUCKET.createMultipartUpload(key, upMeta(c, key))).uploadId });
+  const id = c.q.get('uploadId'), n = +c.q.get('n'), up = c.q.get('up');
+  if (!id) throw new Err(400, 'bad upload');
+  if (step === 'part') {
+    upLength(c);
+    if (!(Number.isInteger(n) && n > 0 && n <= 10000)) throw new Err(400, 'bad part');
+  }
+  const u = c.env.BUCKET.resumeMultipartUpload(key, id);
+  try {
+    if (step === 'part') return json(await u.uploadPart(n, c.req.body));
+    if (step === 'abort') await u.abort();
+    else await u.complete((await c.body()).parts || []);
+  } catch (e) {
+    if (e instanceof Err || !/10024|does not exist|NoSuchUpload/i.test(String(e && e.message))) throw e;
+    if (step === 'abort') return json({ ok: true });
+    // the answer to an earlier "complete" may have been lost: it is done if the stored file carries this upload's mark
+    const have = step === 'complete' && up && await c.env.BUCKET.head(key);
+    if (!have || have.customMetadata?.up !== up) throw new Err(410, 'This upload has expired.');
+  }
+  return json({ ok: true });
+}
+
+/* registers like the sync tool, after checking that what is stored is what the browser made; files of an older version that
+   this one does not replace (a FLAC when the new file is an MP3, an earlier original) would no longer match, so they go */
+async function upTrack(c) {
+  const b = await c.body(), id = /^[\w-]{4,40}$/.test(b.id || '') ? b.id : null;
+  if (!id) throw new Err(400, 'bad id');
+  const orig = b.original && originalKeys(id).find(k => k.endsWith('.' + b.original.ext));
+  if (b.original && !orig) throw new Err(400, 'bad original');
+  const want = [[`audio/${id}.mp3`, b.mp3_size], ...(b.flac_size ? [[`audio/${id}.flac`, b.flac_size]] : []), ...(orig ? [[orig, b.original.size]] : [])];
+  const have = await Promise.all(want.map(([k]) => c.env.BUCKET.head(k)));
+  if (want.some(([, size], i) => !have[i] || have[i].size !== size)) throw new Err(409, 'A file is missing or not complete.');
+  const keep = new Set(want.map(([k]) => k));
+  await c.env.BUCKET.delete([`audio/${id}.flac`, ...originalKeys(id)].filter(k => !keep.has(k)));
+  return toolTrack(c);
 }
 
 /* ---------------------------------------------------------------- the page shell, with search and link-preview tags
@@ -2652,6 +2723,11 @@ const ROUTES = [
   R('POST', '/api/tool/mpu/(create|complete|abort)', toolMpu, true),
   R('PUT', '/api/tool/mpu/(part)', toolMpu, true),
   R('POST', '/api/tool/track', toolTrack, true),
+  R('GET', '/api/admin/upload/known', fromBrowser(toolKnown), true),
+  R('PUT', '/api/admin/upload/put', fromBrowser(upPut), true),
+  R('POST', '/api/admin/upload/mpu/(create|complete|abort)', fromBrowser(upMpu), true),
+  R('PUT', '/api/admin/upload/mpu/(part)', fromBrowser(upMpu), true),
+  R('POST', '/api/admin/upload/track', fromBrowser(upTrack), true),
 ];
 
 export default {

@@ -67,5 +67,16 @@ in every change.
   `public/static/*` in place of the live ones.
 - After a change to what a page shows, scan every page (admin tabs too, signed in and out) for text nodes that read
   `false`, `null`, `undefined` or `NaN`.
+- **Before every change to the upload engine** (`static/upload*.js`, `static/vendor/`, the `/api/admin/upload/` routes), run
+  `node tools/upload_test/pcm.mjs` and `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/run.mjs`. The
+  second one compares each browser with `tools/mycel.py` and breaks the connection on purpose. The libraries in
+  `static/vendor/` keep exactly their versions: another one changes the bytes, the self-test fails, and it has to be
+  tested again, also on a real iPhone.
+- **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
+  always go with `static/vendor/`: never send those files without them. After a change to any of them, run
+  `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;
+  after a change there, `make.py` packs it again (it needs the checkouts named in it), and the script in the new
+  download must still build exactly our `mp3.wasm`. Never add anything that stops people from using their own
+  `mp3.wasm`: the self-test checks the MP3 of another build instead of its bytes.
 - Touch gestures: replay them with `PointerEvent`s of `pointerType: 'touch'`, then check the element's size and
   position after letting go.
