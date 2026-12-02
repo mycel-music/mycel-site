@@ -199,6 +199,7 @@ const ICON = {
   close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="1.7"/>',
   grip: '<path d="M5 8h14M5 12h14M5 16h14" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 17.5h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
   note: '<path d="M5 5.5h14v10h-8.5L6.5 19v-3.5H5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 10.5h6" stroke="currentColor" stroke-width="1.6"/>',
 };
 const I = name => h('span.i', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${ICON[name]}</svg>` });
@@ -579,8 +580,10 @@ function shell() {
   const sw = h('div.theme', { role: 'group', 'aria-label': 'Colour theme' },
     [['light', SUN, 'Light'], ['dark', MOON, 'Dark']].map(([t, icon, label]) =>
       h('button', { type: 'button', 'data-t': t, title: label, 'aria-label': label, 'aria-pressed': String(theme() === t), innerHTML: icon, onclick: () => setTheme(t) })));
-  /* Back: in the header beside the name; once the header has scrolled away it floats top left (see the scroll listener) */
-  const back = !home && h('span.back-w', h('button.back', { type: 'button', 'aria-label': 'Back', title: 'Back', onclick: () => history.state?.n ? history.back() : go('/'),
+  /* Back: in the header beside the name; once the header has scrolled away it floats top left (see the scroll listener).
+     The only back button: an admin page opened directly goes back to the list of admin pages. */
+  const up = /^\/admin\/./.test(location.pathname) ? '/admin' : '/';
+  const back = !home && h('span.back-w', h('button.back', { type: 'button', 'aria-label': 'Back', title: 'Back', onclick: () => history.state?.n ? history.back() : go(up),
     innerHTML: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 3.2L5 8l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' }));
   $('#top').replaceChildren(h('div.wrap.hd',
     h('div.brand-w', back, h('a.brand', { href: '/' }, h('b', st.artist), h('small', st.tagline))),
@@ -1507,47 +1510,100 @@ function sortable(list, done, row = '.row') {   // row: what one line of the lis
   list.addEventListener('pointerup', end); list.addEventListener('pointercancel', end); list.addEventListener('lostpointercapture', end);
 }
 
-/* Covers: the browser makes a 1400px and a 480px JPEG and stores both, then links them. */
-async function jpeg(file, max) {
-  const bmp = await createImageBitmap(file).catch(() => { throw new Error('Can’t read this image here — use JPG, PNG or WebP (not TIFF)'); });
-  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const c = h('canvas', { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
-  const g = c.getContext('2d');
-  g.drawImage(bmp, 0, 0, c.width, c.height);
-  // JPEG has no transparency (see-through parts would turn black). For a logo on a transparent background, put it on
-  // paper: light paper under a dark logo, dark under a light one, so it reads in both site themes.
-  const px = g.getImageData(0, 0, c.width, c.height).data;
-  let clear = 0, lum = 0, solid = 0;
-  for (let i = 0; i < px.length; i += 16) {
-    if (px[i + 3] < 250) clear++;
-    if (px[i + 3] > 128) { solid++; lum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]; }
+/* Covers: the browser makes a 1400px and a 480px JPEG and stores both, then links them. On a phone that is converting
+   music at the same time, memory is short (iPhone, 2 Dec 2026: "Uploading image", then nothing). So the picture is read
+   once for both sizes, every canvas and the decoded picture are let go at once (Safari counts them until they are
+   collected), and each step has a time limit: it ends in a message and "Try again", never in silence. */
+const IMG_MEM = 'Not enough free memory for the picture right now. Try again, or choose a smaller picture.';
+const IMG_NET = 'The picture could not be sent: the connection is slow or lost. Try again.';
+const inTime = (p, ms, msg) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(msg)), ms); })]).finally(() => clearTimeout(t)); };
+const canvasFree = c => { if (c) c.width = c.height = 0; };
+async function readImage(file) {
+  if (!file) throw new Error('No picture was chosen.');
+  try { return await inTime(createImageBitmap(file), 20000, IMG_MEM); }
+  catch (e) {
+    if (e.message === IMG_MEM) throw e;
+    const u = URL.createObjectURL(file), img = new Image();   // some pictures only an <img> can read
+    img.src = u;
+    try { await inTime(img.decode(), 20000, IMG_MEM); return img; }
+    catch (e2) { throw e2.message === IMG_MEM ? e2 : new Error('Can’t read this image here — use JPG, PNG or WebP (not TIFF)'); }
+    finally { URL.revokeObjectURL(u); }
   }
-  if (clear > px.length / 16 * 0.02) {
+}
+async function canvasJpeg(c, q) {
+  const b = await inTime(new Promise(r => c.toBlob(r, 'image/jpeg', q)), 20000, IMG_MEM);
+  if (!b) throw new Error(IMG_MEM);
+  return b;
+}
+async function jpegOf(src, max) {   // src: a picture already read
+  const k = Math.min(1, max / Math.max(src.width, src.height));
+  const c = h('canvas', { width: Math.max(1, Math.round(src.width * k)), height: Math.max(1, Math.round(src.height * k)) });
+  let out = null;
+  try {
+    const g = c.getContext('2d');
+    if (!g) throw new Error(IMG_MEM);
+    g.drawImage(src, 0, 0, c.width, c.height);
+    // JPEG has no transparency (see-through parts would turn black). For a logo on a transparent background, put it on
+    // paper: light paper under a dark logo, dark under a light one, so it reads in both site themes.
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    let clear = 0, lum = 0, solid = 0;
+    for (let i = 0; i < px.length; i += 16) {
+      if (px[i + 3] < 250) clear++;
+      if (px[i + 3] > 128) { solid++; lum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]; }
+    }
+    if (clear <= px.length / 16 * 0.02) return await canvasJpeg(c, 0.88);
     const side = Math.min(max, Math.round(Math.max(c.width, c.height) * 1.3));   // square, with a margin round the logo
-    const out = h('canvas', { width: side, height: side }), o = out.getContext('2d');
+    out = h('canvas', { width: side, height: side });
+    const o = out.getContext('2d');
+    if (!o) throw new Error(IMG_MEM);
     o.fillStyle = solid && lum / solid > 140 ? '#121311' : '#e9e8e0';   // the site's dark / light background
     o.fillRect(0, 0, side, side);
     const f = side / 1.3 / Math.max(c.width, c.height), w = c.width * f, hh = c.height * f;
     o.drawImage(c, (side - w) / 2, (side - hh) / 2, w, hh);
-    return new Promise(r => out.toBlob(r, 'image/jpeg', 0.9));
-  }
-  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
+    return await canvasJpeg(out, 0.9);
+  } finally { canvasFree(c); canvasFree(out); }
 }
-async function uploadCover(kind, id, file) {
-  const name = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'[b & 63]).join('');
-  for (const [suffix, px] of [['', 1400], ['_s', 480]]) {
-    const r = await fetch(`/api/admin/img/${name}${suffix}.jpg`, { method: 'PUT', headers: { 'X-Site': '1' }, body: await jpeg(file, px) });
+async function jpeg(file, max) { const src = await readImage(file); try { return await jpegOf(src, max); } finally { src.close?.(); } }
+/* one PUT of a picture: a time limit, and one more try after a lost connection */
+async function putImage(url, body) {
+  for (let tries = 0; ; tries++) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 90000);
+    let r;
+    try { r = await fetch(url, { method: 'PUT', headers: { 'X-Site': '1' }, body, signal: ac.signal }); }
+    catch { if (tries) throw new Error(IMG_NET); await new Promise(ok => setTimeout(ok, 1500)); continue; }
+    finally { clearTimeout(t); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Upload failed');
+    return;
   }
+}
+async function uploadCover(kind, id, file, say) {
+  const name = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'[b & 63]).join('');
+  say?.('Preparing the picture…');
+  const src = await readImage(file);
+  let big, small;
+  try { big = await jpegOf(src, 1400); small = await jpegOf(src, 480); } finally { src.close?.(); }
+  say?.('Sending the picture…');
+  await putImage(`/api/admin/img/${name}.jpg`, big);
+  await putImage(`/api/admin/img/${name}_s.jpg`, small);
   return (await api('admin/cover', { kind, id, name })).cover;
 }
-function pickImage(url, after) {
+/* Choose a picture and make it the cover. o.say(text, retry) shows how it goes (default: a toast, with "Try again" after
+   a failure); o.wait is a promise to wait for first; o.busy(true|false) while it runs. */
+function pickImage(url, after, o = {}) {
   const [kind, id] = url.split('/').slice(-2);
-  const i = h('input', { type: 'file', accept: 'image/*' });
-  i.onchange = async () => {
-    toast('Uploading image…');
-    try { after(await uploadCover(kind, id, i.files[0])); } catch (e) { toast(e.message); }
+  const say = o.say || ((t, retry) => toast(t, retry && { label: 'Try again', run: retry }));
+  document.querySelector('input[data-pick]')?.remove();
+  // on the page until a picture is chosen: Safari can lose the choice of an input that is on no page
+  const i = h('input', { type: 'file', accept: 'image/*', hidden: true, 'data-pick': '' });
+  const send = async file => {
+    o.busy?.(true);
+    try { await o.wait; after(await uploadCover(kind, id, file, t => say(t))); }
+    catch (e) { say(e.message || 'Upload failed', () => send(file)); }
+    finally { o.busy?.(false); }
   };
+  i.addEventListener('cancel', () => i.remove());
+  i.onchange = () => { const f = i.files[0]; i.remove(); if (f) send(f); };
+  document.body.append(i);
   i.click();
 }
 /* Bulk covers: drop many images, each is matched to a release by its file name (cat. no., title or page name); check, then upload. */
@@ -3902,7 +3958,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
   const oldTop = $('.adm-nav')?.scrollTop || 0;   // the sidebar is redrawn: keep it where it was
   if (quiet && (location.pathname !== at || app.querySelector('[data-typed], [aria-invalid]'))) return;   // moved on, or text there that is not saved yet
   document.title = `${bare ? 'Admin' : pg.t} – ${S.site.settings.artist}`;
-  app.replaceChildren(h('div.wrap.adm' + (bare ? '.adm-bare' : ''), nav, h('div.adm-pg', h('a.adm-back', { href: '/admin' }, admIc('back'), 'All settings'), head, body)));
+  app.replaceChildren(h('div.wrap.adm' + (bare ? '.adm-bare' : ''), nav, h('div.adm-pg', head, body)));
   if (S.admFind) filter();
   nav.scrollTop = oldTop;
   const on = nav.querySelector('.adm-item.on');
@@ -4371,11 +4427,21 @@ function upOrder(U, now) {
 }
 /* the release's cover: one you chose, else the first picture in the tags, else a picture that came with the files */
 function upCover(U) {
-  if (U.cover || U.covering || !U.pl) return;
+  if (U.cover || U.covering || U.cvOwn || !U.pl) return;
   const blob = U.files.find(f => f.pic)?.pic || U.pic;
   if (!blob) return;
   U.covering = true;
-  uploadCover('playlist', U.pl.id, blob).then(c => { U.pl.cover = c; U.cover = cover(c, true); if (UP === U) { if (U.el.cvMsg) U.el.cvMsg.textContent = 'Found in your files.'; upDraw(); } }).catch(() => {}).finally(() => { U.covering = false; });
+  U.cvFiles = uploadCover('playlist', U.pl.id, blob).then(c => { if (U.cvOwn) return; U.pl.cover = c; U.cover = cover(c, true); if (UP === U) { if (U.el.cvMsg) U.el.cvMsg.textContent = 'Found in your files.'; upDraw(); } }).catch(() => {}).finally(() => { U.covering = false; });
+}
+/* your own picture: it waits for one from your files that is still on its way, so yours is linked last */
+function upCoverPick(U) {
+  const show = (t, retry) => { U.cvText = t; const m = U.el.cvMsg; if (m) m.replaceChildren(t, ...(retry ? [' ', h('button.up-link', { type: 'button', onclick: retry }, 'Try again')] : [])); };
+  pickImage('/api/admin/cover/playlist/' + U.pl.id, c => {
+    U.pl.cover = c; U.cover = cover(c, true);
+    if (UP !== U) return toast('Cover saved');
+    for (const i of U.el.pop.querySelectorAll('.up-cv')) i.src = U.cover;
+    show('Your own picture.');
+  }, { say: show, wait: U.cvFiles, busy: on => { U.cvOwn = true; U.cvBusy = on; if (U.el.cvBtn) U.el.cvBtn.disabled = on; } });
 }
 /* has everything arrived? Then the order is saved, who can hear it is applied, and the site's lists are read again */
 function upEnd(U) {
@@ -4529,7 +4595,7 @@ function upPaneType(U) {
       parts.map(([head, ...lines]) => h('span.up-why', h('span.t-cap', head), lines.map(x => h('span' + (lines.length > 1 ? '.up-li' : ''), x))))))));
 }
 function upPaneFiles(U) {
-  const el = U.el, n = U.files.length, empty = !n, cant = U.test && !U.test.ok, folders = 'webkitdirectory' in HTMLInputElement.prototype && !matchMedia('(pointer: coarse)').matches;
+  const el = U.el, n = U.files.length, empty = !n, cant = U.test && !U.test.ok, touch = matchMedia('(pointer: coarse)').matches, folders = 'webkitdirectory' in HTMLInputElement.prototype && !touch;   // touch: a phone or tablet, as the upload engine decides it
   el.list = h('div.up-list', U.files.map((f, i) => upRow(U, f, i)));
   el.sumC = h('span.up-opt-n'); el.sumK = h('span.up-opt-n');
   el.costLine = h('p.r2-cost', { hidden: true });
@@ -4552,7 +4618,9 @@ function upPaneFiles(U) {
         keep('no', 'Compact', 'FLAC + MP3 320. FLAC is lossless: nothing you can hear or measure is lost.', el.sumC),
         keep('yes', 'Keep my originals', 'Your WAV or AIFF files exactly as they are, plus FLAC + MP3 320. Takes about 2.2 times the space.', el.sumK)),
       h('p.msg', 'Counts for files that are not finished yet.')),
-    !empty && el.meter);
+    !empty && el.meter,
+    touch && !cant && h('div.up-phone', I('phone'), h('p', h('b', 'On a phone or tablet'),
+      ' Keep this page open: the upload pauses while you are in another app or the screen is locked, and goes on when you come back. A long file takes a moment to appear after you pick it. Handy for short tracks and voice notes; for releases and long mixes, a computer is smoother.')));
 }
 function upPaneDetails(U) {
   const mix = U.kind === 'mix', loose = U.kind === 'loose', el = U.el, saved = {};
@@ -4600,8 +4668,8 @@ function upPaneDetails(U) {
     h('div.two', fld(loose ? 'Playlist name' : 'Title', 'title'), fld('Artist', 'artist')),
     !loose && h('div.three', date, fld(mix ? 'Recorded at, or label' : 'Label', 'label'), fld('Catalogue number', 'catno', { ph: 'optional' })), date && date.note,
     !loose && h('div.up-coverrow', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 72, height: 72 }),
-      h('div', h('button.btn.sm', { type: 'button', disabled: !U.pl, onclick: () => pickImage('/api/admin/cover/playlist/' + U.pl.id, c => { U.pl.cover = c; U.cover = cover(c, true); for (const i of el.pop.querySelectorAll('.up-cv')) i.src = U.cover; el.cvMsg.textContent = 'Your own picture.'; toast('Cover saved'); }) }, 'Change cover'),
-        el.cvMsg = h('small.msg', U.cover ? 'Found in your files.' : U.pl ? 'No picture found in your files.' : 'Add your files first.'))),
+      h('div', el.cvBtn = h('button.btn.sm', { type: 'button', disabled: !U.pl || U.cvBusy, onclick: () => upCoverPick(U) }, 'Change cover'),
+        el.cvMsg = h('small.msg', U.cvText || (U.cover ? 'Found in your files.' : U.pl ? 'No picture found in your files.' : 'Add your files first.')))),
     mix ? [fld('Tracklist', 'tracklist', { area: true, rows: 6, ph: '00:00 Artist – Title\n06:40 Artist – Title' }), h('p.msg', 'A time at the start of a line becomes a chapter.')]
       : [h('h4.t-cap.up-trks-h', 'Tracks'), el.trks, !U.files.length && h('p.msg', 'Your files appear here.')],
     fld('Notes', 'notes', { area: true, rows: 2 }));
@@ -4707,11 +4775,11 @@ function upPaneDone(U) {
 function upBuild() {   // the popup's frame, once
   const U = UP, el = U.el;
   el.steps = h('nav.up-steps', { 'aria-label': 'Steps' }, UP_STEPS.map((s, i) => h('button.up-step', { type: 'button', disabled: !!U.into && i === 0, onclick: () => upStep(i + 1) }, h('span.up-step-n', String(i + 1)), h('span.up-step-t', s))));
-  el.count = h('b'); el.rest = h('span'); el.bar = h('i');
+  el.count = h('b'); el.rest = h('span'); el.rate = h('span.up-rate'); el.bar = h('i');
   el.stopB = h('button.up-link.up-stop-b', { type: 'button', hidden: true, onclick: () => upStopAsk(true) }, 'Stop the upload');
   el.stop = h('div.up-stop', { hidden: true, role: 'group', 'aria-label': 'Stop the upload' });
   el.costT = h('span');
-  el.top = h('div.up-top', { hidden: true }, h('div.up-lrow', h('p.up-line', { role: 'status' }, el.count, el.rest), el.stopB), h('div.up-bar', el.bar));
+  el.top = h('div.up-top', { hidden: true }, h('div.up-lrow', h('p.up-line', { role: 'status' }, el.count, el.rest, el.rate), el.stopB), h('div.up-bar', el.bar));
   el.back = h('button.btn', { type: 'button', onclick: () => upStep(U.step - 1) }, 'Back');
   el.fwd = h('button.btn.solid', { type: 'button', onclick: () => U.step === 5 ? upAskClose() : U.step === 3 && U.dateBad != null && el.date?.isConnected ? el.date.focus() : upStep(U.step + 1) });
   el.body = h('div.up-body');
@@ -4805,8 +4873,10 @@ function upPaint(all) {
   U.marks.push([now, sent]); while (U.marks.length > 2 && now - U.marks[0][0] > 10000) U.marks.shift();   // the speed of the last ten seconds
   const span = (now - U.marks[0][0]) / 1000, rate = span > 2 ? Math.max(0, sent - U.marks[0][1]) / span : 0, left = rate ? (tot - sent) / rate / 60 : 0;
   el.count.textContent = !n ? 'Reading your files' : one ? upPct(U) : `${done} of ${n}`;
-  el.rest.textContent = !n ? '' : U.finished ? (failed ? ` · ${failed} not uploaded` : ` · all uploaded · ${upMB(landed)}`) : stuck && !moving ? ' · waiting for the connection'
-    : rate ? ` · ${left >= 1 ? Math.ceil(left) + ' min left' : 'under a minute left'} · ${Math.max(1, Math.round(rate * 60 / 1e6))} MB/min` : conv ? ' · converting' : ' · getting ready';
+  // short, and the same length while it runs: on a phone it stays on one line (it jumped between one and two)
+  el.rest.textContent = !n ? '' : U.finished ? (failed ? ` · ${failed} not uploaded` : ` · all uploaded · ${upMB(landed)}`) : stuck && !moving ? ' · offline, waiting'
+    : rate ? ` · ${Math.max(1, Math.ceil(left))} min left` : conv ? ' · converting' : ' · getting ready';
+  el.rate.textContent = !U.finished && rate && !(stuck && !moving) ? ` · ${Math.max(1, Math.round(rate * 60 / 1e6))} MB/min` : '';
   upShow(U); upGlide(U);
   const busy = upBusy(U);
   if (!busy) el.stop.hidden = true;

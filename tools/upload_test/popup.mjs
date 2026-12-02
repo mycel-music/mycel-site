@@ -34,6 +34,7 @@ const mixFor = Object.fromEntries(engines.map((e, i) => {   // 21.5 minutes, one
   ff('-f', 'lavfi', '-i', `sine=frequency=220:sample_rate=44100:duration=${1290 + i}`, '-ac', '1', '-c:a', 'pcm_s16le', p);
   return [e, { p, sec: 1290 + i }];
 }));
+const ownPic = join(dir, 'own cover.png'); ff('-f', 'lavfi', '-i', 'testsrc2=s=700x500:d=1', '-frames:v', '1', ownPic);   // a cover you choose yourself
 const loose = ['idea.wav', 'sketch b.wav', 'take.wav'].map((n, i) => tone(join(dir, n), 3 + i, 44100, 'pcm_s16le'));
 const six = wav(join(dir, 'six channels.wav'), 16, 48000, 6, Array(6000).fill(1));
 const bigFor = Object.fromEntries(engines.map((e, i) => [e, tone(join(dir, `big ${e}.wav`), 150 + i, 48000, 'pcm_s24le')]));   // needs several parts; one per browser, because the site knows a file it has seen
@@ -100,6 +101,10 @@ try {
       await shot(page, `${tag}-03-files`); await scan(page, 'files, uploading');
       check(await page.locator('.up-row').count() === 6 && /12 · WAV · 24 bit · 48 kHz → FLAC \+ MP3 320/.test(await page.locator('.up-row .up-what small').first().innerText()), 'a row per file, with its length and format', await page.locator('.up-row .up-what small').first().innerText());
       check(/^\d of 6 · /.test(await page.locator('.up-line').innerText()), 'the header line counts the files', await page.locator('.up-line').innerText());
+      { const lr = await page.evaluate(() => { const r = document.querySelector('.up-lrow'), b = r.querySelector('b'); return [r.getBoundingClientRect().height, b.getBoundingClientRect().height]; });
+        check(lr[0] < lr[1] * 1.5, 'the header line stays on one line', lr.map(Math.round).join(' / '));
+        const touch = await page.evaluate(() => matchMedia('(pointer: coarse)').matches), note = page.locator('.up-pane:not([hidden]) .up-phone');
+        check(touch ? /Keep this page open/.test(await note.innerText()) && await note.locator('svg').count() === 1 : !await note.count(), touch ? 'a phone or tablet: a plain note on what to expect' : 'no phone note with a mouse', `touch: ${touch}`); }
 
       /* the link to the notices, during the upload */
       const [tp] = await Promise.all([ctx.waitForEvent('page'), page.locator('.up-legal').click()]);
@@ -111,6 +116,24 @@ try {
 
       /* details and access, while it uploads */
       await page.getByRole('button', { name: 'Next: Details' }).click(); await shot(page, `${tag}-04-details`); await scan(page, 'details');
+      /* your own cover while the files upload (iPhone, 2 Dec 2026: "Uploading image", then nothing). The connection is lost
+         twice: it says so, with Try again, which works. The picture from the files never replaces it later. */
+      let ownCover = null;
+      { const msg = page.locator('.up-pane:not([hidden]) .up-coverrow .msg');
+        await page.waitForFunction(() => UP.cover, null, { timeout: 30000 }).catch(() => {});
+        check(/Found in your files/.test(await msg.innerText()), 'the picture among the files is found', await msg.innerText());
+        let lost = 0; const errsBefore = errs.length;
+        await page.route('**/api/admin/img/*', r => { if (lost < 2) { lost++; return r.abort(); } ownCover ||= new URL(r.request().url()).pathname.split('/').pop().replace(/(_s)?\.jpg$/, ''); return r.continue(); });
+        await choose(page, () => page.getByRole('button', { name: 'Change cover' }).click(), [ownPic]);
+        const again = msg.locator('button', { hasText: 'Try again' });
+        await again.waitFor({ timeout: 30000 }).catch(() => {});
+        check(lost === 2 && /could not be sent/.test(await msg.innerText()) && await again.isVisible(), 'a cover that could not be sent says so, with Try again', `${lost} lost; ${await msg.innerText()}`);
+        await again.click();
+        await page.waitForFunction(() => /Your own picture/.test(UP.el.cvMsg.textContent), null, { timeout: 30000 }).catch(() => {});
+        const now = await page.evaluate(() => [UP.pl.cover, UP.finished, document.querySelector('.up-pane:not([hidden]) .up-cv').src]);
+        check(ownCover && String(now[0]).includes(ownCover) && !now[1] && now[2].includes(ownCover), 'Try again makes it the cover, while the files still upload', JSON.stringify(now));
+        await page.unroute('**/api/admin/img/*');
+        errs.splice(errsBefore, errs.length - errsBefore, ...errs.slice(errsBefore).filter(e => !/Failed to load resource: net::ERR_FAILED/.test(e))); }   // the two lost on purpose
       const t2 = page.getByLabel('Title of track 2'); await t2.fill('Leaf Litter (edit)'); await t2.blur();
       const label = page.locator('.up-pane:not([hidden]) label.f', { hasText: 'Label' }).locator('input'); await label.fill('Bench Records'); await label.blur();
       await page.getByRole('button', { name: 'Next: Access' }).click(); await shot(page, `${tag}-05-access`); await scan(page, 'access');
@@ -147,6 +170,11 @@ try {
         await page.getByRole('button', { name: 'Carry on in the corner' }).click();
         check(/^Uploading \d of 6$/.test(await page.locator('.up-pill').innerText()) && !await page.locator('.up-pop').isVisible(), 'closing makes it a pill', await page.locator('.up-pill').innerText());
         await shot(page, `${tag}-07-pill`); await scan(page, 'pill');
+        { const hit = () => page.evaluate(() => { const a = document.querySelector('#toast').getBoundingClientRect(), b = document.querySelector('.up-pill').getBoundingClientRect(); return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; });
+          await page.evaluate(() => toast('Saved: a longer message, so the toast is as wide as on a phone'));
+          await page.waitForTimeout(400); await shot(page, `${tag}-07b-pill-toast`);
+          const at = await page.evaluate(() => { const a = document.querySelector('#toast').getBoundingClientRect(), b = document.querySelector('.up-pill').getBoundingClientRect(); return Math.round(b.top - a.bottom); });
+          check(!await hit() && at >= 6 && at <= 10, 'a toast never covers the pill: it shows just above it', `${at} px apart`); }
         await page.locator('.up-pill').click();
       } else check(false, 'the upload was still running at the last step');
       await done(page); await saved(page); await page.waitForTimeout(300); await saved(page);
@@ -159,7 +187,7 @@ try {
       check(r.title === 'Night Bloom' && r.kind === 'release' && r.label === 'Bench Records' && r.date === '2026', 'the release has its title, label and date', `${r.title} · ${r.label} · ${r.date}`);
       check(r.tracks.length === 6 && r.tracks.map(t => t.title).join('|') === NAMES.map((n, i) => i === 1 ? 'Leaf Litter (edit)' : n).join('|'), 'six tracks in the order of their numbers, with the title that was changed', r.tracks.map(t => t.title).join('|'));
       check(r.visibility === 'public' && r.download === 'free', 'who can hear it is applied at the end', `${r.visibility}, downloads ${r.download}`);
-      check(!!r.cover, 'the picture among the files is the cover');
+      check(ownCover && String(r.cover).includes(ownCover), 'the cover you chose stays the cover', `${r.cover} / ${ownCover}`);
       check(r.tracks.every(t => t.duration > 11 && t.formats?.includes('flac')), 'every track has its FLAC and its length');
       { const q = page.locator('.up-pane:not([hidden]) .up-next-o');
         const sides = await q.evaluateAll(x => x.map(e => { const s = e.querySelector('.up-side'), r = s.getBoundingClientRect(), moving = [...s.querySelectorAll('.up-n-rise, .up-n-l, .up-n-r, .up-n-sat')].map(y => getComputedStyle(y).animationName).filter(n => n !== 'none'); return { w: Math.round(r.width), hid: s.getAttribute('aria-hidden'), moving: moving.length, text: e.innerText.trim().split('\n')[0] }; }));

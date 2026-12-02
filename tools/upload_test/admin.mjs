@@ -195,10 +195,14 @@ try {
       check(list.nav && !list.pg && list.rows.length === TABS.length && list.rows.every(r => r[0] >= 44 && r[1]), 'a phone: /admin is the list of pages, each row at least 44 px high', JSON.stringify(list.rows.slice(0, 3)));
       await shot(ph.page, 'phone-list');
       await ph.page.locator('.adm-item', { hasText: 'Legal page' }).click(); await ph.page.waitForTimeout(700);
-      const pg = await ph.page.evaluate(() => ({ at: location.pathname, nav: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', back: document.querySelector('.adm-back')?.offsetParent && document.querySelector('.adm-back').textContent, h: document.querySelector('.adm-head h1')?.textContent }));
-      check(pg.at === '/admin/legal' && !pg.nav && /All settings/.test(pg.back || '') && pg.h === 'Legal page', 'a tap opens the page alone, with “All settings” to go back', JSON.stringify(pg));
-      await ph.page.locator('.adm-back').click(); await ph.page.waitForTimeout(700);
-      check(new URL(ph.page.url()).pathname === '/admin' && await ph.page.locator('.adm-nav').isVisible(), '“All settings” goes back to the list');
+      const backs = () => ph.page.evaluate(() => [...document.querySelectorAll('button, a')].filter(b => b.offsetParent && /back|all settings/i.test(b.getAttribute('aria-label') || b.textContent)).length);
+      const pg = await ph.page.evaluate(() => ({ at: location.pathname, nav: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', h: document.querySelector('.adm-head h1')?.textContent }));
+      check(pg.at === '/admin/legal' && !pg.nav && pg.h === 'Legal page' && await backs() === 1, 'a tap opens the page alone, with one back button', JSON.stringify({ ...pg, backs: await backs() }));
+      await ph.page.locator('.back').click(); await ph.page.waitForTimeout(700);
+      check(new URL(ph.page.url()).pathname === '/admin' && await ph.page.locator('.adm-nav').isVisible(), 'Back goes back to the list');
+      await ph.page.goto(site.front + '/admin/legal'); await ph.page.waitForSelector('.adm-head'); await ph.page.waitForTimeout(300);
+      await ph.page.locator('.back').click(); await ph.page.waitForTimeout(700);
+      check(new URL(ph.page.url()).pathname === '/admin' && await ph.page.locator('.adm-nav').isVisible(), 'an admin page opened directly: Back goes to the list, not the home page');
       await ph.page.locator('.adm-item', { hasText: 'Overview' }).click(); await ph.page.waitForTimeout(700);
       check(await ph.page.locator('.ov-card').count() === 6 && await ph.page.locator('.ov').isVisible(), 'a phone: the Overview is a page of the list');
       await ph.ctx.close();
