@@ -36,6 +36,10 @@ in every change.
 - **Every dropdown opens the same list** (`openList()` in `app.js`, `.dd` in `style.css`): `select()` to choose one,
   `suggest()` for a text field that offers names. Never use a plain `<select>` or `<datalist>`: they open the
   browser's own list. For releases and playlists use `plOpt()`, which adds the cover.
+- **Something set up outside the site** (Cloudflare secrets, PayPal, email, phone push) is shown with `checkList()` and
+  `checkRow()` (`app.js`, `.checks` in `style.css`): a drawn tick or cross, what is missing, and quieter, what to do. Never
+  a typed ✓ or ✗, and never "see the README": the artist doesn't have it in front of them.
+- **Every admin section says what it is for** (`about:`), and an empty list says what to do to fill it.
 - **Putting tracks somewhere has two dialogs:** `choosePlaylist()` for where they go and `chooseTracks()` for which
   ones. Both draw their rows with `choList()`. Use them instead of making another list.
 
@@ -79,6 +83,9 @@ in every change.
 - **Dates that people type** go through `dateField()` (`app.js`): it keeps `2025`, `2025-12` or `2025-12-01`, writes what it
   understood into the field, and asks when a date could be two days. Never save such a field as it was typed: the lists sort
   by it. After a change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/dates.mjs`.
+- **After a change to an admin page** (the tabs, the editor of a release or playlist, Add music from that editor), run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/admin.mjs`: an empty local site in WebKit and Chromium, every
+  tab at both sizes, light and dark, and the forms that were reworked (Merch, Live, the editor, the set-up lists).
 - **After a change to the storage meter or its cost** (`r2…`, `r2Shares()` for the sizes in Library and Settings, and `storageSection()` in `app.js`, the `.r2-` styles,
   `storage_bytes`), run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs`. What Cloudflare gives
   for free and what it charges are only in `R2_FREE_GB` and `R2_USD_PER_GB`, with the date of the last check. When they

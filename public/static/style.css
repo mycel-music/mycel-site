@@ -471,6 +471,10 @@ details summary::-webkit-details-marker { display: none; }
 .date-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); color: var(--acc); font-size: var(--fs-small); }
 .sec .date-note { margin-top: var(--sp-2); }   /* here the field has no label with its own space */
 .date-note[hidden] { display: none; }
+/* Admin → Merch: the item's picture, as it will look (square), with the site's button and a line on what is chosen */
+.merch-pic { display: flex; gap: var(--sp-4); align-items: center; }
+.merch-prev { flex: none; width: 64px; height: 64px; border-radius: var(--r-xs); background: var(--sunk); }
+.merch-pic small { display: block; margin-top: var(--sp-2); font-size: var(--fs-small); overflow-wrap: anywhere; }
 .date-note b { font-weight: var(--fw-semi); color: var(--fg); white-space: nowrap; }
 /* the storage meter (r2Meter in app.js): Admin → Settings and the upload popup */
 .r2-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
@@ -685,6 +689,17 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .roles-t th { font-weight: var(--fw-medium); text-align: center; padding: var(--sp-1) var(--sp-2); color: var(--mut); white-space: nowrap; }
 .roles-t td { padding: var(--sp-2) var(--sp-2); text-align: center; border-top: 1px solid var(--line); }
 .roles-t td:first-child { text-align: left; white-space: nowrap; }
+@media (max-width: 620px) {   /* each role a card: its name, then one line per right, its name on the left and the tick on the right */
+  .roles { overflow: visible; }
+  .roles-t, .roles-t tbody, .roles-t tr, .roles-t td { display: block; }
+  .roles-t tr:first-child { display: none; }
+  .roles-t tr { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+  .roles-t td { border: 0; padding: var(--sp-1) 0; text-align: left; }
+  .roles-t td[data-l] { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
+  .roles-t td[data-l]::before { content: attr(data-l); color: var(--mut); }
+  .roles-t td:first-child { padding-bottom: var(--sp-2); }
+  .roles-t td:nth-last-child(-n+2) { display: inline-block; margin: var(--sp-2) var(--sp-2) 0 0; }
+}
 /* select all: the head of the track list, pinned while you scroll; its tick sits exactly over the tracks' ticks */
 .sel-bar { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--bg); }
 .sel-bar .inline { align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0; min-height: 44px; padding: var(--sp-2) 0; flex-wrap: wrap; padding-left: var(--sp-10); }
@@ -726,8 +741,16 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .order .panel .inline { margin: var(--sp-4) 0 var(--sp-1); }
 .order-tracks { margin-top: var(--sp-4); }
 .checks { list-style: none; padding: 0; margin: var(--sp-3) 0; font-size: var(--fs-small); }
-.checks li { padding: var(--sp-1) 0; color: var(--mut); }
-.checks li.no { color: var(--acc); }
+.checks li { display: flex; gap: var(--sp-2); align-items: baseline; padding: var(--sp-1) 0; color: var(--mut); line-height: var(--lh-text); }
+.checks li > .i { flex: none; transform: translateY(.15em); }
+.checks li.ok > .i { color: var(--fg); }
+.checks code { font-size: var(--fs-cap); overflow-wrap: anywhere; }
+.checks li.no { color: var(--fg); }
+.checks li.no > .i, .checks li.no b { color: var(--acc); }
+.checks li.no b { font-weight: var(--fw-medium); }
+.checks li small { display: block; color: var(--mut); font-size: inherit; }
+.checks a { text-decoration: underline; }
+.checks-w > .msg { margin: 0 0 var(--sp-3); }
 .shop-bar { display: flex; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-1); }
 .shop-bar input { flex: 1; min-width: 0; }
 .shop-bar .dd { flex: 0 0 auto; width: auto; }
@@ -737,7 +760,7 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .rel.open { background: var(--panel); margin: 0 -12px; padding: 0 var(--sp-3); }
 .rel-head { display: grid; grid-template-columns: minmax(0, 1fr) 108px auto 76px; gap: var(--sp-3); align-items: center; padding: var(--sp-2) 0; }
 .rel-tog { display: flex; gap: var(--sp-3); align-items: center; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.rel-tog img, .rel-tog .nocover { flex: 0 0 40px; width: 40px; height: 40px; object-fit: cover; border-radius: var(--r); background: var(--sunk); }
+.rel-tog img { flex: 0 0 40px; width: 40px; height: 40px; object-fit: cover; border-radius: var(--r); background: var(--sunk); }
 .rel-tog .g { min-width: 0; }
 .rel-tog b { display: block; font-weight: var(--fw-medium); font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rel-tog small { display: block; color: var(--mut); font: var(--fs-cap) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1012,9 +1035,9 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .qr-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r-l); }   /* the files carry their own paper colour */
 
 /* plays panel (admin) */
-.plays > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); padding: 0; }
-.plays > summary h4 { margin: 0; display: inline-flex; align-items: baseline; gap: var(--sp-2); }   /* inline in the summary, its badge still 8 px off */
-.plays > summary small { color: var(--mut); font: var(--fs-cap) var(--mono); }
+.plays > summary, .ed-fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); padding: 0; }
+.plays > summary h4, .ed-fold > summary h4 { margin: 0; display: inline-flex; align-items: baseline; gap: var(--sp-2); }   /* inline in the summary, its badge still 8 px off */
+.plays > summary small, .ed-fold > summary small { color: var(--mut); font: var(--fs-cap) var(--mono); }
 .pl-body { margin-top: var(--sp-3); container-type: inline-size; }   /* its rows follow the panel's width, not the window's */
 .ps-ctl { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
 .ps-ctl .dd { width: auto; font-size: var(--fs-small); padding: var(--sp-1) var(--sp-7) var(--sp-1) var(--sp-2); }
@@ -1599,3 +1622,14 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 /* touch screens: iPhone Safari zooms into any field under 16 px when it is tapped, and the page then pans sideways.
    Every field is 16 px there, whatever its component sets: the html:root body prefix outranks the component rules. */
 @media (pointer: coarse) { html:root body :is(input:not([type=checkbox]):not([type=radio]), textarea, .dd) { font-size: max(var(--fs-body), 16px); } }
+
+/* the editor of a release or playlist (viewPlaylist with S.edit): grouped like the release page */
+.ed-facts label.f:first-child { margin-top: 0; }
+.ed-access { margin-top: var(--sp-4); padding: var(--sp-3); }
+.pl .ed-facts, .pl .ed-access { order: 1; } .pl .ed-acts { order: 3; }   /* on a phone the side's parts stand in one column: in the editor, cover, facts and who sees it come before the tracks; duplicate and delete last */
+.ed-access label.f { margin: var(--sp-2) 0 0; }
+.ed-box label.f:last-child, .ed-fold-in > :last-child { margin-bottom: 0; }
+.panel.ed-fold { border-top: 1px solid var(--line); margin-top: 0; padding: var(--sp-3) var(--sp-4); }   /* the folded parts sit together, lighter than a box */
+.ed-box + .panel.ed-fold, :not(.ed-fold) + .panel.ed-fold { margin-top: var(--sp-6); }
+.ed-fold > summary { cursor: pointer; list-style-position: inside; }
+.ed-fold-in { margin-top: var(--sp-3); }

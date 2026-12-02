@@ -1660,6 +1660,8 @@ async function admAll(c) {
   return json({
     tracks: tracks.map(t => ({ ...trackJson(t, true), appears: member.filter(m => m.track_id === t.id).map(({ slug, title }) => ({ slug, title })) })),
     settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes,
+    // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
+    notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
   });
 }
 
