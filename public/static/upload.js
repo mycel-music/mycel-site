@@ -278,12 +278,14 @@ export class Job {
   }
 }
 
-/* one tab at a time per file */
+/* one upload at a time per file, in all tabs. The same file twice in one batch meets its own lock: say so truthfully */
+const held = new Set();
 function withLock(key, fn, wait = false) {
   if (!navigator.locks) return fn();
-  return navigator.locks.request('mycel-upload|' + key, { ifAvailable: !wait }, lock => {
-    if (!lock) throw Object.assign(new Error('This file is already being uploaded in another tab.'), { code: 'busy' });
-    return fn();
+  return navigator.locks.request('mycel-upload|' + key, { ifAvailable: !wait }, async lock => {
+    if (!lock) throw Object.assign(new Error(held.has(key) ? 'The same file is in this upload twice. It is uploaded once.' : 'This file is already being uploaded in another tab.'), { code: 'busy' });
+    held.add(key);
+    try { return await fn(); } finally { held.delete(key); }
   });
 }
 

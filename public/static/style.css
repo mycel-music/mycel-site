@@ -471,7 +471,6 @@ body:has(.adm) { --max: 1240px; }
 .adm-item .tag { margin: 0; border-radius: var(--r-pill); }
 .adm-item:hover { background: var(--sunk); }
 .adm-none { margin: var(--sp-2); }
-.adm-back { display: none; }
 .adm-see a, .ov-todo :is(a, button) { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
 .sec + .adm-see { margin-top: var(--sp-4); }
 /* the head of a page: its drawing, its name, what it is for and who sees it */
@@ -493,8 +492,6 @@ body:has(.adm) { --max: 1240px; }
   .adm-item { grid-template-columns: 22px minmax(0, 1fr) auto 16px; min-height: 44px; border-bottom: 1px solid var(--line); border-radius: 0; font-size: var(--fs-body); }
   .adm-item:hover { background: none; }
   .adm-item .adm-go { display: block; width: 16px; height: 16px; color: var(--dim); }
-  .adm-back { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--h-ctl-s); margin-bottom: var(--sp-3); color: var(--mut); font-size: var(--fs-text); }
-  .adm-back .adm-ic { width: 16px; height: 16px; }
   .adm-head { grid-template-columns: 48px minmax(0, 1fr); gap: var(--sp-3); }
   .adm-head > .adm-ic { width: 48px; height: 48px; }
 }
@@ -1604,7 +1601,9 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
 .up-top { position: relative; overflow: hidden; padding: var(--sp-10) var(--up-g) 0; border-top: 1px solid var(--line); background: var(--panel); }
 .up-line { position: relative; margin: 0; font: var(--fs-meta)/var(--lh-snug) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
 .up-line b { font: var(--fw-medium) var(--fs-title)/var(--lh-snug) var(--sans); letter-spacing: var(--ls-heading); color: var(--fg); }
-.up-lrow { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--sp-3); }
+.up-lrow { position: relative; z-index: 2; display: flex; align-items: baseline; justify-content: space-between; gap: 0 var(--sp-3); }   /* one line, also on a phone */
+.up-lrow .up-line { min-width: 0; white-space: nowrap; }
+@media (max-width: 699px) { .up-rate { display: none; } }   /* the speed only where there is room */
 .up-line::before, .up-stop-b::before { content: ''; position: absolute; z-index: -1; inset: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1); background: var(--panel); filter: blur(4px); }   /* the mycelium keeps away from the words, however long they are */
 .up-stop-b { position: relative; font-size: var(--fs-meta); white-space: nowrap; color: var(--mut); }
 .up-stop { padding: var(--sp-3) var(--up-g); border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-text); }
@@ -1677,6 +1676,11 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 .up-err { grid-column: 1 / -1; margin: 0; color: var(--acc); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .up-acts { display: inline-flex; gap: var(--sp-3); margin-left: var(--sp-3); }
 .up-more { margin: var(--sp-3) 0 0; font-size: var(--fs-small); color: var(--mut); }
+/* a plain note for phones and tablets: what to expect (upPaneFiles) */
+.up-phone { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--sp-3); margin-top: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-radius: var(--r); background: var(--sunk); color: var(--body); font-size: var(--fs-text); }
+.up-phone .i { font-size: 20px; color: var(--mut); }
+.up-phone p { margin: 0; }
+.up-phone b { color: var(--fg); font-weight: var(--fw-medium); }
 .up-no { margin: 0 0 var(--sp-4); padding: var(--sp-4); border: 1px solid var(--acc); border-radius: var(--r); }
 .up-known { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-small); color: var(--mut); }
 .up-row.big { grid-template-columns: 56px minmax(0, 1fr) auto; }
@@ -1823,6 +1827,7 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 .up-pill { position: fixed; right: var(--sp-4); bottom: calc(var(--player) + var(--sp-4) + env(safe-area-inset-bottom)); z-index: var(--z-float); display: inline-flex; align-items: center; gap: var(--sp-2);
   height: var(--h-ctl); padding: 0 var(--sp-4) 0 var(--sp-3); border-radius: var(--r-pill); background: var(--inv); color: var(--on-inv); font-size: var(--fs-text); font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums; box-shadow: var(--shadow-pop); animation: up-rise var(--dur-slow) both; }
+html:has(.up-pill) #toast { bottom: calc(var(--player) + var(--sp-4) + env(safe-area-inset-bottom) + var(--h-ctl) + var(--sp-2)); }   /* a toast never covers the pill: it shows just above it */
 .up-pill:hover { opacity: .9; }
 .up-ring { width: var(--sp-5); height: var(--sp-5); border-radius: var(--r-round); background: conic-gradient(var(--acc) calc(var(--v, 0) * 1%), color-mix(in srgb, var(--on-inv) 28%, transparent) 0);
   -webkit-mask: radial-gradient(circle, transparent 5.5px, #000 6px); mask: radial-gradient(circle, transparent 5.5px, #000 6px); }

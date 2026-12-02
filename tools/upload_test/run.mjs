@@ -250,6 +250,13 @@ try {
     const prints = (await upload(rows)).map((r, i) => [r.state, r.fingerprint === byTool[names[i]]?.fingerprint]);
     check(prints.every(([s, f]) => s === 'skipped' && f), 'a file mycel.py uploaded is recognised and skipped');
 
+    // the same file twice in one batch: one uploads, the other says so truthfully (not "in another tab")
+    { const one = tone(join(dir, `twin ${engine}.wav`), 21 + engines.indexOf(engine) / 10, 44100, 'pcm_s16le'), two = join(dir, `twin ${engine} copy.wav`);
+      copyFileSync(one, two);
+      const r = await upload([one, two], { names: ['twin.wav', 'twin copy.wav'] }, { atOnce: 2 }), st = r.map(x => x.state).sort().join();
+      const said = r.find(x => x.error)?.error?.message || '';
+      check(st === 'done,failed' && /^The same file is in this upload twice\. It is uploaded once\.$/.test(said), 'the same file twice in one batch: uploaded once, and the other says why', `${st}: ${said}`); }
+
     // interrupted: the site stops taking parts after a few, the page is reloaded, the same file is chosen again
     const parts = () => proxy.seen.filter(e => e.path.endsWith('/part'));
     const gotBy = () => new Set(parts().filter(e => e.status === 200).map(e => `${e.key} ${e.n}`));
