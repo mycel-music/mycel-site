@@ -486,7 +486,9 @@ def install_timers():
 # ---------------------------------------------------------------- tags for sold downloads
 
 def tag_release(cfg, slug, dry):
-    """Write full tags and the cover into the stored FLAC and MP3 of every track of a release (audio untouched)."""
+    """Write full tags and the cover into the stored FLAC and MP3 of every track of a release (audio untouched).
+    No longer needed: the site puts fresh tags into every download by itself. Kept for a while."""
+    say('Not needed any more: the site puts fresh tags and the cover into every download by itself, and Shop shows "Tags OK" on its own.')
     site = Site(cfg)
     p = site.call('GET', '/api/p/' + urllib.parse.quote(slug))
     tracks = [t for t in p['tracks'] if t['status'] == 'ready']
@@ -521,8 +523,7 @@ def tag_release(cfg, slug, dry):
                 crcs[fmt + '_crc'] = crc_of(out)
             site.call('POST', '/api/tool/retag', body={'id': t['id'], **crcs})
     if not dry:
-        site.call('POST', '/api/admin/shop/item', body={'kind': 'playlist', 'id': p['id'], 'tags_ok': True}, headers={'X-Site': '1'})
-        say('done — tags written, "Tags OK" ticked')
+        say('done — tags written into the stored files')
 
 
 BRAND = {'favicon.svg': 'image/svg+xml', 'favicon.ico': 'image/x-icon', 'apple-touch-icon.png': 'image/png', 'icon-192.png': 'image/png',
@@ -562,7 +563,7 @@ def main():
     im.add_argument('--dry-run', action='store_true')
     w = sub.add_parser('watch')
     w.add_argument('--every', type=float, default=10, help='minutes between runs')
-    tg = sub.add_parser('tag', help='write full tags and the cover into the stored files of a release')
+    tg = sub.add_parser('tag', help='(no longer needed: downloads get fresh tags by themselves) write tags into the stored files of a release')
     tg.add_argument('release', help='the address of the release, e.g. b-sides')
     tg.add_argument('--dry-run', action='store_true')
     sub.add_parser('backup', help='save the site data to the backup folder')

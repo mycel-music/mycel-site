@@ -309,12 +309,14 @@ const lockedOf = p => ({ ...teaserOf(p), locked: 1 });
 const teaserOf = p => ({ ...plBrief(p), notes: p.blurb || '', count: 0, playable: 0, duration: 0, blurb: p.blurb || '',
   mood: String(p.mood || '').split(',').filter(Boolean), tracklist: p.tracklist || '', teaser: 1, tracks: [], can_download: false });
 
+/* a stored file whose audio start could not be found goes out with the tags it was uploaded with (audioPart) */
+const noTags = t => (t.mp3_size > 0 && t.mp3_at === -1) || (t.flac_size > 0 && t.flac_at === -1);
 function trackJson(t, admin) {
   const d = { id: t.id, title: t.title, artist: t.artist, remixer: t.remixer, bpm: t.bpm, key: t.key, isrc: t.isrc, year: t.year, genre: t.genre, notes: t.notes,
     lyrics: t.lyrics, duration: t.duration, cover: t.cover, status: t.mp3_size ? 'ready' : 'processing', ext: t.src_ext, lossless: t.lossless,
     bits: t.bits, rate: t.rate, links: JSON.parse(t.links || '[]'), formats: formatsFor(t), stage: t.stage || null, audio_at: t.audio_at || t.created || null, created: t.created || null };
   if (t.peaks !== undefined) d.peaks = JSON.parse(t.peaks || '[]');
-  if (admin) Object.assign(d, { size: (t.flac_size || 0) + (t.mp3_size || 0), codec: t.codec, name: t.path, plays: t.plays });
+  if (admin) Object.assign(d, { size: (t.flac_size || 0) + (t.mp3_size || 0), codec: t.codec, name: t.path, plays: t.plays, notag: noTags(t) });
   return d;
 }
 
@@ -1147,15 +1149,17 @@ async function coverCrcs(c, covers) {
 
 /* Each file of a download: { key, from, head: [bytes, ...], size, crc }. `head` goes out first, then the stored file from
    byte `from`. A file whose layout is not known (yet) goes out as stored: head empty, from 0. crc only with wantCrc (zips).
-   ctx: the release or playlist being downloaded. At most COVER_MAX covers per request; further tracks get none. */
+   ctx: the release or playlist being downloaded. At most COVER_MAX covers per request; further tracks get none.
+   withId3: each entry also gets `id3` (the ID3 block and the cover after it), whatever the layout: for WAV and AIFF made in
+   the browser. */
 const COVER_MAX = 8;
-async function tagEntries(c, list, ctx, wantCrc) {   // list: [{ t, fmt }]
+async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt }]
   const s = await c.settings(), home = canonBase(c) + '/';
   const albums = await albumsFor(c, [...new Set(list.map(x => x.t.id))], ctx);
   const budget = { reads: wantCrc ? 8 : 6, bytes: 1e6 };
   const parts = await Promise.all(list.map(x => audioPart(c, x.t, x.fmt, budget, wantCrc).catch(() => null)));
   const coverOf = x => { const a = albums.get(x.t.id); return a && a.kind === 'release' ? a.cover || x.t.cover : x.t.cover || a?.cover || ctx?.cover; };
-  const names = [...new Set(list.filter((x, i) => parts[i] && (!wantCrc || parts[i].acrc != null)).map(coverOf).filter(Boolean))].slice(0, COVER_MAX);
+  const names = [...new Set(list.filter((x, i) => withId3 || parts[i] && (!wantCrc || parts[i].acrc != null)).map(coverOf).filter(Boolean))].slice(0, COVER_MAX);
   const covers = new Map((await Promise.all(names.map(async n => {
     const o = await c.env.BUCKET.get(`covers/${n}.jpg`);
     return o && [n, new Uint8Array(await o.arrayBuffer())];
@@ -1163,25 +1167,29 @@ async function tagEntries(c, list, ctx, wantCrc) {   // list: [{ t, fmt }]
   const crcs = wantCrc ? await coverCrcs(c, covers) : new Map();
   return list.map((x, i) => {
     const { t, fmt } = x, p = parts[i], key = `audio/${t.id}.${fmt}`, stored = t[fmt + '_size'];
-    if (!p || (wantCrc && p.acrc == null)) return { key, from: 0, head: [], size: stored, crc: t[fmt + '_crc'] >>> 0 };
     const name = coverOf(x), cover = covers.get(name) || null, f = tagFields(t, albums.get(t.id), s, home);
+    const id3 = withId3 && (cover ? [id3Head(f, cover), cover] : [id3Head(f, null)]);
+    if (!p || (wantCrc && p.acrc == null)) return { key, from: 0, head: [], size: stored, crc: t[fmt + '_crc'] >>> 0, id3, tag: 'stored' };
     const pre = fmt === 'mp3' ? id3Head(f, cover) : flacHead(f, p.info, cover), head = cover ? [pre, cover] : [pre];
     const hlen = pre.length + (cover ? cover.length : 0), alen = stored - p.at;
-    const e = { key, from: p.at, head, size: hlen + alen, tag: `${crc32(pre).toString(16)}-${cover ? name : ''}` };
+    const e = { key, from: p.at, head, size: hlen + alen, tag: `${crc32(pre).toString(16)}-${cover ? name : ''}`, id3 };
     if (wantCrc) e.crc = crcJoin(cover ? crcJoin(crc32(pre), crcs.get(name), cover.length) : crc32(pre), p.acrc >>> 0, alen);
     return e;
   });
 }
 
 /* One file with fresh tags, with range requests (resume) mapped onto tags + stored audio. ?as=retag gives the stored file
-   as it is (for `mycel.py tag`). */
+   as it is (for `mycel.py tag`). ?tags=id3 (with a FLAC, for a WAV or AIFF made in the browser) puts the ID3 block the
+   page writes into that file in front of the FLAC; the page takes it off again before it decodes the FLAC. */
 async function serveTagged(c, t, fmt, ctx, name) {
   const raw = () => serveObject(c, `audio/${t.id}.${fmt}`, { name, cache: 'no-store' });
   if (c.q.get('as') === 'retag') return raw();
-  const [e] = await tagEntries(c, [{ t, fmt }], ctx, false);
+  const withId3 = fmt === 'flac' && c.q.get('tags') === 'id3';
+  const [e] = await tagEntries(c, [{ t, fmt }], ctx, false, withId3);
+  if (withId3) { e.size += e.id3.reduce((n, b) => n + b.length, 0); e.head = [...e.id3, ...e.head]; e.tag = 'id3-' + e.tag; }
   if (!e.head.length) return raw();
   const H = e.head.reduce((n, b) => n + b.length, 0), total = e.size;
-  const h = new Headers({ 'content-type': fmt === 'flac' ? 'audio/flac' : 'audio/mpeg', 'accept-ranges': 'bytes', 'cache-control': 'no-store',
+  const h = new Headers({ 'content-type': withId3 ? 'application/octet-stream' : fmt === 'flac' ? 'audio/flac' : 'audio/mpeg', 'accept-ranges': 'bytes', 'cache-control': 'no-store',
     'content-disposition': disposition(name), etag: `"${e.tag}-${(t[fmt + '_crc'] >>> 0).toString(16)}"` });
   if (c.req.method === 'HEAD') { h.set('content-length', String(total)); return new Response(null, { headers: h }); }
   let start = 0, end = total - 1, status = 200;
@@ -1657,8 +1665,8 @@ async function dlOrderZip(c, token) {
 
 async function admShop(c) {
   const [pls, tracks, orders] = await c.batch([
-    c.st("SELECT id, slug, title, kind, artist, visibility, cover, price, tags_ok, date FROM playlists ORDER BY COALESCE(NULLIF(date,''),'0') DESC, created DESC"),
-    c.st('SELECT pt.playlist_id, t.id, t.title, t.artist, t.sale, t.price, t.lossless, t.flac_size, t.mp3_size FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id ORDER BY pt.pos'),
+    c.st("SELECT id, slug, title, kind, artist, visibility, cover, price, date FROM playlists ORDER BY COALESCE(NULLIF(date,''),'0') DESC, created DESC"),
+    c.st('SELECT pt.playlist_id, t.id, t.title, t.artist, t.sale, t.price, t.lossless, t.flac_size, t.mp3_size, t.mp3_at, t.flac_at FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id ORDER BY pt.pos'),
     c.st('SELECT * FROM orders ORDER BY id DESC LIMIT 300')]);
   const s = await c.settings(), e = c.env;
   // abandoned checkouts (never approved at PayPal) drop out after two days
@@ -1669,7 +1677,7 @@ async function admShop(c) {
     fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
     ready: { live: kl.ok, sandbox: ks.ok, keys: { live: key(kl), sandbox: key(ks) }, mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
     extra: LOSSLESS_EXTRA,
-    playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), auto: t.sale == null })) })),
+    playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), auto: t.sale == null, notag: noTags(t) })) })),
     orders: orders.map(o => ({ ...o, no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
 }
 const toCents = v => v === '' || v == null ? null : Math.max(0, Math.round(parseFloat(String(v).replace(',', '.')) * 100)) || 0;
@@ -1677,7 +1685,7 @@ async function admShopItem(c) {
   const b = await c.body(), tbl = b.kind === 'track' ? 'tracks' : 'playlists', set = {};
   if ('price' in b) set.price = toCents(b.price);
   if ('sale' in b && tbl === 'tracks') set.sale = b.sale == null ? null : b.sale ? 1 : 0;
-  if ('tags_ok' in b && tbl === 'playlists') set.tags_ok = b.tags_ok ? 1 : 0;
+  if ('tags_ok' in b && tbl === 'playlists') set.tags_ok = b.tags_ok ? 1 : 0;   // no longer shown ("Tags OK" is worked out in Shop); older laptop tools still send it
   if (!Object.keys(set).length) throw new Err(400, 'nothing to change');
   await c.run(`UPDATE ${tbl} SET ${Object.keys(set).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(set), String(b.id || ''));
   return json({ ok: true });

@@ -654,15 +654,21 @@ document.addEventListener('click', async e => {
   try { await convertDownload(u, t, fmt); } catch (er) { toast(er.message || 'Could not make the file — try FLAC'); }
 });
 
-/* WAV / AIFF: fetch the FLAC, decode it at its own sample rate and write the PCM back out — the same samples as the master. */
+/* WAV / AIFF: fetch the FLAC, decode it at its own sample rate and write the PCM back out — the same samples as the master.
+   The site sends the file's tags as an ID3 block in front of the FLAC (tags=id3); it goes into the new file as it is. */
 async function convertDownload(u, t, fmt) {
   toast(`Making ${FMT[fmt]} in your browser…`);
-  u.searchParams.set('fmt', 'flac'); u.searchParams.set('as', fmt);
+  u.searchParams.set('fmt', 'flac'); u.searchParams.set('as', fmt); u.searchParams.set('tags', 'id3');
   const r = await fetch(u);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Download failed');
   const name = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
-  const audio = await new OfflineAudioContext(1, 1, t?.rate || 48000).decodeAudioData(await r.arrayBuffer());
-  const blob = pcmFile(audio, (t?.bits || 24) > 16 ? 24 : 16, fmt);
+  let b = new Uint8Array(await r.arrayBuffer()), id3 = null;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) {   // "ID3": its size is in its own header
+    const n = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127));
+    id3 = b.slice(0, n); b = b.slice(n);
+  }
+  const audio = await new OfflineAudioContext(1, 1, t?.rate || 48000).decodeAudioData(b.buffer);
+  const blob = pcmFile(audio, (t?.bits || 24) > 16 ? 24 : 16, fmt, id3);
   const file = (name ? decodeURIComponent(name[1]) : (t?.title || 'track') + '.flac').replace(/\.flac$/, '.' + fmt);
   saveBlob(blob, file, `${FMT[fmt]} ready`);
 }
@@ -699,29 +705,64 @@ function zipBlob(files) {   // [{ name, bytes: Uint8Array }]
   ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true); ev.setUint32(12, size, true); ev.setUint32(16, off, true);
   return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }
-function pcmFile(a, bits, fmt) {
-  const ch = a.numberOfChannels, n = a.length, B = bits / 8, len = n * ch * B, aiff = fmt === 'aiff', head = aiff ? 54 : 44, pad = aiff ? len % 2 : 0;
+/* The ID3 block's text frames, for a WAV's LIST/INFO chunk: ID3v2.3, text in Latin-1 or UTF-16 with a BOM (as the site writes it) */
+function id3Text(b) {
+  const out = {}, size = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127));
+  for (let o = 10; o + 10 <= size && b[o];) {
+    const id = String.fromCharCode(...b.subarray(o, o + 4)), n = b[o + 4] << 24 | b[o + 5] << 16 | b[o + 6] << 8 | b[o + 7], d = b.subarray(o + 10, o + 10 + n);
+    const txt = x => (d[0] === 1 ? new TextDecoder('utf-16le').decode(x.subarray(2)) : String.fromCharCode(...x)).replace(/\0+$/, '');
+    if (id[0] === 'T' && id !== 'TXXX') out[id] = txt(d.subarray(1));
+    if (id === 'COMM') { const w = d[0] === 1, rest = d.subarray(4); let i = 0; while (i < rest.length && (w ? rest[i] || rest[i + 1] : rest[i])) i += w ? 2 : 1; out.COMM = txt(rest.subarray(i + (w ? 2 : 1))); }
+    o += 10 + n;
+  }
+  return out;
+}
+/* RIFF chunks after the audio: LIST/INFO (what Windows Explorer shows; UTF-8, as ffmpeg writes it) and the ID3 block as an
+   "id3 " chunk, which iTunes, Traktor, Rekordbox and Serato read. AIFF gets the ID3 block as an "ID3 " chunk. */
+function tagChunks(id3, aiff) {
+  const te = new TextEncoder(), parts = [];
+  const chunk = (id, body) => { const hd = new Uint8Array(8), v = new DataView(hd.buffer); for (let i = 0; i < 4; i++) hd[i] = id.charCodeAt(i); v.setUint32(4, body.length, !aiff); parts.push(hd, body); if (body.length % 2) parts.push(new Uint8Array(1)); };
+  if (!aiff) {
+    const f = id3Text(id3), info = [['INAM', f.TIT2], ['IART', f.TPE1], ['IPRD', f.TALB], ['ITRK', f.TRCK], ['ICRD', f.TYER], ['IGNR', f.TCON], ['ICMT', f.COMM]].filter(([, x]) => x);
+    if (info.length) {
+      const sub = info.flatMap(([k, x]) => { const t = te.encode(x + '\0'), hd = new Uint8Array(8), v = new DataView(hd.buffer); for (let i = 0; i < 4; i++) hd[i] = k.charCodeAt(i); v.setUint32(4, t.length, true); return t.length % 2 ? [hd, t, new Uint8Array(1)] : [hd, t]; });
+      const body = new Uint8Array(4 + sub.reduce((n, x) => n + x.length, 0)); body.set(te.encode('INFO')); let o = 4; for (const x of sub) { body.set(x, o); o += x.length; }
+      chunk('LIST', body);
+    }
+  }
+  chunk(aiff ? 'ID3 ' : 'id3 ', id3);
+  return parts;
+}
+function pcmFile(a, bits, fmt, id3) {
+  const ch = a.numberOfChannels, n = a.length, B = bits / 8, len = n * ch * B, aiff = fmt === 'aiff', head = aiff ? 54 : 44, pad = len % 2;
+  const tags = id3 ? tagChunks(id3, aiff) : [], more = tags.reduce((x, y) => x + y.length, 0);
   const buf = new ArrayBuffer(head + len + pad), v = new DataView(buf), u8 = new Uint8Array(buf);
   const str = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
   if (aiff) {
-    str(0, 'FORM'); v.setUint32(4, 46 + len + pad); str(8, 'AIFF'); str(12, 'COMM'); v.setUint32(16, 18); v.setUint16(20, ch); v.setUint32(22, n);
+    str(0, 'FORM'); v.setUint32(4, 46 + len + pad + more); str(8, 'AIFF'); str(12, 'COMM'); v.setUint32(16, 18); v.setUint16(20, ch); v.setUint32(22, n);
     v.setUint16(26, bits);
     const e = Math.floor(Math.log2(a.sampleRate)), m = a.sampleRate / 2 ** e;  // 80-bit extended float sample rate
     v.setUint16(28, 16383 + e); v.setUint32(30, Math.floor(m * 2 ** 31) >>> 0); v.setUint32(34, Math.floor((m * 2 ** 31 % 1) * 2 ** 32) >>> 0);
     str(38, 'SSND'); v.setUint32(42, 8 + len); v.setUint32(46, 0); v.setUint32(50, 0);
   } else {
-    str(0, 'RIFF'); v.setUint32(4, 36 + len, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    str(0, 'RIFF'); v.setUint32(4, 36 + len + pad + more, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
     v.setUint16(22, ch, true); v.setUint32(24, a.sampleRate, true); v.setUint32(28, a.sampleRate * ch * B, true); v.setUint16(32, ch * B, true);
     v.setUint16(34, bits, true); str(36, 'data'); v.setUint32(40, len, true);
   }
   const chans = Array.from({ length: ch }, (_, c) => a.getChannelData(c)), scale = 2 ** (bits - 1), max = scale - 1;
+  /* Chromium makes a positive sample a number by dividing it by 2^(bits-1) − 1, WebKit and Firefox by 2^(bits-1). Which one
+     this browser did shows in how close the numbers come back to whole ones; then the file has exactly the master's samples. */
+  let e1 = 0, e2 = 0;
+  for (let i = 0, k = 0; i < n && k < 8192; i += 7) { const y = chans[0][i]; if (y > .01) { k++; const p = y * scale, q = y * max; e1 += Math.abs(p - Math.round(p)); e2 += Math.abs(q - Math.round(q)); } }
+  const up = e2 < e1 ? max : scale;
   let o = head;
   for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
-    let x = Math.round(chans[c][i] * scale); x = x > max ? max : x < -scale ? -scale : x;
+    const y = chans[c][i];
+    let x = Math.round(y * (y > 0 ? up : scale)); x = x > max ? max : x < -scale ? -scale : x;
     if (bits === 16) { if (aiff) { u8[o] = x >> 8; u8[o + 1] = x; } else { u8[o] = x; u8[o + 1] = x >> 8; } o += 2; }
     else { if (aiff) { u8[o] = x >> 16; u8[o + 1] = x >> 8; u8[o + 2] = x; } else { u8[o] = x; u8[o + 1] = x >> 8; u8[o + 2] = x >> 16; } o += 3; }
   }
-  return new Blob([buf], { type: aiff ? 'audio/aiff' : 'audio/wav' });
+  return new Blob([buf, ...tags], { type: aiff ? 'audio/aiff' : 'audio/wav' });
 }
 
 function openModal(...kids) {
@@ -759,6 +800,46 @@ function ask({ title, lead, body, reason, buttons, cancel = 'Cancel' }) {
   });
 }
 const sure = async (title, lead, label = 'Delete') => !!await ask({ title, lead, buttons: [{ label, value: true, danger: true }] });
+
+/* The check before you offer (A5b): every download carries the release's details inside the file, so before a release
+   becomes downloadable or goes on sale, a short list of what is missing or looks unfinished. It never blocks.
+   p: { kind, cover, date, artist }; tracks: [{ id, title, artist, notag }]. → [{ what, tid, no, how }] */
+const FILE_LIKE = /_|\.(wav|wave|aiff?|aifc|flac|mp3|m4a|ogg)$|\b\d{2,3} ?bpm\b|\bv\d{1,2}\b|^0\d\D|^\d{1,3}\s*[-.]\s/i;
+function offerIssues(p, tracks, skipRelease) {
+  const out = [];
+  if (!skipRelease && !p.cover) out.push({ what: 'cover', no: 'No cover', how: 'The files and the page get a drawn picture instead.' });
+  if (!skipRelease && p.kind !== 'playlist' && !p.date) out.push({ what: 'date', no: 'No release date', how: 'The files carry no year, and lists sort it last.' });
+  for (const t of tracks) {
+    if (FILE_LIKE.test(t.title || '')) out.push({ what: 'title', tid: t.id, no: `“${t.title}” looks like a file name`, how: 'Underscores, a BPM, a version number or a file ending. The title goes into every download.' });
+    if (!t.artist && !p.artist && !S.site.settings.artist) out.push({ what: 'artist', tid: t.id, no: `“${t.title}” has no artist`, how: 'Neither the track, the release nor your profile names one.' });
+    if (t.notag) out.push({ what: 'notag', tid: t.id, no: `“${t.title}” keeps the tags it was uploaded with`, how: 'The site could not find where its audio starts, so it cannot put fresh tags in front. Upload the file again.' });
+  }
+  return out;
+}
+/* The list as a dialog. offer: the title of what is being offered (with "Offer it anyway"); without it, only a look (Shop).
+   go(issue) jumps to the field. → true to offer it, false when not */
+async function offerCheck(issues, title, go, offer = true) {
+  if (!issues.length) return true;
+  const dirty = S.dirty; S.dirty = false;   // closing this dialog must not redraw the page under the field it jumps to
+  try { return await offerAsk(issues, title, go, offer); } finally { S.dirty ||= dirty; }
+}
+async function offerAsk(issues, title, go, offer) {
+  const rows = issues.map(it => checkRow(false, '', h('button.linkish', { type: 'button', onclick: () => { const f = S.askDone; S.askDone = null; closeModal(); f?.({ go: it }); } }, it.no), it.how));
+  const r = await ask({ title: offer ? `Before you offer “${title}”` : `Tags of “${title}”`,
+    lead: (offer ? 'Every download carries these details inside the file. ' : 'Every download gets fresh tags from what is filled in here. ') + `${issues.length === 1 ? 'One thing looks' : `${issues.length} things look`} missing or unfinished; tap one to fix it.`,
+    body: h('ul.checks.offer-checks', rows), cancel: offer ? 'Not yet' : 'Close', buttons: offer ? [{ label: 'Offer it anyway', value: true, solid: true }] : [] });
+  if (r?.go) { go(r.go); return false; }
+  return r === true;
+}
+/* a field reached from the check: in view, focused, and marked for a moment */
+function jumpTo(el) {
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.focus({ preventScroll: true });
+  const box = el.closest('.f') || el;
+  box.classList.remove('jumped'); void box.offsetWidth; box.classList.add('jumped');
+  setTimeout(() => box.classList.remove('jumped'), 2400);
+}
 /* a track list for dialogs: each track, and under it the other playlists it is in */
 const dlgTracks = (ts, here) => h('ul.dlg-list', ts.map(t => {
   const other = (t.appears || []).filter(a => a.slug !== here);
@@ -1554,7 +1635,10 @@ function fld(label, obj, key, save, o = {}) {
     const pending = S.pending = save({ [key]: v }, key);
     try { await pending; obj[key] = v; toast('Saved'); } catch (e) { toast(e.message); }
   };
-  el.onchange = () => put(o.set ? o.set(el.value) : el.value);
+  el.onchange = async () => {   // o.check(value) → false: not saved, the field goes back to what it was
+    if (o.check && !await o.check(el.value)) { el.value = o.get ? o.get(obj[key]) : obj[key] ?? ''; return; }
+    put(o.set ? o.set(el.value) : el.value);
+  };
   const note = o.date && dateField(el, obj[key], put);
   return Object.assign(h('label.f', h('span', label), el), { note });   // note: for a date, put below the row it is in
 }
@@ -1654,6 +1738,15 @@ async function viewPlaylist(slug) {
        needed sometimes is folded: the teaser (open while it is a teaser), the tracklist (open once it has one), more. */
     const word = p.kind === 'playlist' ? 'playlist' : 'release';
     const date = fld('Release date — sorts the list', p, 'date', save, { date: true, ph: DATE_PH });
+    /* from the check before you offer (here, or from Shop): to the field that needs filling in */
+    var edJump = it => {
+      if (it.what === 'cover') return jumpTo(side.querySelector('.cover-btn'));
+      if (it.what === 'date') return jumpTo(date.querySelector('input'));
+      const t = p.tracks.find(x => x.id === it.tid);
+      if (!t) return;
+      openTrack(t, p);
+      if (it.what !== 'notag') jumpTo($('#modal .sheet').querySelectorAll('.f input')[it.what === 'artist' ? 1 : 0]);
+    };
     const vis = fld('Who can see it', p, 'visibility', save, { opts: [['private', 'Private — only me + share links'], ['unlisted', 'Unlisted — anyone with the link'], ['teaser', 'Teaser — on the home page, no music yet'], ['fan', 'Superfan — locked on the home page, opens with a pass'], ['public', 'Public — on the home page']] });
     const fold = (title, open, about, ...kids) => h('details.panel.ed-fold', { open }, h('summary', h('h4', title), about && h('small', about)), h('div.ed-fold-in', kids));
     const teaser = fold('Teaser', p.visibility === 'teaser', 'while it is coming soon',
@@ -1661,14 +1754,15 @@ async function viewPlaylist(slug) {
       fld('Public text — shown instead of the notes while it’s a teaser (blank line = new paragraph)', p, 'blurb', save, { area: true }));
     vis.lastElementChild.addEventListener('change', e => { if (e.target.value === 'teaser') teaser.open = true; });
     side = h('div.side',
-      h('div.head', img, h('div.actions', h('button.btn.sm', { onclick: () => pickImage('/api/admin/cover/playlist/' + p.id, c => { p.cover = c; img.src = coverOf(p); toast('Cover saved'); }) }, 'Replace cover'),
+      h('div.head', img, h('div.actions', h('button.btn.sm.cover-btn', { onclick: () => pickImage('/api/admin/cover/playlist/' + p.id, c => { p.cover = c; img.src = coverOf(p); toast('Cover saved'); }) }, 'Replace cover'),
         h('button.btn.sm.solid', { onclick: () => { S.edit = false; route(); } }, 'Done'))),
       h('div.more.ed-facts',
         fld('Title', p, 'title', save),
         h('div.two', fld('Type', p, 'kind', save, { opts: [['release', 'Release'], ['playlist', 'Playlist']] }), fld('Artist', p, 'artist', save)),
         h('div.two', fld('Label', p, 'label', save), fld('Cat. no.', p, 'catno', save)), date, date.note),
       h('div.access.ex-panel.ed-access', h('span.access-h', I('lock'), 'Who sees this'), vis,
-        fld('Downloads', p, 'download', save, { opts: [['off', 'Off'], ['promo', 'Promo pool (feedback gate)'], ['free', 'Free for everyone']] })),
+        fld('Downloads', p, 'download', save, { opts: [['off', 'Off'], ['promo', 'Promo pool (feedback gate)'], ['free', 'Free for everyone']],
+          check: v => v === 'off' || (p.download || 'off') !== 'off' || offerCheck(offerIssues(p, p.tracks), p.title, edJump) })),
       h('div.actions.ed-acts', h('button.btn.sm', { title: 'A private copy with the same tracks, cover and texts. The tracks themselves are shared, not copied.', onclick: async () => {
           try { const r = await api('admin/playlist/' + p.id + '/duplicate', {}); await loadSite(); toast('Copy made — it is private'); go('/p/' + r.slug); } catch (e) { toast(e.message); } } }, `Duplicate ${word}`),
         h('button.btn.sm.danger', { onclick: () => delPlaylist(p) }, `Delete ${word}…`)));
@@ -1708,6 +1802,7 @@ async function viewPlaylist(slug) {
   if (p.tracks.some(t => t.status === 'processing')) setTimeout(reload, 1500);
   const pr = playId && list.querySelector(`.row[data-tid="${CSS.escape(playId)}"]`);
   if (pr) { pr.classList.add('sent-hl'); setTimeout(() => pr.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150); }
+  if (S.jump && edit) { const it = S.jump; S.jump = null; setTimeout(() => edJump(it), 150); }   // a line of the check, tapped in Shop
 }
 
 /* Admin → Settings: how many people came through the QR stickers (counted at /q, no personal data) */
@@ -3580,32 +3675,41 @@ async function viewAdmin(tab, quiet) {
     const act = (o, action, q) => async () => { if (q && !await sure(q, null, 'Yes')) return; try { const r = await api('admin/order/' + o.id, { action }); toast(r.mailed === false && action !== 'void' && action !== 'delete' ? 'Done — but no mail went out (no address or mail not set up)' : 'Done'); again(); } catch (e) { toast(e.message); } };
     /* price list: one row per release, price editable in the row, tracks as a table underneath */
     const save = async body => { try { await api('admin/shop/item', body); return true; } catch (e) { toast(e.message); return false; } };
+    /* the check before you offer: once "Offer it anyway" was chosen for a release, its cover and date are not asked again */
+    const offered = S.offered ||= new Set();
+    const shopJump = (p, it) => { S.edit = true; S.jump = it; go('/p/' + p.slug); };
+    const offerOk = async (p, ts) => { const ok = await offerCheck(offerIssues(p, ts, offered.has(p.id)), p.title, it => shopJump(p, it)); if (ok) offered.add(p.id); return ok; };
     const state = p => { const on = p.tracks.filter(t => t.sale), all = on.length === p.tracks.length, single = on.filter(t => (t.price || base) > 0);
       return { on, single, whole: all && p.price > 0, blocked: !all && p.price > 0 }; };
     const relNode = p => {
-      const { on, single, whole, blocked } = state(p), open = openSet.has(p.id);
+      const { on, single, whole, blocked } = state(p), open = openSet.has(p.id), issues = offerIssues(p, p.tracks);
       const redo = () => { const old = p._el, act = document.activeElement, ix = old.contains(act) ? [...old.querySelectorAll('input,button')].indexOf(act) : -1;
         const neu = relNode(p); old.replaceWith(neu); if (ix >= 0) neu.querySelectorAll('input,button')[ix]?.focus(); count(); };
       const chip = whole ? h('span.tag.hot', 'On sale') : single.length ? h('span.tag', blocked ? 'Tracks only' : 'Single tracks') : h('span.tag.off', 'Not for sale');
-      const pin = price(p.price, '—', async v => { if (await save({ kind: 'playlist', id: p.id, price: v })) { p.price = toCents(v); redo(); } });
+      const pin = price(p.price, '—', async v => {
+        if (toCents(v) > 0 && !(p.price > 0) && !await offerOk(p, p.tracks)) { pin.value = ''; return; }
+        if (await save({ kind: 'playlist', id: p.id, price: v })) { p.price = toCents(v); redo(); } });
       pin.setAttribute('aria-label', 'Release price, MP3, in euro');
       const head = h('div.rel-head',
         h('button.rel-tog', { 'aria-expanded': String(open), title: open ? 'Hide tracks' : 'Show tracks', onclick: () => { open ? openSet.delete(p.id) : openSet.add(p.id); redo(); } },
           h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),   // without a cover, the same drawn picture as in Library
-          h('span.g', h('b', p.title), h('small', [p.kind, (p.date || '').slice(0, 4), p.visibility !== 'public' && p.visibility, `${on.length}/${p.tracks.length} tracks`, p.tags_ok ? 'tags OK' : null].filter(Boolean).join(' · ')))),
+          h('span.g', h('b', p.title), h('small', [p.kind, (p.date || '').slice(0, 4), p.visibility !== 'public' && p.visibility, `${on.length}/${p.tracks.length} tracks`, issues.length ? 'check tags' : 'tags OK'].filter(Boolean).join(' · ')))),
         chip,
         h('label.rel-price', h('span', 'MP3 €'), pin),
         h('span.rel-ll', whole ? eur(p.price + sh.extra) : blocked ? 'not whole' : '', whole && h('small', 'lossless')));
       const body = open && h('div.rel-body',
         blocked && h('p.msg', 'This release has a price but is not sold whole, because some tracks are not ticked. Buyers can still get the ticked tracks one by one.'),
         h('div.rel-tools',
-          h('label.check', h('input', { type: 'checkbox', checked: !!p.tags_ok, onchange: async e => { if (await save({ kind: 'playlist', id: p.id, tags_ok: e.target.checked })) { p.tags_ok = e.target.checked ? 1 : 0; redo(); } } }), h('span', 'Tags OK')),
+          issues.length ? h('button.btn.sm.rel-tags.no', { title: 'What the downloads of this release would still miss', onclick: () => offerCheck(issues, p.title, it => shopJump(p, it), false) }, I('close'), `Check tags: ${issues.length} thing${issues.length === 1 ? '' : 's'}`)
+            : h('span.rel-tags', { title: 'Every download gets fresh tags from this release’s details, and nothing is missing.' }, I('check'), 'Tags OK'),
           (whole || single[0]) && h('button.btn.sm', { title: 'A paid order without PayPal, to see the download page', onclick: () => test(p, whole ? null : single[0]) }, 'Test order'),
           h('a.btn.sm', { href: '/p/' + p.slug }, 'Open release')),
         h('div.trk.hd', h('span'), h('span', '#'), h('span', 'Track'), h('span.r', 'MP3 €'), h('span.r', 'Lossless')),
         p.tracks.map((t, i) => { const c = t.price || base;
           return h('div.trk' + (t.sale ? '' : '.off'),
-            h('input', { type: 'checkbox', checked: !!t.sale, 'aria-label': 'For sale: ' + t.title, onchange: async e => { if (await save({ kind: 'track', id: t.id, sale: e.target.checked })) { t.sale = e.target.checked; redo(); } else e.target.checked = !!t.sale; } }),
+            h('input', { type: 'checkbox', checked: !!t.sale, 'aria-label': 'For sale: ' + t.title, onchange: async e => {
+              if (e.target.checked && !await offerOk(p, [t])) { e.target.checked = false; return; }
+              if (await save({ kind: 'track', id: t.id, sale: e.target.checked })) { t.sale = e.target.checked; redo(); } else e.target.checked = !!t.sale; } }),
             h('span.n', String(i + 1)),
             h('span.ti', t.title, t.artist && t.artist !== p.artist ? h('small', t.artist) : null, !t.lossless && h('small', 'MP3 only')),
             price(t.price, base ? (base / 100).toFixed(2) : '—', async v => { if (await save({ kind: 'track', id: t.id, price: v })) { t.price = toCents(v); redo(); } }),
@@ -4515,7 +4619,21 @@ function upPaneAccess(U) {
     el.visNote,
     h('div.up-dl', h('div.up-dl-h', h('h4.t-cap', 'Downloads'), h('small', 'MP3. Lossless uploads also as FLAC, WAV and AIFF.')),
       h('div.up-opts.up-dls', { role: 'radiogroup', 'aria-label': 'Downloads' }, [['off', 'Listen only', el.dlOff], ['on', 'Listen and download', el.dlOn]].map(([v, t, text]) =>
-        pick('up-dl', v, U.dl ? 'on' : 'off', x => { U.dl = x === 'on'; U.dlSet = true; upAccess(U); }, h('b', t), text)))));
+        pick('up-dl', v, U.dl ? 'on' : 'off', async x => {
+          if (x === 'on' && !U.dl && !await upOfferOk(U)) { el.pop.querySelector('input[name="up-dl"][value="off"]').checked = true; return; }
+          U.dl = x === 'on'; U.dlSet = true; upAccess(U); }, h('b', t), text)))));
+}
+/* the check before you offer, on what the popup knows; a line goes back to Details, to its field */
+async function upOfferOk(U) {
+  const p = { kind: U.kind === 'loose' ? 'playlist' : 'release', cover: U.cover || U.pl?.cover, date: U.date, artist: U.artist };
+  const ts = U.kind === 'mix' ? [] : U.files.map(f => ({ id: f.key, title: f.title, artist: f.artist }));
+  U.el.pop.inert = true;   // the dialog opens over the popup
+  try { return await offerCheck(offerIssues(p, ts), U.title || 'this', it => {
+    U.el.pop.inert = false; upStep(3);
+    const pane = U.el.panes[2], row = it.tid && pane.querySelector(`.up-trk[data-tid="${CSS.escape(it.tid)}"]`);
+    jumpTo(it.what === 'cover' ? pane.querySelector('.up-coverrow .btn') : it.what === 'date' ? U.el.date
+      : row ? row.querySelectorAll('input')[it.what === 'artist' ? 1 : 0] : null);
+  }); } finally { U.el.pop.inert = false; }
 }
 /* what depends on the choice: who could download, and what else there is to know (the teaser) */
 function upAccessText(U) {

@@ -5,7 +5,8 @@
    Starts an empty local site; uploads in Chromium; reads every tag back with ffprobe (and the ID3 URL frame with a small
    reader of its own); checks the audio is the stored audio, byte for byte and decoded; edits a title and downloads again;
    checks every zip with Python's zipfile.testzip(); checks the tagged FLAC still decodes in WebKit and Chromium (how WAV
-   and AIFF are made). Needs wrangler, ffmpeg, python3 and playwright-core with its browsers; downloads nothing.
+   and AIFF are made). A5b: WAV and AIFF made by the page in WebKit, Chromium and Firefox (tags, cover, LIST/INFO, the master's
+   exact samples), a bought WAV, the check before you offer, "Tags OK" from the data. Needs wrangler, ffmpeg, python3 and playwright-core with its browsers; downloads nothing.
    Not checked here: Cloudflare's 10 ms CPU limit and its limit on reads per request (only on a real site). */
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -347,6 +348,87 @@ try {
     }, [`/dl/${a}?p=${rel.slug}&fmt=flac&as=wav`, `/dl/${a}?p=${rel.slug}&fmt=flac&as=retag`, `/dl/${d}?p=${rel.slug}&fmt=flac&as=aiff`, `/dl/${d}?p=${rel.slug}&fmt=flac&as=retag`]);
     check(!res.some(x => x.startsWith('error')) && res[0] === res[1] && res[2] === res[3], `${engine}: tagged FLAC decodes to as many samples as the stored one`, res.join(', '));
     if (br !== browser) await br.close();
+  }
+
+  /* ---------------------------------------------------------------- A5b: WAV and AIFF with tags */
+  console.log('\nWAV and AIFF made in the browser, with tags (A5b)');
+  {
+    const id3 = await get(`/dl/${a}?p=${rel.slug}&fmt=flac&as=wav&tags=id3`), mp3 = await get(`/dl/${a}?p=${rel.slug}&fmt=mp3`);
+    const n = readId3(id3.buf)?.size;
+    check(n && id3.buf.subarray(0, n).equals(mp3.buf.subarray(0, readId3(mp3.buf).size)) && id3.buf.subarray(n).equals(single1[a + 'flac'].length === id3.buf.length - n ? single1[a + 'flac'] : await get(`/dl/${a}?p=${rel.slug}&fmt=flac`).then(r => r.buf)),
+      'tags=id3: the same ID3 block as the MP3’s, then the tagged FLAC');
+    const old = await get(`/dl/${a}?p=${rel.slug}&fmt=flac&as=wav`);
+    check(old.buf.toString('latin1', 0, 4) === 'fLaC', 'without tags=id3 (a page from before) the plain tagged FLAC, as before');
+  }
+  const riff = (b, aiff) => {   // the chunks, and whether the sizes add up
+    const out = {}, rd = o => aiff ? b.readUInt32BE(o) : b.readUInt32LE(o);
+    let o = 12; while (o + 8 <= b.length) { const id = b.toString('latin1', o, o + 4), n = rd(o + 4); out[id] = b.subarray(o + 8, o + 8 + n); o += 8 + n + (n & 1); }
+    return { chunks: out, ok: o === b.length && rd(4) + 8 === b.length };
+  };
+  const wavWant = { [a]: [want(a, REL2, 1, 4), 'a plain WAV (16 bit)'], [d]: [want(d, REL2, 4, 4), 'laptop file (24 bit, 48 kHz)'] };
+  for (const engine of ['webkit', 'chromium', 'firefox']) {
+    const br = engine === 'chromium' ? await pw.chromium.launch({ channel: 'chromium' }) : await pw[engine].launch();
+    const cx = await br.newContext({ acceptDownloads: true });
+    await cx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+    const pg = await cx.newPage(), errs = [];
+    pg.on('pageerror', er => errs.push(er.message));
+    await pg.goto(`${site.front}/p/${rel.slug}`); await pg.waitForSelector('.row');
+    for (const [id, [w, label]] of Object.entries(wavWant)) for (const fmt of ['wav', 'aiff']) {
+      const dl = pg.waitForEvent('download', { timeout: 120000 });
+      await pg.evaluate(([i, sl, f]) => { const x = document.createElement('a'); x.href = `/dl/${i}?p=${sl}&fmt=${f}`; document.body.append(x); x.click(); x.remove(); }, [id, rel.slug, fmt]);
+      const file = join(dir, `${engine}-${id}.${fmt}`); await (await dl).saveAs(file);
+      const buf = readFileSync(file), diff = [], got = tagsOf(file), r = riff(buf, fmt === 'aiff');
+      if (!r.ok) diff.push('chunk sizes do not add up');
+      const tag = r.chunks[fmt === 'aiff' ? 'ID3 ' : 'id3 '];
+      // the reference through the same address as the page: the site's address is inside the tags
+      const ref = Buffer.from(await (await fetch(`${site.front}/dl/${id}?p=${rel.slug}&fmt=mp3`, { headers: { cookie: 'site_s=' + site.session } })).arrayBuffer()), refId3 = ref.subarray(0, readId3(ref).size);
+      if (!tag || !tag.equals(refId3)) diff.push('ID3 chunk is not the MP3’s ID3 block');
+      for (const [k, v] of [['title', w.title], ['artist', w.artist], ['album', w.album], ['date', w.date], ['track', w.track]]) if (got[k] !== v) diff.push(`${k}: got ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)}`);
+      if (fmt === 'wav') {   // LIST/INFO, for Windows Explorer
+        const list = r.chunks.LIST, info = {};
+        if (list?.toString('latin1', 0, 4) === 'INFO') for (let o = 4; o + 8 <= list.length;) { const k = list.toString('latin1', o, o + 4), n = list.readUInt32LE(o + 4); info[k] = list.toString('utf8', o + 8, o + 8 + n).replace(/\0+$/, ''); o += 8 + n + (n & 1); }
+        for (const [k, v] of [['INAM', w.title], ['IART', w.artist], ['IPRD', w.album], ['ITRK', w.track], ['ICRD', String(w.date).slice(0, 4)], ['IGNR', w.genre || undefined], ['ICMT', w.comment || undefined]]) if (info[k] !== v) diff.push(`LIST ${k}: got ${JSON.stringify(info[k])}, expected ${JSON.stringify(v)}`);
+      }
+      const v = probe(file).streams.find(x => x.codec_type === 'video');
+      if (!v || v.width !== w.cover) diff.push(`cover ${v ? v.width : 'missing'}`);
+      if (pcm(file) !== pcm(save('st.flac', stored(id, 'flac')))) diff.push('samples differ from the stored FLAC');
+      check(!diff.length && !errs.length, `${engine}: ${fmt.toUpperCase()} of the ${label}: tags, cover, LIST/INFO, chunk sizes, the master’s exact samples`, [...diff, ...errs].join('; '));
+    }
+    await br.close();
+  }
+  {   // a bought file: same tags (the order's own address)
+    const br = await pw.webkit.launch(), cx = await br.newContext({ acceptDownloads: true }), pg = await cx.newPage();
+    await pg.goto(`${site.front}/order/testorder1`); await pg.waitForSelector('a[href*="/dl/order/"]');
+    const dl = pg.waitForEvent('download', { timeout: 120000 });
+    await pg.evaluate(i => { const x = document.createElement('a'); x.href = `/dl/order/testorder1/t/${i}?fmt=wav`; document.body.append(x); x.click(); x.remove(); }, a);
+    const file = join(dir, 'bought.wav'); await (await dl).saveAs(file);
+    const got = tagsOf(file);
+    check(got.title === all[a].title && got.album === REL2.title && pcm(file) === pcm(save('st.flac', stored(a, 'flac'))), 'a bought WAV (WebKit): tags and the master’s samples', JSON.stringify(got));
+    await br.close();
+  }
+
+  /* ---------------------------------------------------------------- A5b: the check before you offer, and "Tags OK" */
+  console.log('\nthe check before you offer and “Tags OK” (A5b)');
+  {
+    const pg = await (await browser.newContext()).newPage();
+    await pg.goto(site.front + '/legal');
+    await pg.waitForFunction(() => typeof S !== 'undefined' && S.site);
+    const res = await pg.evaluate(() => {
+      const titles = ['05_Init_160BPM_v3', 'Init 160 BPM', 'Track v2', 'Song.wav', '05 - Init', '05Init', 'Ä Title — with ünïcode', 'Love 2-Step', '99 Problems', 'Final Countdown', 'Bee Track'];
+      const flagged = titles.filter(t => FILE_LIKE.test(t));
+      const all = offerIssues({ kind: 'release' }, [{ id: 'x', title: 'a_b', artist: '', notag: true }]).map(i => i.what);
+      const none = offerIssues({ kind: 'release', cover: 'c', date: '2025', artist: 'A' }, [{ id: 'x', title: 'Fine', artist: '' }]).length;
+      const pl = offerIssues({ kind: 'playlist', cover: 'c' }, []).length;
+      return { flagged, all, none, pl };
+    });
+    check(JSON.stringify(res.flagged) === JSON.stringify(['05_Init_160BPM_v3', 'Init 160 BPM', 'Track v2', 'Song.wav', '05 - Init', '05Init']), 'titles that look like file names, and ones that don’t', res.flagged.join(' | '));
+    check(JSON.stringify(res.all) === JSON.stringify(['cover', 'date', 'title', 'notag']) && res.none === 0 && res.pl === 0, 'what the check lists (no cover, no date, a file-name title, a file without fresh tags); nothing when all is there; a playlist needs no date', JSON.stringify(res));
+    sql(`UPDATE tracks SET flac_at=-1 WHERE id='${c}'`);
+    const sh = await api('GET', '/api/admin/shop'), mine = sh.playlists.find(p => p.id === rel.id);
+    check(mine.tracks.find(t => t.id === c).notag === true && mine.tracks.filter(t => t.notag).length === 1 && !('tags_ok' in mine), 'Shop knows which file keeps its old tags; the hand-set “Tags OK” is gone');
+    sql(`UPDATE tracks SET flac_at=NULL WHERE id='${c}'`);
+    const note = tool('tag', '--dry-run', lap.slug);
+    check(note.stdout.includes('Not needed any more'), 'mycel.py tag says it is no longer needed', (note.stdout + note.stderr).slice(-200));
   }
   await browser.close();
 } catch (er) {

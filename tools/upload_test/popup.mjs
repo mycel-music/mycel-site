@@ -336,7 +336,22 @@ try {
       await choose(page, () => page.locator('.up-pick').click(), [had]);
       await done(page); await saved(page);
       /* this release becomes public; then a file is added, and stopped */
-      await page.locator('.up-step').nth(3).click(); await pane('.up-opt').filter({ hasText: 'Public' }).click(); await pane('.up-dls .up-opt').filter({ hasText: 'Listen and download' }).click();
+      await page.locator('.up-step').nth(3).click(); await pane('.up-opt').filter({ hasText: 'Public' }).click();
+      /* the check before you offer (A5b): this one has no cover. "Not yet" leaves downloads off; a line goes back to Details;
+         "Offer it anyway" switches them on */
+      await pane('.up-dls .up-opt').filter({ hasText: 'Listen and download' }).click();
+      { await page.waitForSelector('#modal .offer-checks', { timeout: 5000 }).catch(() => {});
+        const lines = await page.locator('#modal .offer-checks li').allInnerTexts();
+        check(lines.some(l => /^No cover/.test(l)), 'Listen and download first lists what is missing', lines.join(' / '));
+        await page.locator('#modal .dlg-btns .btn', { hasText: 'Not yet' }).click();
+        check(!(await page.evaluate(() => UP.dl)) && await pane('.up-dls input[value="off"]').isChecked(), '“Not yet” leaves downloads off');
+        await pane('.up-dls .up-opt').filter({ hasText: 'Listen and download' }).click();
+        await page.locator('#modal .offer-checks .linkish', { hasText: 'No cover' }).click();
+        check((await up(page)).step === 3 && await page.evaluate(() => document.activeElement?.closest('.up-coverrow') != null), 'a line goes back to Details, to the cover');
+        await page.locator('.up-step').nth(3).click();
+        await pane('.up-dls .up-opt').filter({ hasText: 'Listen and download' }).click();
+        await page.locator('#modal .dlg-btns .btn', { hasText: 'Offer it anyway' }).click();
+        check(await page.evaluate(() => UP.dl) && !await page.evaluate(() => UP.el.pop.inert), '“Offer it anyway” switches them on, and the popup works again'); }
       await saved(page); st = await up(page);
       check((await release(st.slug)).visibility === 'public', 'a finished release is public');
       const stuck = e => { if (e.path.endsWith('/mpu/part') && e.n >= 2) return { status: 503 }; };

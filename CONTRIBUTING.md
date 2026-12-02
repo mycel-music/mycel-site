@@ -110,6 +110,15 @@ in every change.
   registered, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/tags.mjs`: browser uploads and files from
   `mycel.py`, every tag read back with ffprobe, the audio byte for byte, range requests, every zip through Python's
   `zipfile.testzip()`, a title edit, files from before the tags existed, and the tagged FLAC decoded in WebKit and Chromium.
+  WAV and AIFF are made by the page from the FLAC (`convertDownload()`, `pcmFile()` in `app.js`): it asks with `tags=id3`, the
+  worker sends the ID3 block in front of the FLAC, and the page writes it into the file (`id3 ` and LIST/INFO in WAV, `ID3 ` in
+  AIFF). Browsers turn samples into numbers differently (Chromium divides positive ones by 32767, WebKit by 32768); `pcmFile()`
+  finds out which, so the file has the master's exact samples. `tags.mjs` checks that in WebKit, Chromium and Firefox.
+- **Before a release becomes downloadable or goes on sale**, the page lists what is missing or looks unfinished
+  (`offerIssues()` and `offerCheck()` in `app.js`): from the release editor's Downloads field, Shop (a price or a ticked
+  track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field
+  (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
+  `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
   always go with `static/vendor/`: never send those files without them. After a change to any of them, run
   `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;

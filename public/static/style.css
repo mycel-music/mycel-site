@@ -100,7 +100,7 @@
   --z-sticky: 6; --z-ext: 29; --z-player: 30; --z-tooltip: 30; --z-float: 40; --z-modal: 50; --z-menu: 55; --z-toast: 60;
 
   /* time */
-  --dur-fast: .15s; --dur: .2s; --dur-slow: .3s;
+  --dur-fast: .15s; --dur: .2s; --dur-slow: .3s; --dur-mark: 2.4s;
 }
 @media (min-width: 800px) { :root { --pad: 40px; } }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ex: #a891e0; } }
@@ -978,6 +978,11 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .checks li small { display: block; color: var(--mut); font-size: inherit; }
 .checks a { text-decoration: underline; }
 .checks-w > .msg { margin: 0 0 var(--sp-3); }
+/* the check before you offer: each line jumps to its field */
+.offer-checks .linkish { color: inherit; text-align: left; }
+/* a field reached from that list, marked for a moment */
+.jumped { outline: 2px solid transparent; outline-offset: var(--sp-1); border-radius: var(--r); animation: jumped var(--dur-mark) ease-out; }
+@keyframes jumped { from, 40% { outline-color: var(--acc); } }
 .shop-bar { display: flex; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-1); }
 .shop-bar input { flex: 1; min-width: 0; }
 .shop-bar .dd { flex: 0 0 auto; width: auto; }
@@ -998,6 +1003,9 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .rel-ll small { display: block; color: var(--mut); font-size: var(--fs-micro); }
 .rel-body { padding: var(--sp-0) 0 var(--sp-4); }
 .rel-tools { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; padding: var(--sp-1) 0 var(--sp-2); }
+/* "Tags OK", worked out from the release's details (offerIssues() in app.js); when something is missing, a button to the list */
+.rel-tags { display: inline-flex; gap: var(--sp-1); align-items: center; font-size: var(--fs-small); color: var(--body); }
+.btn.sm.rel-tags.no { border-color: var(--acc); color: var(--acc); }
 .trk { display: grid; grid-template-columns: 22px 22px minmax(0, 1fr) 92px 76px; gap: var(--sp-2); align-items: center; padding: var(--sp-1) 0; border-top: 1px solid var(--line); font-size: var(--fs-text); }
 .trk.hd { border-top: 0; color: var(--mut); font: var(--fs-micro) var(--mono); text-transform: uppercase; letter-spacing: var(--ls-tag); }
 .trk .n { color: var(--mut); font: var(--fs-cap) var(--mono); }
