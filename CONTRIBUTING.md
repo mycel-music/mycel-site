@@ -76,6 +76,13 @@ in every change.
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/popup.mjs`: it uploads for real to an empty local site
   in WebKit, Chromium and Firefox, at both sizes, light and dark. The site knows a file it has seen, so a test that uploads the
   same file twice gets "already on your site" the second time.
+- **Dates that people type** go through `dateField()` (`app.js`): it keeps `2025`, `2025-12` or `2025-12-01`, writes what it
+  understood into the field, and asks when a date could be two days. Never save such a field as it was typed: the lists sort
+  by it. After a change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/dates.mjs`.
+- **After a change to the storage meter or its cost** (`r2…`, `r2Shares()` for the sizes in Library and Settings, and `storageSection()` in `app.js`, the `.r2-` styles,
+  `storage_bytes`), run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs`. What Cloudflare gives
+  for free and what it charges are only in `R2_FREE_GB` and `R2_USD_PER_GB`, with the date of the last check. When they
+  change, work out the test's expected values again by hand.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
   always go with `static/vendor/`: never send those files without them. After a change to any of them, run
   `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;

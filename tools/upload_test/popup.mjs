@@ -80,6 +80,15 @@ try {
       await page.getByRole('button', { name: 'Add music' }).first().click();
       await page.waitForSelector('.up-pop'); await shot(page, `${tag}-01-type`); await scan(page, 'type');
       check((await up(page)).step === 1, 'Add music asks for the type first');
+      { const t = (await page.locator('.up-pane:not([hidden])').innerText()).replace(/\s+/g, ' ');
+        check(/Everything starts private: only you can hear it\. You choose who else can in step 4, Access\./.test(t) && /show it as a teaser \(“coming soon”\) that visitors can’t hear yet/.test(t)
+          && /becomes a chapter listeners can jump to/.test(t) && /SoundCloud, Mixcloud or YouTube, you can add its link later in Admin → Media/.test(t) && /B-sides, rarities and your back catalogue/.test(t), 'each type says what it is for, and that everything starts private');
+        const tops = await page.locator('.up-type').evaluateAll(x => x.map(e => [...e.querySelectorAll('.up-why')].map(y => y.getBoundingClientRect().top)));
+        check(tops.length === 3 && tops.every(x => x.length === 2) && (sz === 'phone' || tops.every(x => x.every((t, j) => Math.abs(t - tops[0][j]) <= 1))), 'each type has two short parts, which line up across the cards on a laptop', JSON.stringify(tops));
+        const last = await page.locator('.up-type').last().locator('b').boundingBox(), foot = await page.locator('.up-foot').boundingBox();
+        check(last.y + last.height < foot.y, 'all three names can be seen without scrolling', `${Math.round(foot.y - last.y - last.height)} px above the footer`);
+        const a = await page.locator('.up-type .up-art').evaluateAll(x => x.map(e => { const r = e.getBoundingClientRect(), c = e.parentElement.getBoundingClientRect(); return { w: r.width, h: r.height, part: r.width / c.width, shapes: e.querySelectorAll('circle, path').length, hid: e.getAttribute('aria-hidden') }; }));
+        check(a.length === 3 && a.every(x => x.shapes && x.hid === 'true' && (sz === 'phone' ? Math.abs(x.w - 64) < 1 && Math.abs(x.h - 64) < 1 : x.part > .98 && Math.abs(x.w / x.h - 1.6) < .05)), 'each type has its drawing: a small square on a phone, the top of the card on a laptop', a.map(x => `${Math.round(x.w)}×${Math.round(x.h)}`).join(', ')); }
       await page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'A release' }).click();
       await page.waitForFunction(() => UP.test); check((await up(page)).test.ok, 'the self-test passes before a file is chosen');
       await shot(page, `${tag}-02-files-empty`); await scan(page, 'files, empty');
@@ -105,9 +114,32 @@ try {
       const t2 = page.getByLabel('Title of track 2'); await t2.fill('Leaf Litter (edit)'); await t2.blur();
       const label = page.locator('.up-pane:not([hidden]) label.f', { hasText: 'Label' }).locator('input'); await label.fill('Bench Records'); await label.blur();
       await page.getByRole('button', { name: 'Next: Access' }).click(); await shot(page, `${tag}-05-access`); await scan(page, 'access');
-      { const t = await page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'Teaser' }).innerText(); check(/coming soon\. Nobody can hear it yet\./.test(t) && /text for visitors/.test(t) && /Planned for later: collecting pre-orders/.test(t), 'Teaser says what it does, and what is planned', t.replace(/\s+/g, ' ')); }
+      { const acc = page.locator('.up-pane:not([hidden])'), txt = async () => (await acc.innerText()).replace(/\s+/g, ' ');
+        const names = await acc.locator('.up-vis b').allInnerTexts(), t = await txt();
+        check(names.join() === 'Only me,Teaser,Superfans,Public' && await acc.locator('.up-vis .up-art svg').count() === 4, 'four choices with their moons, from a new one to a full one', names.join());
+        check(/Private until every file has arrived\. Change it at any time\. Private links and team access always work\./.test(t) && /Only you, until you share a private link or give your team access/.test(t) && !/Nobody else can open it|Nobody can hear it/.test(t) && await acc.locator('.up-fact').count() === 8, 'they say who can hear it, with private links, and the same two facts each');
+        const box = await acc.locator('.up-vis').evaluateAll(x => x.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })), near = (a, b) => Math.abs(a - b) <= 1;
+        check(sz === 'phone' ? box.every(r => near(r[0], box[0][0])) : near(box[0][1], box[1][1]) && near(box[2][1], box[3][1]) && box[2][1] > box[0][1] && near(box[0][0], box[2][0]) && near(box[0][2], box[3][2]), sz === 'phone' ? 'one below the other on a phone' : 'two and two on a laptop', JSON.stringify(box.map(r => r.map(Math.round))));
+        const room = await page.evaluate(() => [UP.el.body.scrollHeight, UP.el.body.clientHeight]);
+        if (sz === 'laptop') check(room[0] <= room[1], 'all of it fits without scrolling on a laptop', room.join(' of '));
+        const rows = await acc.locator('.up-fact').evaluateAll(x => x.map(e => { const [l, d, v] = [...e.children].map(y => y.getBoundingClientRect()), box = e.parentElement.getBoundingClientRect(); return { dots: d.width, gap: Math.round(Math.max(d.left - l.right, v.left - d.right)), end: Math.round(box.right - v.right), one: v.height < 24 && l.height < 24, hid: e.children[1].getAttribute('aria-hidden') }; }));
+        check(rows.length === 8 && rows.every(r => r.dots >= 8 && r.gap <= 9 && Math.abs(r.end) <= 1 && r.one && r.hid === 'true'), 'dots lead from each label to its answer, on one line', JSON.stringify(rows.map(r => Math.round(r.dots))));
+        const seen = await page.evaluate(() => { const f = document.querySelector('.up-foot').getBoundingClientRect().top; return [...document.querySelectorAll('.up-vis b')].map(y => Math.round(f - y.getBoundingClientRect().bottom)); });
+        check(seen.every(x => x > 0), 'all four names can be seen without scrolling', seen.join(', '));
+        const art = await acc.locator('.up-vis').evaluateAll(x => x.map(e => { const a = e.querySelector('.up-art').getBoundingClientRect(); return Math.round(e.clientHeight - a.height); }));
+        if (sz === 'laptop') check(art.every(x => Math.abs(x) <= 1), 'each moon fills the height of its card', art.join(', '));
+        check(!await acc.locator('.up-vis-note').isVisible(), 'nothing about pre-orders unless Teaser is chosen');
+        const said = {};
+        for (const n of names) { await acc.locator('.up-vis', { hasText: n }).first().click(); said[n] = (await acc.locator('.up-dls .up-opt').last().innerText()).replace(/\s+/g, ' ');
+          if (n === 'Teaser') { const note = (await acc.locator('.up-vis-note').innerText()).replace(/\s+/g, ' '); check(/text for visitors in the release’s editor/.test(note) && /planned for later/i.test(note) && /Collecting pre-orders/.test(note), 'Teaser says what comes next, and what is planned', note); await shot(page, `${tag}-05b-teaser`); await scan(page, 'access, teaser'); } }
+        if (sz === 'laptop') {   // a site with the superfan pass off has three choices
+          const three = await page.evaluate(() => { const m = S.site.settings.mod_superfan; S.site.settings.mod_superfan = 'off'; upDraw(); const x = [...document.querySelectorAll('.up-vis')].map(e => Math.round(e.getBoundingClientRect().width)), r = [x.length, Math.min(...x), UP.el.body.clientWidth, UP.el.body.scrollHeight, UP.el.body.clientHeight]; S.site.settings.mod_superfan = m; upDraw(); return r; });
+          check(three[0] === 3 && three[1] > three[2] * .9 && three[3] <= three[4], 'with three choices none is left alone, and it fits too', three.join(', '));
+        }
+        check(/Only people you share it with\.$/.test(said['Only me']) && /Only people you share it with, not visitors\.$/.test(said.Teaser) && /Superfans, and people you share it with\.$/.test(said.Superfans) && /Everyone\.$/.test(said.Public), 'Downloads says who it would be, for each choice', JSON.stringify(said));
+        check(/unless a private link or team role allows them/.test(await txt()) && /MP3\. Lossless uploads also as FLAC, WAV and AIFF\./.test(await txt()), 'that some can download even if it is off, and which formats there are'); }
       await page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'Public' }).click();
-      await page.locator('.up-checks input').check();
+      await page.locator('.up-dls .up-opt', { hasText: 'Listen and download' }).click();
       await page.getByRole('button', { name: 'Finish' }).click(); await shot(page, `${tag}-06-done-waiting`); await scan(page, 'done, still uploading');
       const mid = await up(page);
       if (!mid.finished) {
@@ -119,6 +151,7 @@ try {
       } else check(false, 'the upload was still running at the last step');
       await done(page); await saved(page); await page.waitForTimeout(300); await saved(page);
       await shot(page, `${tag}-08-done`); await scan(page, 'done');
+      await page.waitForFunction(() => UP.shown === 1 && (!UP.myc?.info() || UP.myc.info().done), null, { timeout: 5000 }).catch(() => {});   // the glide to the end
       const end = await up(page);
       check(end.p === 1 && end.myc?.done !== false && end.files.every(s => s === 'done'), 'all six are done and the bar is full', JSON.stringify(end.files));
       await page.waitForFunction(() => UP.myc?.info()?.done, null, { timeout: 5000 }).then(() => check(true, 'the mycelium is complete at 100 %'), () => check(false, 'the mycelium is complete at 100 %'));
@@ -128,6 +161,31 @@ try {
       check(r.visibility === 'public' && r.download === 'free', 'who can hear it is applied at the end', `${r.visibility}, downloads ${r.download}`);
       check(!!r.cover, 'the picture among the files is the cover');
       check(r.tracks.every(t => t.duration > 11 && t.formats?.includes('flac')), 'every track has its FLAC and its length');
+      { const q = page.locator('.up-pane:not([hidden]) .up-next-o');
+        const sides = await q.evaluateAll(x => x.map(e => { const s = e.querySelector('.up-side'), r = s.getBoundingClientRect(), moving = [...s.querySelectorAll('.up-n-rise, .up-n-l, .up-n-r, .up-n-sat')].map(y => getComputedStyle(y).animationName).filter(n => n !== 'none'); return { w: Math.round(r.width), hid: s.getAttribute('aria-hidden'), moving: moving.length, text: e.innerText.trim().split('\n')[0] }; }));
+        check(sides.length === 3 && sides.every(x => x.w === 48 && x.hid === 'true' && x.moving > 0), 'each side quest has its small drawing, which moves once when the step is ready', JSON.stringify(sides));
+        const peek = page.locator('.up-pane:not([hidden]) .up-peek');
+        if (sz === 'laptop') {
+          const seen = [];
+          for (let i = 0; i < 3; i++) { await q.nth(i).hover(); seen.push((await peek.locator('b').innerText())); }
+          await q.nth(1).focus(); seen.push(await peek.locator('b').innerText());
+          const fit = await page.evaluate(() => [UP.el.body.scrollHeight, UP.el.body.clientHeight]);
+          check(seen.join('|') === 'Your release page|A link for one person|The next release|A link for one person' && /even while it is private/.test(await peek.innerText()) && fit[0] <= fit[1], 'below them a preview follows the pointer and the keyboard, and it fits', seen.join(' | ') + ', ' + fit.join(' of '));
+          check(await q.evaluateAll(x => x.every(e => getComputedStyle(e.querySelector('.up-next-peek')).display === 'none' && getComputedStyle(e.querySelector('.up-next-t small')).display !== 'none')), 'on a laptop the cards keep their short line and carry no preview of their own');
+          await shot(page, `${tag}-08b-peek`); await page.mouse.move(2, 2);
+        } else {
+          check(!await peek.isVisible(), 'on a phone there is no hover, so no preview below the cards');
+          const cards = await q.evaluateAll(x => x.map(e => { const p = e.querySelector('.up-next-peek'), a = p.querySelector('.up-peek-art'), r = a.getBoundingClientRect(), c = e.getBoundingClientRect();
+            return { k: e.querySelector('b').innerText, w: Math.round(r.width), hid: a.getAttribute('aria-hidden'), inside: r.left >= c.left && r.right <= c.right && p.getBoundingClientRect().bottom <= c.bottom, text: p.innerText.trim(), short: getComputedStyle(e.querySelector('.up-next-t small')).display }; }));
+          const want = await page.evaluate(() => ['open', 'link', 'more'].map(k => upPeekText(UP, k)[1]));
+          check(cards.length === 3 && cards.every((c, i) => c.w === 88 && c.hid === 'true' && c.inside && c.short === 'none' && c.text === want[i]) && !/once everything has arrived/.test(cards[0].text) && /even while it is private/.test(cards[1].text),
+            'on a phone each side quest carries its own small preview, with what it lets you do, up to date', JSON.stringify(cards.map(c => [c.k, c.w, c.inside, c.short, c.text.slice(0, 40)])));
+          await shot(page, `${tag}-08b-cards`);
+          await page.locator('.up-pane:not([hidden]) .up-next').evaluate(e => e.scrollIntoView({ block: 'end' })); await shot(page, `${tag}-08c-cards-end`);
+        }
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        check(await q.first().evaluate(e => getComputedStyle(e.querySelector('.up-n-rise')).animationName === 'none'), 'with reduced motion it stands still');
+        await page.emulateMedia({ reducedMotion: 'no-preference' }); }
       await page.locator('.up-step').nth(1).click(); await shot(page, `${tag}-09-files-done`); await scan(page, 'files, done');
       await page.locator('.up-step').nth(4).click();
       await page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'Make a private link' }).click();
@@ -186,8 +244,9 @@ try {
       await closeUp();
 
       console.log(`\n${engine}: a file that can't be read, and one whose request fails`);
-      site.proxy.cut = 0; site.proxy.rules.length = 0;   // an answer that fails, once (a cut connection Chromium sends again by itself, unseen)
-      site.proxy.rules.push(e => { if (e.path.endsWith('/mpu/part') && e.n === 2 && !site.proxy.cut) { site.proxy.cut = 1; return { status: 503 }; } });
+      site.proxy.cut = 0; site.proxy.rules.length = 0;   // an answer that fails until the test lets go (a cut connection Chromium sends again by itself, unseen)
+      let held = true;
+      site.proxy.rules.push(e => { if (e.path.endsWith('/mpu/part') && e.n === 2 && held) { site.proxy.cut++; return { status: 503 }; } });
       await page.getByRole('button', { name: 'Add music' }).first().click();
       await pane('.up-opt').filter({ hasText: 'A release' }).click();
       const errRow = page.waitForFunction(() => document.querySelector('.up-row[data-state="err"] .up-err')?.textContent, null, { timeout: 90000 }).then(x => x.jsonValue());   // it may be over within seconds
@@ -197,8 +256,12 @@ try {
       const errText = await errRow;
       check(/(Lost the connection|The site did not answer)\. Trying again in \d+ s/.test(errText), 'a request that fails is said in the row, with the seconds until the next try', errText);
       await shot(page, `${engine}-12-errors`); await scan(page, 'errors');
-      const m1 = await page.evaluate(() => UP.myc.info().shown); await page.waitForTimeout(700);
-      check(await page.evaluate(() => document.querySelector('.up-row[data-state="err"]') ? UP.myc.info().shown : -1) === m1 || !await page.locator('.up-row[data-state="err"]').count(), 'the mycelium waits while the upload waits');
+      /* the request keeps failing until the test lets go: once nothing else can move on, the bar and the mycelium stand still */
+      const still = () => page.evaluate(() => ({ p: UP.p, shown: UP.shown, myc: UP.myc.info().shown, finished: UP.finished }));
+      let m1 = await still(), m2 = null;
+      for (let i = 0; i < 40; i++) { await page.waitForTimeout(1000); m2 = await still(); if (m2.p === m1.p && m2.shown === m2.p && m1.shown === m2.shown) break; m1 = m2; }
+      check(site.proxy.cut > 0 && !m2.finished && m2.p > 0 && m2.p < 1 && m2.p === m1.p && m2.shown === m2.p && m1.shown === m2.shown && m1.myc === m2.myc, 'the bar and the mycelium wait while the upload waits', JSON.stringify([m1, m2, site.proxy.cut]));
+      held = false;
       await done(page); st = await up(page);
       check(st.files.join() === 'done,fail' || st.files.join() === 'fail,done', 'the other file still arrives', st.files.join());
       check(/1 not uploaded/.test(await page.locator('.up-line').innerText()), 'the header says one is missing', await page.locator('.up-line').innerText());
@@ -233,7 +296,11 @@ try {
       await page.keyboard.press('Escape');
       check(await page.locator('.up-stop').isHidden() && await page.evaluate(() => UP && !UP.min && UP.files.length === 7), 'Escape takes the question away and the upload goes on');
       await page.locator('.up-stop-b').click(); await page.locator('.up-stop button', { hasText: 'Stop, keep' }).click();
-      await page.waitForFunction(() => UP.finished); await saved(page);
+      await page.waitForFunction(() => UP.finished).catch(async e => {   // it got stuck here once (1 Dec 2026): say what the popup is doing
+        console.log('    stuck:', JSON.stringify(await page.evaluate(() => UP && { files: UP.files.map(f => [f.state, f.job?.state, f.error]), adding: UP.adding, gen: UP.gen, step: UP.step, finished: UP.finished, p: UP.p, shown: UP.shown, min: UP.min, stop: UP.el.stop.hidden, toast: document.querySelector('#toast').textContent })), 'frames run:', await page.evaluate(() => Promise.race([new Promise(ok => requestAnimationFrame(() => ok(true))), new Promise(ok => setTimeout(() => ok(false), 2000))])), errs.join(' | '));
+        throw e;
+      });
+      await saved(page);
       st = await up(page); r = await release(st.slug);
       check(st.step === 5 && st.files.join() === 'done,done,done,done,done,done' && await page.locator('.up-stop-b').isHidden(), 'stopped: the six files stay in the popup, on its last step', `step ${st.step}, ${st.files.join()}`);
       check(r.tracks?.length === 6 && r.visibility === 'private', 'the release has its six tracks and stays private, though Public was chosen', `${r.tracks?.length} tracks, ${r.visibility}`);
@@ -269,7 +336,7 @@ try {
       await choose(page, () => page.locator('.up-pick').click(), [had]);
       await done(page); await saved(page);
       /* this release becomes public; then a file is added, and stopped */
-      await page.locator('.up-step').nth(3).click(); await pane('.up-opt').filter({ hasText: 'Public' }).click(); await pane('.check input').check();
+      await page.locator('.up-step').nth(3).click(); await pane('.up-opt').filter({ hasText: 'Public' }).click(); await pane('.up-dls .up-opt').filter({ hasText: 'Listen and download' }).click();
       await saved(page); st = await up(page);
       check((await release(st.slug)).visibility === 'public', 'a finished release is public');
       const stuck = e => { if (e.path.endsWith('/mpu/part') && e.n >= 2) return { status: 503 }; };
@@ -318,6 +385,11 @@ try {
       const mix = mixFor[engine].p;
       await page.getByRole('button', { name: 'Add music' }).first().click();
       await pane('.up-opt').filter({ hasText: 'A mix or live set' }).click();
+      await page.evaluate(() => {   // every frame: what the bar shows, what is real, how far it is converted and what is sent
+        window.frames_ = [];
+        const f = () => { if (!UP) return; if (UP.files.length) frames_.push([+(UP.el.bar.style.getPropertyValue('--v') || 0), UP.p * 100, UP.files[0].c || 0, UP.files[0].sent || 0]); requestAnimationFrame(f); };
+        requestAnimationFrame(f);
+      });
       await choose(page, () => page.locator('.up-pick').click(), [mix]);
       await page.waitForFunction(() => UP.files.length === 1 && UP.pl);
       await pane('.up-opt').filter({ hasText: 'Keep my originals' }).click();
@@ -328,6 +400,12 @@ try {
       const tl = pane('textarea').first(); await tl.fill('00:00 Test Artist – Spore Print\n06:40 Guest – Rainwater'); await tl.blur();
       await shot(page, `${engine}-14-mix-details`); await scan(page, 'a mix, details');
       await done(page, 240000); await saved(page);
+      await page.waitForFunction(() => UP.shown === 1, null, { timeout: 5000 });
+      { const g = await page.evaluate(() => { const f = frames_; let jump = 0, ahead = 0, moved = 0;
+          for (let i = 1; i < f.length; i++) { const d = f[i][0] - f[i - 1][0]; jump = Math.max(jump, d); if (d > 0) moved++; if (f[i][1] >= f[i - 1][1]) ahead = Math.max(ahead, f[i][0] - f[i][1]); }
+          return { early: f.some(x => x[0] > .5 && x[2] > 0 && !x[3]), jump: +jump.toFixed(1), ahead: +ahead.toFixed(2), moved, of: f.length }; });
+        check(g.early, 'the bar moves with converting, before anything is sent', JSON.stringify(g));
+        check(g.jump < 15 && g.moved > 60, 'it glides instead of jumping', `${g.jump} % at most in one frame, ${g.moved} of ${g.of} frames moved`); }
       st = await up(page); r = await release(st.slug);
       if (!r.tracks?.length) console.log('   ', JSON.stringify(st), await page.evaluate(() => UP.files.map(f => [f.state, f.error, f.id, f.job?.state])), JSON.stringify(r).slice(0, 300));
       check(r.tracks?.length === 1 && Math.round(r.tracks[0].duration) === mixFor[engine].sec && /06:40 Guest/.test(r.tracklist || ''), 'the mix is one track of 21.5 minutes with its tracklist', `${r.tracks?.length} track, ${Math.round(r.tracks?.[0]?.duration)} s`);

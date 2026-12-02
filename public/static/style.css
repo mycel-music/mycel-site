@@ -467,6 +467,44 @@ details summary::-webkit-details-marker { display: none; }
 .list small { display: block; color: var(--mut); font: var(--fs-cap) var(--mono); overflow-wrap: anywhere; }
 .list .dd { width: auto; min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
 .list img { border-radius: var(--r-xs); }
+/* below a date field (dateField in app.js): which day is meant, or that it can't be read */
+.date-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); color: var(--acc); font-size: var(--fs-small); }
+.sec .date-note { margin-top: var(--sp-2); }   /* here the field has no label with its own space */
+.date-note[hidden] { display: none; }
+.date-note b { font-weight: var(--fw-semi); color: var(--fg); white-space: nowrap; }
+/* the storage meter (r2Meter in app.js): Admin → Settings and the upload popup */
+.r2-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
+.r2-t { font: var(--fs-meta) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
+.r2-t b { color: var(--fg); font-weight: var(--fw-semi); }
+.r2-bar { display: flex; height: var(--sp-2); margin-top: var(--sp-2); border-radius: var(--r-pill); background: var(--sunk); overflow: hidden; }
+.r2-bar i { display: block; width: calc(var(--v, 0) * 1%); transition: width var(--dur-slow); }
+.r2-bar .was { background: var(--fg); }
+.r2-bar .new { background: var(--acc); }
+.r2-bar .est { background: color-mix(in srgb, var(--acc) 38%, transparent); }
+.r2-meter .r2-cost { margin: var(--sp-3) 0 0; font-size: var(--fs-text); }
+.r2-meter .msg { margin: var(--sp-2) 0 0; }
+/* a list whose grey lines are columns (metaCols() in app.js): every row takes its columns from the list (subgrid), so
+   "private", "2 tracks" or "1.0 GB" sit under each other, and the title spans them. On a phone the line wraps as text */
+.list.cols { display: grid; column-gap: var(--sp-3); }
+.list.cols-lib { grid-template-columns: 40px repeat(5, auto) minmax(0, 1fr) auto; }   /* cover; kind, who, downloads, tracks, size, elsewhere; Edit */
+.list.cols-r2 { grid-template-columns: 40px auto auto minmax(0, 1fr) auto; }          /* cover; kind, tracks, who; size */
+.list.cols > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.list.cols > div > .g { grid-column: 2 / -2; display: grid; grid-template-columns: subgrid; min-width: 0; }
+.list.cols > div > .g > b { grid-column: 1 / -1; }
+.list.cols > div > :last-child { grid-column: -2; justify-self: end; }
+.list.cols .cols-m { display: contents; }
+.cols-m > span { white-space: nowrap; }
+.list.cols > div > .g > .cols-m > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 699px) {
+  .list.cols { display: block; }
+  .list.cols > div { display: flex; }
+  .list.cols > div > .g { display: block; }
+  .list.cols .cols-m { display: block; }
+  .cols-m > span { white-space: normal; }
+  .cols-m > span + span { margin-left: 1ch; }
+}
+.r2-none { flex: none; width: 40px; height: 40px; border: 1px dashed var(--line); border-radius: var(--r-xs); }   /* the row for tracks in no release or playlist: an empty square where a cover would be */
+.list + .btn.sm { margin-top: var(--sp-3); }   /* Show all, under a list */
 .fb { white-space: pre-wrap; margin: var(--sp-2) 0 0; }
 .narrow { max-width: 420px; margin: 12vh auto; }
 
@@ -1271,6 +1309,7 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
    (upOpen and the up… functions in app.js). Bar lengths come in through --v. */
 /* ---------------------------------------------------------------- the popup: a dialog on a laptop, a full sheet on a phone */
 .up-open, .up-open body { overflow: hidden; }
+.up-open #modal { z-index: var(--z-menu); }   /* the site's dialogs open over the popup */
 .up-shade { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: stretch; justify-content: center;
   background: var(--shade); animation: up-fade var(--dur) both; }
 .up-pop { --up-g: var(--sp-4); position: relative; display: flex; flex-direction: column; width: 100%; min-height: 0; background: var(--bg);
@@ -1305,16 +1344,19 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
 /* the line that is always true, and the overall bar */
 /* behind them a band of mycelium, whose front is where the bar ends (upMyc in app.js) */
 .up-top { position: relative; overflow: hidden; padding: var(--sp-10) var(--up-g) 0; border-top: 1px solid var(--line); background: var(--panel); }
-.up-line { position: relative; z-index: 2; margin: 0; font: var(--fs-meta)/var(--lh-snug) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
+.up-line { position: relative; margin: 0; font: var(--fs-meta)/var(--lh-snug) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
 .up-line b { font: var(--fw-medium) var(--fs-title)/var(--lh-snug) var(--sans); letter-spacing: var(--ls-heading); color: var(--fg); }
 .up-lrow { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--sp-3); }
-.up-stop-b { font-size: var(--fs-meta); white-space: nowrap; color: var(--mut); }
+.up-line::before, .up-stop-b::before { content: ''; position: absolute; z-index: -1; inset: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1); background: var(--panel); filter: blur(4px); }   /* the mycelium keeps away from the words, however long they are */
+.up-stop-b { position: relative; font-size: var(--fs-meta); white-space: nowrap; color: var(--mut); }
 .up-stop { padding: var(--sp-3) var(--up-g); border-bottom: 1px solid var(--line); background: var(--panel); font-size: var(--fs-text); }
 .up-stop p { margin: 0 0 var(--sp-2); }
 .up-stop-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .up-bar { position: relative; z-index: 2; height: 3px; margin: var(--sp-2) calc(var(--up-g) * -1) 0; background: var(--line); }
-.up-bar i { display: block; height: 100%; width: calc(var(--v, 0) * 1%); background: var(--acc); }
-.up-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--up-g) var(--sp-8); border-top: 1px solid var(--line); }
+.up-bar i { display: block; height: 100%; background: var(--acc); transform: scaleX(calc(var(--v, 0) / 100)); transform-origin: left; }   /* drawn on every frame, so no layout */
+.up-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--up-g); border-top: 1px solid var(--line); }
+.up-pane textarea { min-height: 72px; }
+.up-pane > :last-child { margin-bottom: 0; }   /* or a short page scrolls over empty space */
 .up-top:not([hidden]) + .up-body { border-top: 0; }
 .up-h { margin: 0 0 var(--sp-1); font-size: var(--fs-heading); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
 .up-sub { margin: 0 0 var(--sp-4); color: var(--mut); font-size: var(--fs-text); }
@@ -1334,6 +1376,25 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
 .up-opt b { font-weight: var(--fw-semi); line-height: var(--lh-snug); }
 .up-opt-n { font: var(--fs-meta) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
 .up-opt small { grid-column: 1 / -1; color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-text); }
+/* what are you adding: a drawing (UP_ART in app.js), the name, what it is, then short parts under small headings. On a
+   phone the drawing is a small square beside the name; on a laptop the parts line up across the cards */
+.up-type { grid-template-columns: 64px minmax(0, 1fr); }
+.up-type > b { grid-column: 2; align-self: end; font-size: var(--fs-lead); }
+.up-lead { grid-column: 2; color: var(--body); font-size: var(--fs-text); line-height: var(--lh-snug); }
+.up-why { grid-column: 1 / -1; display: grid; align-content: start; gap: 0; margin-top: var(--sp-1);
+  color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-snug); }
+.up-why .t-cap { color: var(--fg); }
+.up-li { position: relative; padding-left: var(--sp-3); }
+.up-li::before { content: ''; position: absolute; left: 0; top: calc(var(--lh-snug) * .5em - 2px); width: 4px; height: 4px; border-radius: var(--r-round); background: currentColor; }
+.up-art { grid-row: 1 / span 2; aspect-ratio: 1; align-self: start; border-radius: var(--r-xs); background: var(--sunk); overflow: hidden; }
+.up-art svg { display: block; width: 100%; height: 100%; fill: var(--fg); }
+.up-art stop { stop-color: var(--fg); }
+@media (min-width: 700px) {
+  .up-type { grid-template-columns: minmax(0, 1fr); grid-row: span 5; grid-template-rows: subgrid; }
+  .up-type > b, .up-lead { grid-column: 1; }
+  .up-why { gap: var(--sp-1); margin-top: var(--sp-2); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+  .up-art { grid-row: auto; aspect-ratio: 16 / 10; margin: calc(var(--sp-3) * -1) calc(var(--sp-4) * -1) var(--sp-2); border-radius: 0; }
+}
 
 /* the files: one row each. Its waveform is its progress bar */
 .up-pick { display: grid; gap: var(--sp-1); width: 100%; margin: 0; padding: var(--sp-12) var(--sp-4); }
@@ -1374,15 +1435,7 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 
 .up-keep { margin-top: var(--sp-6); }
 .up-keep h4 { margin: 0 0 var(--sp-2); }
-.up-meter { margin-top: var(--sp-6); }
-.up-meter-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
-.up-meter-t { font: var(--fs-meta) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
-.up-meter-t b { color: var(--fg); font-weight: var(--fw-semi); }
-.up-meter-bar { display: flex; height: var(--sp-2); margin-top: var(--sp-2); border-radius: var(--r-pill); background: var(--sunk); overflow: hidden; }
-.up-meter-bar i { display: block; width: calc(var(--v, 0) * 1%); transition: width var(--dur-slow); }
-.up-meter-bar .was { background: var(--fg); }
-.up-meter-bar .new { background: var(--acc); }
-.up-meter-bar .est { background: color-mix(in srgb, var(--acc) 38%, transparent); }
+.up-pane .r2-meter { margin-top: var(--sp-6); }
 
 /* details */
 .up-coverrow { display: flex; align-items: center; gap: var(--sp-4); margin: var(--sp-1) 0 var(--sp-4); }
@@ -1405,12 +1458,40 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
   .up-trk-more { grid-column: auto; }
   .up-dot { grid-area: auto; }
 }
-@media (max-width: 520px) { .up-pop .three { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .up-pop .three { grid-template-columns: 1.4fr 1fr; row-gap: 0; } .up-pop .three > :last-child { grid-column: 1 / -1; } }
 
 /* who can hear it */
-.up-checks { display: grid; gap: var(--sp-3); margin-top: var(--sp-6); }
-.up-checks .check b { display: block; font-weight: var(--fw-medium); }
-.up-checks .check small { display: block; color: var(--mut); font-size: var(--fs-small); }
+/* who can hear it: the moon beside the words, two and two (one below the other if there are three); then downloads */
+.up-vis { grid-template-columns: 64px minmax(0, 1fr); align-content: stretch; }
+:is(.up-vis:has(input:checked), .up-type.on) { box-shadow: 0 0 0 1px var(--fg); }   /* outside: the drawing would cover it */
+.up-vis-t { display: grid; gap: var(--sp-1); align-content: start; }
+.up-vis-t > b { font-size: var(--fs-lead); }
+.up-vis .up-lead { grid-column: auto; }
+/* a label, a row of dots that leads to its answer, and the answer: read across, not down */
+.up-fact { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-small); line-height: var(--lh-snug); }
+.up-fact .t-cap { color: var(--mut); white-space: nowrap; }
+.up-fact > :last-child { color: var(--fg); text-align: right; }
+.up-lead-dots { flex: 1; min-width: var(--sp-2); height: 2px; background: radial-gradient(circle, var(--dim) 1px, transparent 1.2px) right center / 6px 2px repeat-x; }
+.up-lead + .up-fact { margin-top: var(--sp-1); }
+.up-vis .up-art { grid-row: auto; }
+.up-vis-note { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); padding-left: var(--sp-3); border-left: 3px solid var(--line); color: var(--mut); font-size: var(--fs-small); }
+.up-vis-note[hidden] { display: none; }
+.up-vis-note p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); margin: 0; }
+.up-dl { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.up-dl h4 { margin: 0; }
+.up-dl-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-3); margin-bottom: var(--sp-2); }
+.up-dl-h small { color: var(--mut); font-size: var(--fs-small); }
+@media (min-width: 700px) {
+  .up-vises:not(.odd), .up-dls { grid-template-columns: 1fr 1fr; }
+  .up-vises.odd { grid-template-columns: 1fr; }
+  .up-vises.odd .up-vis-t { grid-template-columns: 1fr 1fr; column-gap: var(--sp-6); }
+  .up-vises.odd .up-vis-t > :is(b, .up-lead) { grid-column: 1 / -1; }
+  .up-vises.odd .up-fact { margin-top: 0; }
+  .up-vis { grid-template-columns: 104px minmax(0, 1fr); }
+  .up-vis .up-art { aspect-ratio: auto; align-self: stretch; margin: calc(var(--sp-3) * -1) 0 calc(var(--sp-3) * -1) calc(var(--sp-4) * -1); }
+  .up-vis .up-art svg { position: absolute; inset: 0; }
+  .up-vis .up-art { position: relative; border-radius: 0; }
+}
 
 /* done: the release as a card, and what to do next */
 .up-card { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--sp-4); padding: var(--sp-4); background: var(--panel); border-top: 3px solid var(--acc); }
@@ -1422,6 +1503,60 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 .up-card-who { font-size: var(--fs-small); color: var(--body); }
 .up-next-h { margin: var(--sp-6) 0 var(--sp-2); }
 .up-next.wait { opacity: .45; pointer-events: none; }
+/* side quests (UP_NEXT_ART in app.js): a thin drawing beside the words, in the text's colour. When the step is ready the
+   moon rises, the rings join and the small moon goes round once, one after the other; on hover they move a little */
+.up-next-o { grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
+.up-next-t { display: grid; gap: var(--sp-1); }
+.up-side { width: 48px; height: 48px; color: var(--mut); transition: color var(--dur); }
+.up-side svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.up-side .up-n-fill { fill: currentColor; fill-opacity: .16; }
+.up-side .up-n-soft { fill: currentColor; fill-opacity: .07; }
+.up-side .up-n-solid { fill: currentColor; stroke: none; }
+.up-side .up-n-line { opacity: .6; }
+.up-side .up-n-orbit { opacity: .5; stroke-dasharray: 1.5 3.5; }
+.up-side :is(.up-n-rise, .up-n-l, .up-n-r, .up-n-sat) { transform-box: view-box; transform-origin: 24px 24px; transition: transform calc(var(--dur-slow) * 2) cubic-bezier(.2, .8, .2, 1); }
+.up-next-o:is(:hover, :focus-visible) .up-side { color: var(--fg); }
+.up-next-o:is(:hover, :focus-visible) .up-n-rise { transform: translateY(-4px); }
+.up-next-o:is(:hover, :focus-visible) .up-n-l { transform: translateX(1.5px); }
+.up-next-o:is(:hover, :focus-visible) .up-n-r { transform: translateX(-1.5px); }
+.up-next-o:is(:hover, :focus-visible) .up-n-sat { transform: rotate(-50deg); }
+.up-next:not(.wait) .up-n-rise { animation: up-n-rise calc(var(--dur-slow) * 4) cubic-bezier(.2, .8, .2, 1) var(--dur) backwards; }
+.up-next:not(.wait) :is(.up-n-l, .up-n-r) { animation: up-n-join calc(var(--dur-slow) * 4) cubic-bezier(.2, .8, .2, 1) calc(var(--dur) * 3) backwards; }
+.up-next:not(.wait) .up-n-r { animation-name: up-n-join-r; }
+.up-next:not(.wait) .up-n-sat { animation: up-n-orbit calc(var(--dur-slow) * 6) cubic-bezier(.45, 0, .2, 1) calc(var(--dur) * 5) backwards; }
+/* the preview below the side quests (UP_PEEK_ART in app.js): a wireframe and what it lets you do; only where there is hover.
+   Elsewhere (phones) each card carries its own small preview instead, in a dashed panel under its name */
+.up-peek { display: none; }
+.up-next-o .up-next-t small { display: none; }
+.up-next-peek { grid-column: 1 / -1; display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: var(--sp-3); margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--line); border-radius: var(--r); color: var(--mut); }
+.up-next-peek .up-peek-art svg { width: 88px; height: 62px; }
+.up-next-peek small { grid-column: auto; font-size: var(--fs-small); line-height: var(--lh-text); color: var(--body); }
+@media (hover: hover) and (min-width: 700px) {
+  .up-next-peek { display: none; }
+  .up-next-o .up-next-t small { display: block; }
+  .up-peek { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: var(--sp-5); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px dashed var(--line); border-radius: var(--r); color: var(--mut); }
+  .up-next.wait ~ .up-peek { opacity: .45; }
+}
+.up-peek.in { animation: up-fade var(--dur-slow) both; }
+.up-peek-art svg { display: block; width: 128px; height: 90px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+:is(.up-peek, .up-next-peek) .up-k-box { fill: var(--sunk); stroke-opacity: .7; }
+:is(.up-peek, .up-next-peek) .up-k-ink { stroke: var(--fg); stroke-width: 3; stroke-opacity: .55; }
+:is(.up-peek, .up-next-peek) .up-k-dim { stroke-width: 3; stroke-opacity: .2; }
+:is(.up-peek, .up-next-peek) .up-k-dim-f { fill: currentColor; fill-opacity: .18; stroke: none; }
+:is(.up-peek, .up-next-peek) .up-k-dot { fill: currentColor; fill-opacity: .55; stroke: none; }
+:is(.up-peek, .up-next-peek) .up-k-ring { stroke: var(--fg); stroke-opacity: .7; }
+:is(.up-peek, .up-next-peek) .up-k-dash { stroke-dasharray: 1.5 3; }
+:is(.up-peek, .up-next-peek) .up-k-back { stroke-opacity: .3; fill-opacity: .5; }
+:is(.up-peek, .up-next-peek) .up-k-back2 { stroke-opacity: .5; }
+:is(.up-peek, .up-next-peek) .up-k-front { fill: var(--panel); }
+.up-peek-t { display: grid; gap: var(--sp-1); }
+.up-peek-t b { color: var(--fg); font-weight: var(--fw-semi); }
+.up-peek-t small { font-size: var(--fs-small); line-height: var(--lh-text); }
+@keyframes up-n-rise { from { transform: translateY(16px); } }
+@keyframes up-n-join { from { transform: translateX(-6px); } }
+@keyframes up-n-join-r { from { transform: translateX(6px); } }
+@keyframes up-n-orbit { from { transform: rotate(-360deg); } }
 .up-linkrow { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
 .up-linkrow input { flex: 1; min-width: 0; }
 @media (min-width: 700px) { .up-card { grid-template-columns: 136px minmax(0, 1fr); gap: var(--sp-6); padding: var(--sp-5); } }
@@ -1446,7 +1581,8 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 
 @media (prefers-reduced-motion: reduce) {
   .up-shade, .up-pop, .up-pill, .up-drop, .up-drop-in, .up-drop-in .i, img.up-cover, .up-dot { animation: none !important; }
-  .up-row, .up-meter-bar i, .up-step, .up-opt { transition: none; }
+  .up-row, .r2-bar i, .up-step, .up-opt, .up-side, .up-side * { transition: none; }
+  .up-side *, .up-peek { animation: none !important; }
 }
 
 /* ================================================================ 6 helpers

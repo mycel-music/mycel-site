@@ -65,7 +65,70 @@ function toast(msg, act) {   // act: { label, run } adds one button, e.g. Undo
 }
 
 const fmtTime = s => { s = Math.round(s || 0); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
-const fmtDate = d => { const m = /^(\d{4})(?:-(\d\d))?(?:-(\d\d))?/.exec(d || ''); return m ? [m[3], m[2], m[1]].filter(Boolean).join('.') : (d || ''); };
+/* Dates people type are kept in one form: 2025, 2025-12 or 2025-12-01, so they look the same everywhere and sort rightly.
+   readDate: { iso } if it is clear ('' for nothing), { either: [a, b, …] } if it could be several days, {} if it can't be read.
+   Dots mean day first (01.12.2025, as in German); 01/12/2025 could be either, so it is never guessed.
+   A year of two digits is taken in a whole date: up to five years from now it is 20xx, otherwise 19xx. */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const noMarks = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+let monthWords = null;
+function monthOf(word) {   // in English, German, the browser's languages and a few more, whole or short
+  if (!monthWords) {
+    monthWords = { sept: 9, maerz: 3 };
+    for (const lang of ['en', 'de', ...(navigator.languages || []), 'fr', 'es', 'it', 'nl', 'pt']) for (const month of ['long', 'short']) try {
+      const f = new Intl.DateTimeFormat(lang, { month, timeZone: 'UTC' });
+      for (let m = 0; m < 12; m++) { const w = noMarks(f.format(Date.UTC(2024, m, 15))).replace(/\.$/, ''); if (/^[a-z]{3,}$/.test(w)) monthWords[w] ??= m + 1; }
+    } catch {}
+  }
+  return monthWords[word];
+}
+function readDate(text) {
+  const s = String(text ?? '').trim().replace(/[T ]\d\d:\d\d.*$/, '').replace(/^((?:19|20)\d\d)(\d\d)(\d\d)$/, '$1-$2-$3');
+  if (!s) return { iso: '' };
+  const parts = noMarks(s).replace(/(\d)(st|nd|rd|th)\b/g, '$1').split(/[\s.,/–-]+/).filter(x => x && !['of', 'the', 'de'].includes(x));
+  const nums = parts.filter(x => /^\d+$/.test(x)), words = parts.filter(x => !/^\d+$/.test(x));
+  const years = nums.filter(x => x.length === 4), [a, b, more] = nums.filter(x => x.length < 3).map(Number), n = nums.length - 1;
+  if (!years.length && parts.length === 3 && /\d\d$/.test(s) && /^\d\d$/.test(parts[2])) {   // 01.12.26, 1 Dec 26; with dashes the year can also be in front
+    const full = yy => { const y = 2000 + +yy; return y > new Date().getFullYear() + 5 ? y - 100 : y; };
+    const r = readDate(s.replace(/\d\d$/, full(parts[2])));
+    if (!/^\d\d-\d{1,2}-\d\d$/.test(s)) return r;
+    const all = [...new Set([r.iso, ...(r.either || []), readDate(`${full(parts[0])}-${parts[1]}-${parts[2]}`).iso].filter(Boolean))];
+    return all.length > 1 ? { either: all } : all.length ? { iso: all[0] } : {};
+  }
+  if (years.length !== 1 || more != null || words.length > 1 || nums.some(x => x.length === 3 || x.length > 4)) return {};
+  const y = +years[0], two = x => String(x).padStart(2, '0');
+  if (y < 1900 || y > 2100) return {};
+  const make = (m, d) => m >= 1 && m <= 12 && (d == null || (d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate())) ? [y, two(m), ...(d == null ? [] : [two(d)])].join('-') : null;
+  const is = iso => iso ? { iso } : {};
+  if (words.length) return n > 1 ? {} : is(make(monthOf(words[0]), a));
+  if (!n) return { iso: String(y) };
+  if (n === 1) return is(make(a));
+  if (nums[0] === years[0]) return is(make(a, b));
+  if (nums[2] !== years[0]) return {};
+  const day = make(b, a), month = make(a, b);
+  if (/^\d+\.\s*\d+\.\s*\d+$/.test(s)) return is(day);
+  return day && month && day !== month ? { either: [day, month] } : is(day || month);
+}
+const ISO_DAY = /^(\d{4})(?:-(\d\d))?(?:-(\d\d))?$/;
+const dateWords = d => { const m = ISO_DAY.exec(d || ''); return m ? [m[3] && +m[3], m[2] && MONTHS[m[2] - 1], m[1]].filter(Boolean).join(' ') : d || ''; };   // 1 December 2025: the same for everyone
+const fmtDate = d => { const m = ISO_DAY.exec(String(d || '').replace(/T.*$/, '')) || ISO_DAY.exec(readDate(d).iso || ''); return m ? [m[3], m[2], m[1]].filter(Boolean).join('.') : (d || ''); };   // older dates may still be as they were typed
+/* a field for such a date: what was understood is written into it, and only that goes to save(). Returns the line that
+   asks which day is meant, or says that it can't be read; it belongs below the field, outside its label. */
+const DATE_PH = '2025 or 1 December 2025';
+function dateField(inp, value, save, bad) {
+  const note = h('div.date-note', { hidden: true, role: 'status' });
+  inp.value = dateWords(readDate(value).iso ?? value);
+  note.check = () => {
+    const r = readDate(inp.value), ok = r.iso != null;
+    note.hidden = ok; bad?.(ok ? null : inp.value);
+    if (ok) { inp.removeAttribute('aria-invalid'); inp.value = dateWords(r.iso); return save(r.iso); }
+    inp.setAttribute('aria-invalid', 'true');
+    note.replaceChildren(...(r.either ? [h('span', 'Which day do you mean?'), ...r.either.map(d => h('button.btn.sm', { type: 'button', onclick: () => { inp.value = dateWords(d); note.check(); inp.focus(); } }, dateWords(d)))]
+      : [h('span', 'This can’t be read as a date, so it is not saved. Write it as ', h('b', 'YYYY'), ', ', h('b', 'DD.MM.YYYY'), ' or ', h('b', 'MM/DD/YYYY'), ' (two digits for the year are fine too), or leave it empty.')]));
+  };
+  inp.onchange = note.check;
+  return note;
+}
 const fmtSize = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB';
 /* share-link expiry: a date in your own time zone ↔ the end of that day as a timestamp */
 const endOfDay = d => d ? new Date(d + 'T23:59:59').getTime() / 1000 : null;
@@ -1478,13 +1541,14 @@ function fld(label, obj, key, save, o = {}) {
   if (!o.area && !o.opts) el.type = o.type || 'text';
   el.value = o.get ? o.get(obj[key]) : obj[key] ?? '';
   if (o.rows) el.rows = o.rows;
-  el.onchange = async () => {
-    const v = o.set ? o.set(el.value) : el.value;
+  const put = async v => {
     S.dirty = true;
     const pending = S.pending = save({ [key]: v }, key);
     try { await pending; obj[key] = v; toast('Saved'); } catch (e) { toast(e.message); }
   };
-  return h('label.f', h('span', label), el);
+  el.onchange = () => put(o.set ? o.set(el.value) : el.value);
+  const note = o.date && dateField(el, obj[key], put);
+  return Object.assign(h('label.f', h('span', label), el), { note });   // note: for a date, put below the row it is in
 }
 
 async function fetchPl(slug) { return api('p/' + encodeURIComponent(slug) + '?' + qsOf(slug)); }
@@ -1577,6 +1641,7 @@ async function viewPlaylist(slug) {
   const img = h('img.cv', { src: coverOf(p), 'data-art': p.cover ? null : (p.title || p.id), alt: p.title });
   let side;
   if (edit) {
+    const date = fld('Release date — sorts the list', p, 'date', save, { date: true, ph: DATE_PH });
     side = h('div.side',
       h('div.head', img, h('div.actions', h('button.btn.sm', { onclick: () => pickImage('/api/admin/cover/playlist/' + p.id, c => { p.cover = c; img.src = coverOf(p); toast('Cover saved'); }) }, 'Replace cover'),
         h('button.btn.sm.solid', { onclick: () => { S.edit = false; route(); } }, 'Done'))),
@@ -1586,7 +1651,7 @@ async function viewPlaylist(slug) {
         fld('Credits — shown under the notes, e.g. Cover photo: Attila Kenyeres', p, 'credit', save),
         h('div.two', fld('Who can see it', p, 'visibility', save, { opts: [['private', 'Private — only me + share links'], ['unlisted', 'Unlisted — anyone with the link'], ['teaser', 'Teaser — on the home page, no music yet'], ['fan', 'Superfan — locked on the home page, opens with a pass'], ['public', 'Public — on the home page']] }),
           fld('Downloads', p, 'download', save, { opts: [['off', 'Off'], ['promo', 'Promo pool (feedback gate)'], ['free', 'Free for everyone']] })),
-        h('div.three', fld('Label', p, 'label', save), fld('Cat. no.', p, 'catno', save), fld('Release date — sorts the list', p, 'date', save, { ph: '2025 or 2025-04-16' })),
+        h('div.two', fld('Label', p, 'label', save), fld('Cat. no.', p, 'catno', save)), date, date.note,
         fld('Notes', p, 'notes', save, { area: true }),
         fld('Links — one per line: Spotify, Apple Music, Bandcamp, articles…', p, 'links', save, { area: true, get: linksText, set: parseLinks, ph: 'https://name.bandcamp.com/album/…\nReview | https://…' }),
         fld('Page address  /p/…', p, 'slug', save),
@@ -3099,6 +3164,64 @@ function section(title, o, ...kids) {
 }
 const subSection = (title, ...kids) => h('div.sec-add', h('h3', title), h('div.measure-m', kids));
 
+/* Storage: what Cloudflare R2 gives for free and what it costs above that. Both numbers are only here. 1 GB is
+   1,000,000,000 bytes (Cloudflare's price page does not say which GB it means; if it means 2^30 bytes, we show a little too much, not too little).
+   Cloudflare bills the month's average, rounded up to a whole GB, so the real bill can be a cent or two higher.
+   Checked on developers.cloudflare.com/r2/pricing on 29 Nov and again, unchanged, on 1 Dec 2026. */
+const R2_FREE_GB = 10, R2_USD_PER_GB = 0.015, R2_CHECKED = '1 Dec 2026', R2_ASK_AGAIN = 1000;   // asked again after $1 a month more (tenths of a cent; decided 2 Dec 2026)
+const r2GB = b => b >= 1e8 ? (Math.round(b / 1e8) / 10).toFixed(1) + ' GB' : b < 1e6 ? 'less than 1 MB' : Math.round(b / 1e6) + ' MB';
+/* the monthly cost in tenths of a cent, as Cloudflare bills it: the total rounded up to a whole GB, minus the free GB
+   (decided 2 Dec 2026: show what the bill says, not the exact formula) */
+const r2Tenths = bytes => Math.max(0, Math.ceil(bytes / 1e9) - R2_FREE_GB) * Math.round(R2_USD_PER_GB * 1000);
+/* '3.2 GB above Cloudflare’s free 10 GB. Cloudflare counts whole GB, so that is about $0.06 a month, …'; empty up to and at the limit */
+function r2Over(bytes) {
+  const t = r2Tenths(bytes);
+  return t ? `${r2GB(bytes - R2_FREE_GB * 1e9)} above Cloudflare’s free ${R2_FREE_GB} GB. Cloudflare counts whole GB, so that is about $${(Math.round(t / 10) / 100).toFixed(2)} a month, billed by Cloudflare to your card.` : '';
+}
+/* where the storage goes: each track counted once, on the first release it came out on (the earliest date; without dates,
+   the one made first), or else on a playlist it is in; the rest is 'nowhere'. Together they make the total */
+function r2Shares(tracks, pls) {
+  const at = new Map(pls.map((p, i) => [p.slug, i])), by = new Map(), nowhere = { size: 0, n: 0 };
+  const rank = p => [p.kind === 'release' ? 0 : 1, p.date ? 0 : 1, p.date || '', -at.get(p.slug)];
+  const before = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+  for (const t of tracks) {
+    const home = (t.appears || []).map(a => pls[at.get(a.slug)]).filter(Boolean).reduce((a, b) => !a || before(b, a) ? b : a, null);
+    const x = home ? by.get(home.slug) || by.set(home.slug, { size: 0, n: 0 }).get(home.slug) : nowhere;
+    x.size += t.size || 0; x.n++;
+  }
+  return { by, nowhere };
+}
+/* the meter, in the upload popup and in Admin → Settings: what is there, what this upload has brought, what is still
+   to come (in bytes; together they are the whole) */
+function r2Meter(...notes) {
+  const was = h('i.was'), neu = h('i.new'), est = h('i.est'), t = h('b'), more = h('span');
+  const el = h('div.r2-meter', h('div.r2-h', h('span.t-cap', 'Storage'), h('span.r2-t', t, more)), h('div.r2-bar', was, neu, est), notes);
+  el.set = (now, parts, text = '') => {
+    const k = 100 / Math.max(R2_FREE_GB * 1e9, parts.reduce((a, b) => a + b, 0));
+    t.textContent = `${(now / 1e9).toFixed(1)} of ${R2_FREE_GB} GB`; more.textContent = text;
+    [was, neu, est].forEach((x, i) => upV(x, (parts[i] || 0) * k));
+  };
+  return el;
+}
+/* the grey line under a title in a list, as columns: in a .list.cols each part sits under the same part of the other rows */
+const metaCols = parts => h('small.cols-m', parts.filter(Boolean).map((x, i) => h('span', i ? '· ' + x : x)));
+function storageSection(d) {   // Admin → Settings → Storage
+  const used = d.storage_bytes || 0, over = r2Over(used), { by, nowhere } = r2Shares(d.tracks, S.site.playlists);
+  const rows = [...S.site.playlists.filter(p => by.get(p.slug)?.n).map(p => ({ p, ...by.get(p.slug) })), nowhere.n && { p: null, ...nowhere }].filter(Boolean)
+    .sort((a, b) => b.size - a.size || (a.p?.title || '').localeCompare(b.p?.title || ''));
+  const row = ({ p, size, n }) => h('div', p ? h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }) : h('span.r2-none', { 'aria-hidden': 'true' }),
+    p ? h('a.g', { href: '/p/' + p.slug }, h('b', p.title), metaCols([p.kind, n < p.count ? `${n} of ${p.count} tracks counted here` : nn(n), p.visibility]))
+      : h('div.g', h('b', 'Not in any release or playlist'), metaCols([nn(n)])), h('span.r2-t', h('b', r2GB(size))));
+  const list = h('div.list.cols.cols-r2', rows.slice(0, 10).map(row)), more = rows.length > 10 && h('button.btn.sm', { type: 'button', onclick: () => { list.append(...rows.slice(10).map(row)); more.hidden = true; } }, `Show all ${rows.length}`);
+  const meter = r2Meter(h('p.r2-cost', over ? `That is ${over}` : `The music counted here is within Cloudflare’s free ${R2_FREE_GB} GB.`),
+    h('p.msg', 'Not counted yet: originals you kept, pictures, and anything else in your Cloudflare account. The real use and cost can be higher.'));
+  meter.set(used, [used]);
+  return section('Storage', { about: `The FLAC and MP3 of every track. Cloudflare stores ${R2_FREE_GB} GB for free, then it costs about $${R2_USD_PER_GB} per GB a month (checked ${R2_CHECKED}).` },
+    h('div.measure-m', meter),
+    subSection('Where your storage goes', rows.length ? [list, more] : h('p.empty', 'No music yet.'),
+      rows.length > 0 && h('p.msg', 'FLAC and MP3 only. Each track is counted once: on the first release it came out on, or else on a playlist it is in. Together they make the total above. A playlist whose tracks are all in releases takes no extra storage.')));
+}
+
 /* quiet: a redraw after a saved setting (it runs inside a save, so it must not wait for the saves) */
 async function viewAdmin(tab, quiet) {
   const at = location.pathname;
@@ -3123,13 +3246,15 @@ async function viewAdmin(tab, quiet) {
   const inp = (ph, type = 'text') => h('input', { type, placeholder: ph });
 
   if (tab === 'library') {
+    const { by } = r2Shares(d.tracks, S.site.playlists);   // the same numbers as Settings → Storage: each track counted once
+    const libSize = p => { const x = by.get(p.slug); return !p.count ? [] : !x?.size ? ['no extra storage'] : [r2GB(x.size), x.n < p.count && `${p.count - x.n} counted elsewhere`]; };
     const mk = kind => async () => { const p = await api('admin/playlist', { title: kind === 'release' ? 'New release' : 'New playlist', kind }); S.edit = true; go('/p/' + p.slug); };
     const ctx = { title: 'Library', artist: S.site.settings.artist, href: '/admin' };
     const lp = { tracks: d.tracks, artist: S.site.settings.artist, can_download: false };
     add(
       section('Playlists & releases', { n: S.site.playlists.length, acts: [h('button.btn.sm.solid', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music'), h('button.btn.sm', { onclick: mk('playlist') }, '+ New playlist'), h('button.btn.sm', { onclick: mk('release') }, '+ New release')] },
-      h('div.list', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
-        h('a.g', { href: '/p/' + p.slug }, h('b', p.title), h('small', `${p.kind} · ${p.visibility} · downloads ${p.download} · ${p.count} tracks`)),
+      h('div.list.cols.cols-lib', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
+        h('a.g', { href: '/p/' + p.slug }, h('b', p.title), metaCols([p.kind, p.visibility, 'downloads ' + p.download, nn(p.count), ...libSize(p)])),
         h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')))), !S.site.playlists.length && h('p.empty', 'Nothing here yet.')),
       section('Covers', {}, coverBatch(S.site.playlists, again)),
       section('All tracks', { n: d.tracks.length, acts: [h('button.btn.sm', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music')], about: 'Drag files or a folder anywhere onto this page, or use Add music.' },
@@ -3185,26 +3310,28 @@ async function viewAdmin(tab, quiet) {
   if (tab === 'media') {
     const media = S.site.media || [];
     const f = { url: inp('Link — YouTube, SoundCloud, Mixcloud, or an article'), title: inp('Title (filled in automatically if empty)'),
-      by: inp('By / outlet — e.g. Secret Thirteen, The Quietus'), date: inp('Date — 2015-12-14 or 2015') };
+      by: inp('By / outlet — e.g. Secret Thirteen, The Quietus'), date: inp('Date — ' + DATE_PH) }, dateNote = dateField(f.date, '', () => {});
     const kind = select({ 'aria-label': 'Kind' }, [['listen', 'Mix / live / video'], ['press', 'Press / article']]);
     // pasting a link picks the kind: links that play here (SoundCloud, YouTube, Mixcloud) are mixes, others press
     f.url.addEventListener('input', () => { const u = f.url.value.trim(); if (/^https?:\/\//.test(u)) kind.value = /(soundcloud\.com|youtube\.com|youtu\.be|mixcloud\.com)\//i.test(u) ? 'listen' : 'press'; });
     const artist = select({ 'aria-label': 'Artist' }, [...new Set([...namesOf(S.site.settings), ...media.map(m => m.artist).filter(Boolean)])]);
     const msg = h('div.msg'); let editing = null;
     const btn = h('button.btn.solid', { onclick: async () => {
+      const date = readDate(f.date.value).iso;
+      if (date == null) { dateNote.check(); return f.date.focus(); }
       msg.className = 'msg'; msg.textContent = 'Saving…';
       try {
-        await api('admin/media', { id: editing, keep_thumb: !!editing, kind: kind.value, artist: artist.value, ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])) });
+        await api('admin/media', { id: editing, keep_thumb: !!editing, kind: kind.value, artist: artist.value, ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])), date });
         await loadSite(); again();
       } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
     } }, 'Add');
-    const fill = m => { editing = m.id; for (const k in f) f[k].value = m[k] || ''; kind.value = m.kind; artist.value = m.artist || ART(); btn.textContent = 'Save changes'; window.scrollTo(0, 0); };
+    const fill = m => { editing = m.id; for (const k in f) f[k].value = m[k] || ''; f.date.value = dateWords(readDate(m.date).iso ?? m.date); f.date.removeAttribute('aria-invalid'); dateNote.hidden = true; kind.value = m.kind; artist.value = m.artist || ART(); btn.textContent = 'Save changes'; window.scrollTo(0, 0); };
     const list = k => media.filter(m => m.kind === k).map(m => h('div',
       m.thumb ? h('img.fit', { src: m.thumb, width: 40, height: 40, alt: '' }) : null,
       h('div.g', h('b', m.title, m.artist && m.artist !== ART() && h('span.tag', m.artist)), h('small', [fmtDate(m.date), m.by, PROVIDER[m.provider] || 'link'].filter(Boolean).join(' · '))),
       h('a.btn.sm', { href: m.url, target: '_blank', rel: 'noopener' }, 'Open', I('out')), h('button.btn.sm', { onclick: () => fill(m) }, 'Edit'),
       h('button.ic', { onclick: async () => { if (await sure(`Remove “${m.title}”?`, null, 'Remove')) { await api('admin/media/' + m.id, undefined, 'DELETE'); await loadSite(); again(); } } }, I('close'))));
-    add(section('Add a mix, video or article', { about: 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.', form: true }, f.url, h('div.two.mt-3', f.title, f.by), h('div.three.mt-3', f.date, kind, artist),
+    add(section('Add a mix, video or article', { about: 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.', form: true }, f.url, h('div.two.mt-3', f.title, f.by), h('div.mt-3', f.date), dateNote, h('div.two.mt-3', kind, artist),
       h('div.actions', btn), msg),
       ...[['Mixes & live', 'listen', 'No mixes yet.'], ['Press', 'press', 'No articles yet.']].map(([t, k, none]) => { const l = list(k); return section(t, { n: l.length }, l.length ? h('div.list', l) : h('p.empty', none)); }));
   }
@@ -3464,7 +3591,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       section('Visitor statistics', { form: true }, f('Cloudflare Web Analytics token (cookie-free; empty = off)', 'analytics_token', { ph: 'from Cloudflare → Analytics & Logs → Web Analytics' })),
       modOn('qr') && section('QR stickers', {}, qrPanel()),
       section('Notifications', { about: 'Feedback, promo requests, donation unlocks and the first opening of a share link are sent to you. Set up in Cloudflare — see README → Notifications.' }),
-      section('Storage', { about: `${fmtSize(d.storage_bytes)} of audio stored (FLAC + MP3). Cloudflare R2 is free up to 10 GB, then about $0.015 per GB a month.` }),
+      storageSection(d),
       section('Password and log out', { about: 'The admin password and the sync token are set in Cloudflare (Worker → Settings → Variables and Secrets).' },
       h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out'))));
   }
@@ -3522,20 +3649,54 @@ function rolesPanel(t, again, del, inp) {
    only when the popup opens) converts and sends; this draws it and keeps the release in step. The release is made as a
    private draft when the first file comes in, and every finished track is registered into it at once, so closing early
    loses nothing. Who can hear it is applied when everything has arrived. Classes start with up-. */
-const R2_FREE_GB = 10;   // what Cloudflare stores for free (checked on its price page, 29 Nov 2026)
 const UP_RM = matchMedia('(prefers-reduced-motion: reduce)');
 const UP_AUDIO = /\.(wav|wave|aif|aiff|aifc|flac|mp3)$/i, UP_IMAGE = /\.(jpe?g|png|webp)$/i;
-const UP_KINDS = {
-  release: ['A release', 'An album, EP or single, with a cover and a track order.'],
-  mix: ['A mix or live set', 'One long file, with a written tracklist and chapters.'],
-  loose: ['Loose tracks', 'They go into a private playlist. Sort them out later.'],
+const UP_KINDS = {   // name, what it is, then short parts: a heading and its lines
+  release: ['A release', 'An album, EP or single, with a cover and a track order.',
+    ['Good for', 'Music that is already out, to stream or buy', 'A final version you are getting ready to put out'],
+    ['Not public yet?', 'Keep it private, or show it as a teaser (“coming soon”) that visitors can’t hear yet.']],
+  mix: ['A mix or live set', 'One long file with a tracklist. Each time you add becomes a chapter listeners can jump to.',
+    ['Good for', 'DJ mixes you recorded', 'Live sets you recorded'],
+    ['Already online?', 'If it is on SoundCloud, Mixcloud or YouTube, you can add its link later in Admin → Media. No upload needed.']],
+  loose: ['Loose tracks', 'Your pool of drafts and finds, in a private playlist. Sort them out later.',
+    ['Good for', 'Work in progress', 'B-sides, rarities and your back catalogue', 'Finds from an old hard drive'],
+    ['Not sure yet?', 'That’s fine, nothing has to be finished. Good for listening on the go.']],
 };
+/* a drawing per type, in the theme's ink with a little grain: half in the light (out already, or only a teaser), circles
+   that blend into each other, and a shape that can still become anything. What matters is in the middle 100 × 100: a phone
+   shows only that square */
+const UP_ART = {
+  release: `<defs><linearGradient id="up-a-r"><stop offset="0" stop-opacity=".95"/><stop offset=".44" stop-opacity=".8"/><stop offset=".58" stop-opacity=".07"/><stop offset="1" stop-opacity=".03"/></linearGradient></defs>
+    <g filter="url(#up-g-release)"><circle cx="80" cy="50" r="34" fill="url(#up-a-r)"/></g>`,
+  mix: `<defs><clipPath id="up-a-c"><circle cx="80" cy="36" r="28"/></clipPath><linearGradient id="up-a-m" x2="0" y2="1"><stop offset="0" stop-opacity=".5"/><stop offset=".5" stop-opacity=".9"/><stop offset="1" stop-opacity=".5"/></linearGradient></defs>
+    <g filter="url(#up-g-mix)"><g fill-opacity=".17"><circle cx="80" cy="36" r="28"/><circle cx="80" cy="50" r="28"/><circle cx="80" cy="64" r="28"/></g><g clip-path="url(#up-a-c)"><circle cx="80" cy="64" r="28" fill="url(#up-a-m)"/></g></g>`,
+  loose: `<defs><radialGradient id="up-a-l" gradientUnits="userSpaceOnUse" cx="80" cy="53" r="38"><stop offset="0" stop-opacity=".22"/><stop offset=".5" stop-opacity=".7"/><stop offset="1" stop-opacity=".95"/></radialGradient></defs>
+    <g filter="url(#up-g-loose)"><path fill="url(#up-a-l)" d="M72 13C82 13 86 20 85.5 29C85 38 91 42 102 42C112 41 118 48 117 56C116 65 108 69 100 67C91 64 85 63 79 71C74 78 72 87 62 87C52 87 47 78 50 69C53 60 57 52 58 42C59 30 59 13 72 13Z"/></g>`,
+};
+/* who can hear it: from a new moon to a full one. In the middle 70, because the cards are narrower.
+   Very faint shapes are outside the grain: the filter would give them a tint */
+Object.assign(UP_ART, {
+  private: `<defs><linearGradient id="up-a-n" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-opacity=".9"/><stop offset="1" stop-opacity=".16"/></linearGradient></defs>
+    <circle cx="80" cy="50" r="28" fill-opacity=".05"/><g filter="url(#up-g-private)"><circle cx="80" cy="50" r="28" fill-opacity="0" stroke="url(#up-a-n)" stroke-width="1.4"/></g>`,
+  teaser: `<defs><linearGradient id="up-a-t"><stop offset="0" stop-opacity=".95"/><stop offset="1" stop-opacity=".6"/></linearGradient></defs>
+    <circle cx="80" cy="50" r="28" fill-opacity=".07"/><g filter="url(#up-g-teaser)"><path fill="url(#up-a-t)" d="M91 24.25A28 28 0 1 0 91 75.75A26 26 0 1 1 91 24.25Z"/></g>`,
+  fan: `<defs><radialGradient id="up-a-f"><stop offset="0" stop-opacity=".34"/><stop offset="1" stop-opacity=".62"/></radialGradient></defs>
+    <circle cx="80" cy="50" r="35" fill-opacity=".1"/><g filter="url(#up-g-fan)"><circle cx="80" cy="50" r="27" fill="url(#up-a-f)"/><circle cx="80" cy="50" r="11" fill-opacity=".95"/></g>`,
+  public: `<defs><radialGradient id="up-a-p" cx=".4" cy=".38"><stop offset="0" stop-opacity="1"/><stop offset="1" stop-opacity=".8"/></radialGradient></defs>
+    <circle cx="80" cy="50" r="35" fill-opacity=".12"/><g filter="url(#up-g-public)"><circle cx="80" cy="50" r="28" fill="url(#up-a-p)"/></g>`,
+});
+const upArt = k => h('span.up-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice"><filter id="up-g-${k}" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="2.3" numOctaves="2"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .75 0 0 0 .5"/><feComposite in="SourceGraphic" operator="in"/></filter>${UP_ART[k]}</svg>` });
 const UP_STEPS = ['Type', 'Files', 'Details', 'Access', 'Done'];
-const UP_VIS = {
-  private: ['Only me', 'A private draft. Nobody else can open it.', 'Only you can hear it'],
-  public: ['Public', 'Everyone can hear it, and it shows on your site.', 'Everyone can hear it'],
-  teaser: ['Teaser', 'It shows on your site as coming soon. Nobody can hear it yet. You can write a text for visitors in the release’s editor. Planned for later: collecting pre-orders before a record or another analog edition is made.', 'It shows as coming soon'],
-  fan: ['Superfans', 'Only your superfans can hear it.', 'Your superfans can hear it'],
+const UP_VIS = {   // name, who can hear it, then the same two facts for each; done: what the release card says; dl: who may download if that is on
+  private: { t: 'Only me', who: 'Only you, until you share a private link or give your team access.', facts: [['On your site', 'Hidden'], ['Good for', 'Getting it ready']],
+    done: 'Only you can hear it, until you share it', dl: 'Only people you share it with.' },
+  teaser: { t: 'Teaser', who: 'Visitors see that it is coming, but can’t hear it yet.', facts: [['On your site', 'Coming soon'], ['Good for', 'Announcing a release']],
+    done: 'It shows as coming soon', dl: 'Only people you share it with, not visitors.',
+    note: [['Next', 'You can write a text for visitors in the release’s editor.'], ['Planned for later', 'Collecting pre-orders before a record or another analog edition is made.']] },
+  fan: { t: 'Superfans', who: 'Your superfans can hear it. Other visitors see it, but locked.', facts: [['On your site', 'Shown, but locked'], ['Good for', 'Exclusives']],
+    done: 'Your superfans can hear it', dl: 'Superfans, and people you share it with.' },
+  public: { t: 'Public', who: 'Everyone can hear it.', facts: [['On your site', 'Shown to everyone'], ['Good for', 'Music that is out']],
+    done: 'Everyone can hear it', dl: 'Everyone.' },
 };
 const UP_WORD = { wait: 'Waiting', read: 'Reading', conv: 'Converting', up: 'Uploading', done: 'Done', skip: 'On your site', err: 'Waiting', fail: 'Not uploaded' };
 const UP_TYPE = { wav: 'WAV', aiff: 'AIFF', flac: 'FLAC', mp3: 'MP3' };
@@ -3571,7 +3732,7 @@ function upMyc(host) {
     return shown < sorted.length && edge(sorted[shown]) <= to;
   };
   const redraw = () => { base.getContext('2d').clearRect(0, 0, W, H); mycDraw(base, sorted.slice(0, shown)); if (shown === sorted.length) mycCords(base, C); glow(shown); };
-  const frame = () => { raf = 0; if (dead || !C || !base.isConnected) return; if (showTo(p >= 1 ? 600 : 160)) raf = requestAnimationFrame(frame); };
+  const frame = () => { raf = 0; if (dead || !C || !base.isConnected) return; if (showTo(600)) raf = requestAnimationFrame(frame); };
   const setup = () => {
     cancelAnimationFrame(raf); raf = 0;
     const r = host.getBoundingClientRect(), dim = []; W = Math.round(r.width); H = Math.round(r.height);
@@ -3656,6 +3817,7 @@ async function upAdd(list) {
   const audio = list.filter(x => UP_AUDIO.test(x.file.name)), pic = list.find(x => UP_IMAGE.test(x.file.name));
   if (!audio.length) return toast('No music in there. The upload takes WAV, AIFF, FLAC and MP3.');
   const gen = U.gen, gone = () => UP !== U || U.gen !== gen;   // closed or stopped in between
+  if (U.used == null && !U.files.length) upUsed(U);
   U.adding++; if (!U.chosen) U.dropped = true; if (U.step < 2) U.step = 2; upDraw();
   try {
     if (!await U.ready || gone()) return;   // this browser can't: the pane says why
@@ -3671,7 +3833,7 @@ async function upAdd(list) {
     if (!first) return;
     if (!U.chosen) { U.kind = upGuess(U.files); U.chosen = U.guessed = true; U.dropped = false; }
     if (!U.title) U.title = first.tags.album || (first.path.includes('/') ? first.path.split('/').slice(-2)[0] : '') || (U.files.length === 1 || U.kind === 'mix' ? first.title : '') || (U.kind === 'loose' ? 'New tracks' : 'New release');
-    if (!U.pl) for (const [k, v] of [['date', first.tags.date], ['label', first.tags.label || first.tags.organization || first.tags.publisher], ['catno', first.tags.catalognumber || first.tags.catalog]]) if (v && !U[k]) U[k] = String(v).slice(0, 200);
+    if (!U.pl) for (const [k, v] of [['date', readDate(first.tags.date).iso], ['label', first.tags.label || first.tags.organization || first.tags.publisher], ['catno', first.tags.catalognumber || first.tags.catalog]]) if (v && !U[k]) U[k] = String(v).slice(0, 200);
     if (pic && !U.pic) U.pic = pic.file;   // a picture among the files is the cover, if the tags have none
     upDraw();
     await upPl(U);
@@ -3871,15 +4033,17 @@ function upPick(folder) {   // the browser's own file window
 
 function upPaneType(U) {
   return h('div.up-pane', h('h3.up-h', 'What are you adding?'),
-    h('p.up-sub', U.guessed ? 'Guessed from your files. Change it if it is something else.' : 'You can still change this later.'),
-    h('div.up-opts', Object.entries(UP_KINDS).map(([k, [t, d]]) => h('button.up-opt' + (U.chosen && U.kind === k ? '.on' : ''), { type: 'button', onclick: () => upKind(k) }, h('b', t), h('small', d)))));
+    h('p.up-sub', U.guessed ? 'Guessed from your files. Change it if it is something else.' : 'You can still change this later.', ' Everything starts private: only you can hear it. You choose who else can in step 4, Access.'),
+    h('div.up-opts.up-types', Object.entries(UP_KINDS).map(([k, [t, lead, ...parts]]) => h('button.up-opt.up-type' + (U.chosen && U.kind === k ? '.on' : ''), { type: 'button', onclick: () => upKind(k) }, upArt(k), h('b', t), h('span.up-lead', lead),
+      parts.map(([head, ...lines]) => h('span.up-why', h('span.t-cap', head), lines.map(x => h('span' + (lines.length > 1 ? '.up-li' : ''), x))))))));
 }
 function upPaneFiles(U) {
   const el = U.el, n = U.files.length, empty = !n, cant = U.test && !U.test.ok, folders = 'webkitdirectory' in HTMLInputElement.prototype && !matchMedia('(pointer: coarse)').matches;
   el.list = h('div.up-list', U.files.map((f, i) => upRow(U, f, i)));
-  el.was = h('i.was'); el.neu = h('i.new'); el.est = h('i.est'); el.meterT = h('b'); el.meterS = h('span'); el.sumC = h('span.up-opt-n'); el.sumK = h('span.up-opt-n');
-  el.meter = h('div.up-meter', { hidden: true }, h('div.up-meter-h', h('span.t-cap', 'Storage'), h('span.up-meter-t', el.meterT, el.meterS)), h('div.up-meter-bar', el.was, el.neu, el.est),
-    h('p.msg', `Cloudflare stores ${R2_FREE_GB} GB for free. The lighter part is this upload.`));
+  el.sumC = h('span.up-opt-n'); el.sumK = h('span.up-opt-n');
+  el.costLine = h('p.r2-cost', { hidden: true });
+  el.meter = r2Meter(el.costLine, h('p.msg', `Cloudflare stores ${R2_FREE_GB} GB for free. The lighter part is this upload. Not counted yet: originals you kept in earlier uploads, pictures, and anything else in your Cloudflare account. The real use and cost can be higher.`));
+  el.meter.hidden = true;
   const guess = { mix: 'One long file: this looks like a mix or a live set.', release: n === 1 ? 'One file: this looks like a single.' : `${n} files that belong together: this looks like a release.`, loose: `${n} files with nothing in common: they go into a private playlist.` }[U.kind];
   const keep = (v, title, text, side) => { const c = upCard('up-keep', v, U.keep ? 'yes' : 'no', title, text, null, x => upKeep(U, x === 'yes')); c.querySelector('small').before(side); return c; };
   return h('div.up-pane',
@@ -3914,8 +4078,16 @@ function upPaneDetails(U) {
     };
     inp.oninput = () => { U[key] = inp.value; if (key === 'title') upPaint(true); clearTimeout(t); t = setTimeout(save, 700); };
     inp.onchange = save;
-    return h('label.f', h('span', label), inp);
+    const lab = h('label.f', h('span', label), inp);
+    if (o.date) {   // saved when the field is left, once it is clear which day is meant
+      inp.oninput = null;
+      lab.note = dateField(inp, U.date, v => { U.date = v; save(); }, text => { U.dateBad = text; });
+      if (U.dateBad != null) { inp.value = U.dateBad; lab.note.check(); }   // drawn again: still the same question
+      el.date = inp;
+    }
+    return lab;
   };
+  const date = !loose && fld('Date', 'date', { date: true, ph: DATE_PH });
   const trk = (f, i) => {
     f.dot = h('span.up-dot');
     const edit = (key, label, ph) => { const inp = h('input', { type: 'text', value: f[key], placeholder: ph || '', 'aria-label': label });
@@ -3934,29 +4106,82 @@ function upPaneDetails(U) {
   return h('div.up-pane', h('h3.up-h', 'Details'),
     h('p.up-sub', 'Filled in from your files. Change anything now; the upload carries on behind this.'),
     h('div.two', fld(loose ? 'Playlist name' : 'Title', 'title'), fld('Artist', 'artist')),
-    !loose && h('div.three', fld('Date', 'date', { ph: '2026 or 2026-12-01' }), fld(mix ? 'Recorded at, or label' : 'Label', 'label'), fld('Catalogue number', 'catno', { ph: 'optional' })),
+    !loose && h('div.three', date, fld(mix ? 'Recorded at, or label' : 'Label', 'label'), fld('Catalogue number', 'catno', { ph: 'optional' })), date && date.note,
     !loose && h('div.up-coverrow', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 72, height: 72 }),
       h('div', h('button.btn.sm', { type: 'button', disabled: !U.pl, onclick: () => pickImage('/api/admin/cover/playlist/' + U.pl.id, c => { U.pl.cover = c; U.cover = cover(c, true); for (const i of el.pop.querySelectorAll('.up-cv')) i.src = U.cover; el.cvMsg.textContent = 'Your own picture.'; toast('Cover saved'); }) }, 'Change cover'),
         el.cvMsg = h('small.msg', U.cover ? 'Found in your files.' : U.pl ? 'No picture found in your files.' : 'Add your files first.'))),
     mix ? [fld('Tracklist', 'tracklist', { area: true, rows: 6, ph: '00:00 Artist – Title\n06:40 Artist – Title' }), h('p.msg', 'A time at the start of a line becomes a chapter.')]
       : [h('h4.t-cap.up-trks-h', 'Tracks'), el.trks, !U.files.length && h('p.msg', 'Your files appear here.')],
-    fld('Notes', 'notes', { area: true, rows: 3 }));
+    fld('Notes', 'notes', { area: true, rows: 2 }));
 }
 function upPaneAccess(U) {
-  const vis = Object.entries(UP_VIS).filter(([k]) => k !== 'fan' || modOn('superfan'));
+  const el = U.el, vis = Object.entries(UP_VIS).filter(([k]) => k !== 'fan' || modOn('superfan'));
+  const pick = (name, value, cur, run, ...kids) => h('label.up-opt' + (name === 'up-vis' ? '.up-vis' : ''), h('input', { type: 'radio', name, value, checked: cur === value, onchange: () => run(value) }), kids);
+  el.visNote = h('div.up-vis-note', { role: 'status' }); el.dlOff = h('small'); el.dlOn = h('small');
+  upAccessText(U);
   return h('div.up-pane', h('h3.up-h', 'Who can hear it?'),
-    h('p.up-sub', 'It starts private, and stays private until every file has arrived. You can change this at any time.'),
-    h('div.up-opts', { role: 'radiogroup', 'aria-label': 'Who can hear it' }, vis.map(([k, [t, d]]) => upCard('up-vis', k, U.vis, t, d, null, v => { U.vis = v; upAccess(U); upPaint(true); }))),
-    h('div.up-checks', h('label.check', h('input', { type: 'checkbox', checked: U.dl, onchange: e => { U.dl = e.target.checked; upAccess(U); } }),
-      h('span', h('b', 'Downloads'), h('small', 'People who can hear it can also download it: FLAC, MP3, WAV, AIFF.')))));
+    h('p.up-sub', 'Private until every file has arrived. Change it at any time. Private links and team access always work.'),
+    h('div.up-opts.up-vises' + (vis.length === 4 ? '' : '.odd'), { role: 'radiogroup', 'aria-label': 'Who can hear it' }, vis.map(([k, v]) => pick('up-vis', k, U.vis, x => { U.vis = x; upAccessText(U); upAccess(U); upPaint(true); },
+      upArt(k), h('span.up-vis-t', h('b', v.t), h('span.up-lead', v.who), v.facts.map(([head, text]) => h('span.up-fact', h('span.t-cap', head), h('i.up-lead-dots', { 'aria-hidden': 'true' }), h('span', text))))))),
+    el.visNote,
+    h('div.up-dl', h('div.up-dl-h', h('h4.t-cap', 'Downloads'), h('small', 'MP3. Lossless uploads also as FLAC, WAV and AIFF.')),
+      h('div.up-opts.up-dls', { role: 'radiogroup', 'aria-label': 'Downloads' }, [['off', 'Listen only', el.dlOff], ['on', 'Listen and download', el.dlOn]].map(([v, t, text]) =>
+        pick('up-dl', v, U.dl ? 'on' : 'off', x => { U.dl = x === 'on'; upAccess(U); }, h('b', t), text)))));
+}
+/* what depends on the choice: who could download, and what else there is to know (the teaser) */
+function upAccessText(U) {
+  const el = U.el, v = UP_VIS[U.vis];
+  el.dlOff.textContent = 'No downloads, unless a private link or team role allows them.';
+  el.dlOn.textContent = v.dl;
+  el.visNote.hidden = !v.note;
+  el.visNote.replaceChildren(...(v.note || []).map(([head, text]) => h('p', h('span.t-cap', head), h('span', text))));
+}
+/* the side quests after the upload: small line drawings, lighter than the main choices. A moon rising over the horizon,
+   two rings that join, a small moon on its orbit. They move once when the step is ready, and a little on hover */
+const UP_NEXT_ART = {
+  open: '<defs><clipPath id="up-n-sky"><rect width="48" height="33"/></clipPath></defs><path class="up-n-line" d="M3 33h42"/><g clip-path="url(#up-n-sky)"><circle class="up-n-rise up-n-fill" cx="24" cy="30" r="12"/></g>',
+  link: '<circle class="up-n-l up-n-soft" cx="17.5" cy="24" r="10.5"/><circle class="up-n-r up-n-soft" cx="30.5" cy="24" r="10.5"/>',
+  more: '<circle class="up-n-fill" cx="24" cy="24" r="8"/><circle class="up-n-orbit" cx="24" cy="24" r="17.5"/><g class="up-n-sat"><circle class="up-n-solid" cx="41.5" cy="24" r="3"/></g>',
+};
+/* a preview of where each side quest leads, in the space below them: a wireframe, not a screenshot, and what it lets you do.
+   It follows the pointer and the keyboard; on a phone (no hover) it is left out */
+const UP_PEEK_ART = {
+  open: '<rect class="up-k-box" x="8" y="10" width="44" height="44" rx="2"/><path class="up-k-ink" d="M62 16h50M62 26h30"/><circle class="up-k-dot" cx="69" cy="44" r="6"/><path class="up-k-dim" d="M80 44h48"/>'
+    + '<path class="up-k-dim" d="M8 70h144M8 82h144M8 94h144"/><path class="up-k-ink" d="M14 70h40M14 82h56M14 94h32"/><circle class="up-k-dot" cx="146" cy="70" r="2"/><circle class="up-k-dot" cx="146" cy="82" r="2"/><circle class="up-k-dot" cx="146" cy="94" r="2"/>',
+  link: '<rect class="up-k-box" x="8" y="14" width="144" height="22" rx="11"/><circle class="up-k-ring" cx="22" cy="25" r="4.5"/><circle class="up-k-ring" cx="28" cy="25" r="4.5"/><path class="up-k-ink" d="M40 25h70"/><rect class="up-k-dot" x="118" y="19" width="28" height="12" rx="6"/>'
+    + '<rect class="up-k-box" x="56" y="48" width="48" height="56" rx="6"/><rect class="up-k-dim-f" x="64" y="56" width="32" height="20" rx="1"/><path class="up-k-ink" d="M64 84h24M64 92h16"/><path class="up-k-dash" d="M80 36v12"/>',
+  more: '<rect class="up-k-box up-k-back" x="28" y="20" width="104" height="72" rx="3"/><rect class="up-k-box up-k-back2" x="20" y="26" width="120" height="72" rx="3"/>'
+    + '<rect class="up-k-box up-k-front" x="12" y="32" width="136" height="72" rx="3"/><circle class="up-k-dot" cx="80" cy="60" r="8"/><path class="up-k-ink" d="M76 60h8M80 56v8"/><path class="up-k-dim" d="M52 82h56"/>',
+};
+function upPeekText(U, k) {
+  const who = !U.pl || U.vis === 'private' ? 'Right now only you can open it.' : `${UP_VIS[U.vis].done}${U.finished ? '' : ', once everything has arrived'}.`;
+  return {
+    open: ['Your release page', 'Cover, tracks and the player, the way your listeners see it. ' + who],
+    link: ['A link for one person', 'It opens this release, even while it is private. Give it a name, let it download or not, and set an end date. You see how often it was opened, and can close it at any time.'],
+    more: [U.kind === 'mix' ? 'Another mix' : U.kind === 'loose' ? 'More loose tracks' : 'The next release', 'Add music opens again from the start. Everything you just did stays as it is.'],
+  }[k];
+}
+function upPeek(U, k) {
+  const el = U.el; if (!el.peek || el.peek.dataset.k === k) return;
+  el.peek.dataset.k = k;
+  const [t, d] = upPeekText(U, k);
+  el.peek.replaceChildren(h('span.up-peek-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>` }), h('span.up-peek-t', h('span.t-cap', 'Preview'), h('b', t), h('small', d)));
+  el.peek.classList.remove('in'); void el.peek.offsetWidth; el.peek.classList.add('in');
+}
+const upSide = k => h('span.up-side', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 48 48">${UP_NEXT_ART[k]}</svg>` });
+/* where there is no hover (phones), each side quest carries its own preview: the same wireframe, small, and what it lets you do */
+function upNextPeeks(U) {
+  for (const [k, el] of Object.entries(U.el.nextPeek || {})) { const d = upPeekText(U, k)[1]; if (el.lastChild.textContent !== d) el.lastChild.textContent = d; }
 }
 function upPaneDone(U) {
   const el = U.el;
   el.doneEye = h('p.eyebrow'); el.doneT = h('h3'); el.doneBy = h('p.up-card-by'); el.doneFacts = h('p.up-card-facts'); el.doneWho = h('p.up-card-who'); el.doneNote = h('p.msg'); el.link = h('div.up-linkrow', { hidden: true });
-  const next = (t, d, run) => h('button.up-opt', { type: 'button', onclick: run }, h('b', t), h('small', d));
+  el.nextPeek = {};
+  const next = (k, t, d, run) => h('button.up-opt.up-next-o', { type: 'button', onclick: run, onpointerenter: () => upPeek(U, k), onfocus: () => upPeek(U, k) }, upSide(k), h('span.up-next-t', h('b', t), h('small', d)),
+    el.nextPeek[k] = h('span.up-next-peek', h('span.up-peek-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>` }), h('small')));
   el.next = h('div.up-opts.up-next',
-    next('Open the page', 'See it the way your listeners will.', () => { const slug = U.pl.slug; upClose(); go('/p/' + slug); }),
-    next('Make a private link', 'Send it to someone before it is public.', async () => {
+    next('open', 'Open the page', 'See it the way your listeners will.', () => { const slug = U.pl.slug; upClose(); go('/p/' + slug); }),
+    next('link', 'Make a private link', 'Send it to someone before it is public.', async () => {
       try {
         const url = `${location.origin}/p/${U.pl.slug}?k=${(await api('admin/share', { playlist: U.pl.id, label: '' })).token}`, inp = h('input', { type: 'text', readOnly: true, value: url, 'aria-label': 'Private link', onfocus: e => e.target.select() });
         el.link.hidden = false;
@@ -3964,10 +4189,12 @@ function upPaneDone(U) {
         navigator.clipboard.writeText(url).then(() => toast('Private link copied'), () => {});
       } catch (e) { toast(e.message); }
     }),
-    next(U.kind === 'mix' ? 'Add another mix' : U.kind === 'loose' ? 'Add more music' : 'Add another release', 'Start again with new files.', () => { upClose(); upOpen(); }));
-  return h('div.up-pane', el.doneEye,
+    next('more', U.kind === 'mix' ? 'Add another mix' : U.kind === 'loose' ? 'Add more music' : 'Add another release', 'Start again with new files.', () => { upClose(); upOpen(); }));
+  const pane = h('div.up-pane', el.doneEye,
     h('div.up-card', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 120, height: 120 }), h('div', el.doneT, el.doneBy, el.doneFacts, el.doneWho)),
-    el.doneNote, h('h4.t-cap.up-next-h', 'What next?'), el.next, el.link);
+    el.doneNote, h('h4.t-cap.up-next-h', 'What next?'), el.next, el.link, el.peek = h('div.up-peek', { 'aria-hidden': 'true' }));
+  upPeek(U, 'open'); upNextPeeks(U);
+  return pane;
 }
 
 function upBuild() {   // the popup's frame, once
@@ -3976,9 +4203,10 @@ function upBuild() {   // the popup's frame, once
   el.count = h('b'); el.rest = h('span'); el.bar = h('i');
   el.stopB = h('button.up-link.up-stop-b', { type: 'button', hidden: true, onclick: () => upStopAsk(true) }, 'Stop the upload');
   el.stop = h('div.up-stop', { hidden: true, role: 'group', 'aria-label': 'Stop the upload' });
+  el.costT = h('span');
   el.top = h('div.up-top', { hidden: true }, h('div.up-lrow', h('p.up-line', { role: 'status' }, el.count, el.rest), el.stopB), h('div.up-bar', el.bar));
   el.back = h('button.btn', { type: 'button', onclick: () => upStep(U.step - 1) }, 'Back');
-  el.fwd = h('button.btn.solid', { type: 'button', onclick: () => U.step === 5 ? upAskClose() : upStep(U.step + 1) });
+  el.fwd = h('button.btn.solid', { type: 'button', onclick: () => U.step === 5 ? upAskClose() : U.step === 3 && U.dateBad != null && el.date?.isConnected ? el.date.focus() : upStep(U.step + 1) });
   el.body = h('div.up-body');
   el.pop = h('div.up-pop', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add music', tabIndex: -1 },   // a div: every <section> gets a page's spacing
     h('header.up-head', h('h2.up-title', 'Add music'), el.steps,
@@ -3987,6 +4215,7 @@ function upBuild() {   // the popup's frame, once
     el.top, el.stop, el.body,
     h('footer.up-foot', h('a.up-legal', { href: '/third-party', target: '_blank', rel: 'noopener' }, 'Third-party software'), el.back, el.fwd));   // a new tab: the upload must not be left
   el.shade = h('div.up-shade', { onpointerdown: e => { el.down = e.target === el.shade; }, onclick: e => { if (e.target === el.shade && el.down) upAskClose(); } }, el.pop);
+  for (const ev of ['focusout', 'pointerup']) el.pop.addEventListener(ev, () => setTimeout(() => upCostAsk(U), 400));   // what it waited for may be over
   document.body.append(el.shade);
   document.documentElement.classList.add('up-open');
   U.tick = setInterval(() => { if (UP === U && upBusy(U)) upPaint(); }, 500);
@@ -4016,18 +4245,46 @@ function upStep(n, quiet) {
   if (!quiet) el.body.scrollTop = 0;
   upPaint(true);
 }
+/* The overall progress as it is shown. What is real (U.p) comes in jumps: an upload moves on by whole parts of up to 10 MB.
+   The bar, the mycelium and the small ring glide after it on every frame, slowing down as they get there. They are
+   never ahead of it on the way up, and stop when it stops. With reduced motion they show it at once. */
+const upPct = U => `${U.p >= 1 ? 100 : Math.floor(U.shown * 100)} %`;
+function upShow(U) {
+  const el = U.el, one = U.files.length === 1;
+  upV(el.bar, U.shown * 100); U.myc?.set(U.shown);
+  if (el.pill) upV(el.pill.firstChild, U.shown * 100);
+  if (one && el.count.textContent !== upPct(U)) { el.count.textContent = upPct(U); if (el.pill && !U.finished) el.pill.lastChild.textContent = `Uploading ${upPct(U)}`; }
+}
+function upGlide(U) {
+  if (U.raf || U.shown === U.p) return;
+  let was = 0;
+  const frame = now => {
+    U.raf = 0;
+    if (UP !== U) return;
+    const dt = was ? Math.min(.05, (now - was) / 1000) : 1 / 60; was = now;   // after a pause (another tab) it glides on, it doesn't jump
+    const w = 2 / (U.p >= 1 ? .2 : .45), x = w * dt, gap = U.shown - U.p, k = (U.speed + w * gap) * dt, ease = 1 / (1 + x + .48 * x * x + .235 * x * x * x);   // a damped spring: it has no sudden changes of speed
+    let to = U.p + (gap + k) * ease;
+    U.speed = (U.speed - w * k) * ease;
+    if (UP_RM.matches || Math.abs(to - U.p) < .0002 || (gap < 0) === (to > U.p)) { to = U.p; U.speed = 0; }
+    U.shown = to; upShow(U);
+    if (to !== U.p) U.raf = requestAnimationFrame(frame);
+  };
+  U.raf = requestAnimationFrame(frame);
+}
 /* everything that changes while the upload runs. all: also what changes on a click (sizes, the release card) */
 function upPaint(all) {
   const U = UP; if (!U?.el.panes) return;
   const el = U.el, fs = U.files, n = fs.length, one = n === 1, now = Date.now();
-  let tot = 0, sent = 0, landed = 0, done = 0, failed = 0, sumC = 0, sumK = 0, secs = 0, moving = false, stuck = false;
+  let tot = 0, sent = 0, read = 0, conv = false, landed = 0, coming = 0, old = 0, oldNow = 0, done = 0, failed = 0, sumC = 0, sumK = 0, secs = 0, moving = false, stuck = false;
   for (const f of fs) {
     const st = upShown(f), size = upSize(U, f);
     if (st === 'done' || st === 'skip') done++;
     if (st === 'fail') failed++;
+    if (st === 'conv') conv = true;
     if (st === 'err') stuck = true; else if (st === 'conv' || st === 'up' || st === 'read') moving = true;
-    if (st !== 'skip') { tot += size; sent += st === 'done' ? size : Math.min(size, f.sent); sumC += upSize(U, f, false); sumK += upSize(U, f, upPcm(f)); }
-    if (st === 'done') landed += size;
+    if (st !== 'skip') { tot += size; sent += st === 'done' ? size : Math.min(size, f.sent); read += st === 'done' ? size : size * Math.min(1, f.c); sumC += upSize(U, f, false); sumK += upSize(U, f, upPcm(f)); }
+    if (st === 'done') landed += size; else if (upLive(f)) coming += size;   // a file that failed takes no space
+    if (f.act === 'replace' && (st === 'done' || upLive(f))) { const x = U.sizes?.[f.id] || 0; old += x; if (st === 'done') oldNow += x; }   // the audio it replaces goes
     if (st !== 'fail') secs += f.sec || 0;
     if (all || upLive(f) || f.seen !== st) {
       f.seen = st;
@@ -4035,15 +4292,14 @@ function upPaint(all) {
       if (f.dot) { f.dot.dataset.state = st; f.dot.title = UP_WORD[st]; }
     }
   }
-  const clean = U.finished && !failed, p = clean ? 1 : tot ? Math.min(.999, sent / tot) : 0;
+  const clean = U.finished && !failed, p = clean ? 1 : tot ? Math.min(.999, (read + sent) / 2 / tot) : 0;   // half is converting, half is uploading: the two times a row's waveform fills
   U.p = p;
   U.marks.push([now, sent]); while (U.marks.length > 2 && now - U.marks[0][0] > 10000) U.marks.shift();   // the speed of the last ten seconds
   const span = (now - U.marks[0][0]) / 1000, rate = span > 2 ? Math.max(0, sent - U.marks[0][1]) / span : 0, left = rate ? (tot - sent) / rate / 60 : 0;
-  el.count.textContent = !n ? 'Reading your files' : one ? `${Math.floor(p * 100)} %` : `${done} of ${n}`;
+  el.count.textContent = !n ? 'Reading your files' : one ? upPct(U) : `${done} of ${n}`;
   el.rest.textContent = !n ? '' : U.finished ? (failed ? ` · ${failed} not uploaded` : ` · all uploaded · ${upMB(landed)}`) : stuck && !moving ? ' · waiting for the connection'
-    : rate ? ` · ${left >= 1 ? Math.ceil(left) + ' min left' : 'under a minute left'} · ${Math.max(1, Math.round(rate * 60 / 1e6))} MB/min` : ' · getting ready';
-  upV(el.bar, p * 100);
-  U.myc?.set(p);
+    : rate ? ` · ${left >= 1 ? Math.ceil(left) + ' min left' : 'under a minute left'} · ${Math.max(1, Math.round(rate * 60 / 1e6))} MB/min` : conv ? ' · converting' : ' · getting ready';
+  upShow(U); upGlide(U);
   const busy = upBusy(U);
   if (!busy) el.stop.hidden = true;
   el.stopB.hidden = !busy || !el.stop.hidden;
@@ -4055,11 +4311,15 @@ function upPaint(all) {
     el.stopDel.textContent = !done ? 'Stop' : mine ? `Stop and delete ${mine === 1 ? 'the 1 new file' : 'the ' + mine + ' new files'}` : 'Stop and delete the draft';
   }
   if (el.meter && U.used != null) {   // the storage meter: what was there, what has arrived, what is still to come
-    const G = 1e9, rest = Math.max(0, tot - landed), k = 100 / Math.max(R2_FREE_GB * G, U.used + tot);
+    const was = Math.max(0, U.used - old), after = was + landed + coming, over = r2Over(after);
     el.meter.hidden = false;
-    el.meterT.textContent = `${((U.used + landed) / G).toFixed(1)} of ${R2_FREE_GB} GB`;
-    el.meterS.textContent = rest > 5e5 ? ` · ${upMB(rest)} still to come` : n ? ' · all of it has arrived' : '';
-    upV(el.was, U.used * k); upV(el.neu, landed * k); upV(el.est, rest * k);
+    el.meter.set(Math.max(0, U.used - oldNow) + landed, [was, landed, coming], coming > 5e5 ? ` · ${upMB(coming)} still to come` : n && !failed ? ' · all of it has arrived' : '');
+    const text = over && n ? `After this upload: ${r2GB(after)}. That is ${over}` : '';
+    if (el.costT.textContent !== text) el.costT.textContent = text;
+    el.costLine.hidden = !text; el.costLine.textContent = text;
+    U.costNew = !!text && landed + coming > 0; U.costTenths = r2Tenths(after);
+    if (U.asking && !U.costNew) { U.asking = false; closeModal(); }   // it fits after all
+    upCostAsk(U);
   }
   if (el.sumC) { el.sumC.textContent = upMB(sumC); el.sumK.textContent = upMB(sumK); }
   const state = (U.finished ? failed ? 'part' : 'done' : 'busy') + U.step + U.vis;
@@ -4068,14 +4328,14 @@ function upPaint(all) {
     el.doneEye.textContent = !U.finished ? 'Still uploading' : failed ? `Uploaded, apart from ${failed} ${failed === 1 ? 'file' : 'files'}` : 'Uploaded';
     el.doneT.textContent = U.title.trim() || 'Untitled'; el.doneBy.textContent = U.artist;
     el.doneFacts.textContent = [U.kind === 'mix' && one ? null : nn(n - failed), `${Math.max(1, Math.round(secs / 60))} min`].filter(Boolean).join(' · ');
-    el.doneWho.replaceChildren(...[U.vis === 'private' && I('lock'), ' ' + UP_VIS[U.vis][2] + (U.vis !== 'private' && !clean ? ', once everything has arrived' : '')].filter(Boolean));
-    el.next.classList.toggle('wait', !U.finished || !done);
+    el.doneWho.replaceChildren(...[U.vis === 'private' && I('lock'), ' ' + UP_VIS[U.vis].done + (U.vis !== 'private' && !clean ? ', once everything has arrived' : '')].filter(Boolean));
+    el.next.classList.toggle('wait', !U.finished || !done); upNextPeeks(U);
     el.fwd.textContent = U.step === 5 ? (U.finished ? 'Close' : 'Carry on in the corner') : U.step === 4 ? 'Finish' : 'Next: ' + ['', '', 'Details', 'Access'][U.step];
   }
-  if (U.step === 5) el.doneNote.textContent = !U.finished ? `${one ? Math.floor(p * 100) + ' %' : done + ' of ' + n} so far. You can close this window: the upload carries on in the corner, and what is finished is already saved as a private draft.`
+  if (U.step === 5) el.doneNote.textContent = !U.finished ? `${one ? upPct(U) : done + ' of ' + n} so far. You can close this window: the upload carries on in the corner, and what is finished is already saved as a private draft.`
     : failed ? 'See Files for what went wrong. It stays private until every file has arrived, or the missing ones are taken out.' : 'Everything is on your site.';
-  if (el.pill) { upV(el.pill.firstChild, p * 100); el.pill.classList.toggle('done', U.finished);
-    el.pill.lastChild.textContent = U.finished ? (failed ? `${failed} not uploaded` : `Uploaded ${one ? '1 file' : n + ' of ' + n}`) : one ? `Uploading ${Math.floor(p * 100)} %` : `Uploading ${Math.min(n, done + 1)} of ${n}`; }
+  if (el.pill) { el.pill.classList.toggle('done', U.finished);
+    el.pill.lastChild.textContent = U.finished ? (failed ? `${failed} not uploaded` : `Uploaded ${one ? '1 file' : n + ' of ' + n}`) : one ? `Uploading ${upPct(U)}` : `Uploading ${Math.min(n, done + 1)} of ${n}`; }
 }
 
 /* files: [{ file, path }] that were dropped; nothing when Add music was clicked (the type is asked first) */
@@ -4083,14 +4343,37 @@ function upOpen(files) {
   if (!S.site?.admin) return;
   if (UP) { if (UP.min) upRestore(); if (files?.length) upAdd(files); return; }
   const U = UP = { kind: 'release', chosen: false, guessed: false, files: [], step: files?.length ? 2 : 1, finished: false, min: false, adding: 0, n: 0, gen: 0, keep: !!store.get('up-keep', false),
-    vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', pl: null, cover: null, el: {}, myc: null, q: null, test: null, used: null, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0 };
+    vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', pl: null, cover: null, dateBad: null, el: {}, myc: null, q: null, test: null, used: null, sizes: null, costOk: (x => x === true ? 0 : typeof x === 'number' ? x : null)(store.get('r2-ok', null)), costTenths: 0, costNew: false, costLater: false, asking: false, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0, shown: 0, speed: 0, raf: 0 };
   /* the self-test, before anyone picks a file: this browser must make exactly the right bytes. Both FLAC and
      MP3 must pass (ok), or it can't upload. (A site's own build of LAME counts if it works: ok says so, own doesn't decide.) */
   U.ready = upLoad().then(async E => { U.E = E; U.test = await E.selfTest(); if (U.test.ok) U.q = new E.Queue(); return U.test.ok; })
     .catch(e => { U.test = { ok: false, mp3: false, flac: false, error: e.message }; return false; }).finally(() => { if (UP === U) upDraw(); });
-  api('admin/all').then(d => { U.used = d.storage_bytes || 0; if (UP === U) upPaint(true); }).catch(() => {});
+  upUsed(U);
   upBuild();
   if (files?.length) upAdd(files);
+}
+/* Past the free storage: the site's own dialog, over the popup. After OK a browser asks again only when the cost has grown by R2_ASK_AGAIN. The upload never waits for
+   it. It never comes while someone types or moves a track, or over another question; its numbers stay true. Closed in
+   another way it comes back with the next upload that goes past the limit. */
+async function upCostAsk(U) {
+  const el = U.el, at = document.activeElement;
+  if (UP !== U || !U.costNew || (U.costOk != null && U.costTenths < U.costOk + R2_ASK_AGAIN) || U.costLater || U.asking || U.min || !el.stop.hidden || !$('#modal').hidden || DD || $('.up-drop')
+    || (el.pop.contains(at) && at.matches('textarea, input:not([type=radio], [type=checkbox])')) || el.pop.querySelector('.dragging')) return;
+  U.asking = true; el.pop.inert = true;
+  const ok = await ask({ title: 'More than the free storage', lead: el.costT, body: h('p.msg', `The upload carries on. Originals you kept in earlier uploads are not counted yet. After OK this browser asks again only when the cost has grown by another $${R2_ASK_AGAIN / 1000} a month.`),
+    cancel: 'Ask me later', buttons: [{ label: 'OK, I understand', value: true, solid: true }] });
+  el.pop.inert = false;
+  if (ok) { U.costOk = U.costTenths; store.set('r2-ok', U.costTenths); } else if (U.asking) U.costLater = true;   // not if it closed by itself, because it fits after all
+  U.asking = false;
+  if (UP === U && !U.min) (at !== document.body && el.pop.contains(at) ? at : el.pop).focus({ preventScroll: true });
+}
+/* what is stored before this upload; asked again when the first files come in, if it did not work */
+function upUsed(U) {
+  api('admin/all').then(d => {
+    if (U.used != null || U.files.some(f => f.state === 'done')) return;
+    U.used = d.storage_bytes || 0; U.sizes = Object.fromEntries(d.tracks.map(t => [t.id, t.size || 0]));
+    if (UP === U) upPaint(true);
+  }).catch(() => {});
 }
 function upMin() {
   const U = UP; if (!U) return;
@@ -4104,7 +4387,8 @@ function upRestore() { const U = UP; if (!U) return; U.min = false; U.el.pill?.r
 function upAskClose() { if (UP && upBusy(UP)) { upMin(); toast('Still uploading. It carries on down here.'); } else upClose(); }
 function upClose() {
   const U = UP; if (!U) return;
-  UP = null; UP_INK = null; clearInterval(U.tick); U.myc?.remove(); U.el.shade.remove(); U.el.pill?.remove(); document.documentElement.classList.remove('up-open');
+  if (U.asking) closeModal();
+  UP = null; UP_INK = null; clearInterval(U.tick); cancelAnimationFrame(U.raf); U.myc?.remove(); U.el.shade.remove(); U.el.pill?.remove(); document.documentElement.classList.remove('up-open');
   for (const f of U.files) if (f.url) URL.revokeObjectURL(f.url);
   if (!U.pl && !U.plP) return;
   if (U.files.some(f => f.id)) upOrder(U, true);
@@ -4144,7 +4428,7 @@ addEventListener('drop', async e => {
   if (!files.some(x => UP_AUDIO.test(x.file.name))) return toast('No music in there. The upload takes WAV, AIFF, FLAC and MP3.');
   upOpen(files);
 });
-addEventListener('keydown', e => { if (e.key === 'Escape' && UP && !UP.min && $('#modal').hidden && !DD) { if ($('.up-drop')) upDropHide(); else if (!UP.el.stop.hidden) upStopAsk(false); else upAskClose(); } });
+addEventListener('keydown', e => { if (e.key === 'Escape' && UP && !UP.min && $('#modal').hidden && !DD) { e.stopPropagation(); if ($('.up-drop')) upDropHide(); else if (!UP.el.stop.hidden) upStopAsk(false); else upAskClose(); } }, true);   // before the site's own Escape: one Escape closes one thing, also when a dialog opens because of it
 addEventListener('resize', () => { if (UP) upPaint(true); });
 addEventListener('beforeunload', e => { if (UP && upBusy(UP)) { e.preventDefault(); e.returnValue = ''; } });   // leaving the site asks first
 new MutationObserver(() => { UP_INK = null; if (UP) upPaint(true); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
