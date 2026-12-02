@@ -142,7 +142,10 @@ try {
         check(/Sales this month0,00 €/.test(m0) && /Sales this month21,50 € · 2$/.test(m1), 'Overview: the Money card shows this month’s real sales, without sandbox orders, test purchases, open checkouts or older months', m0 + ' → ' + m1);
         sql("DELETE FROM orders WHERE token LIKE 't-%'");
       }
-      check(ov.todo.length === 5 && ov.todo.every(t => t[2] && !t[0]) && /Email isn’t set up/.test(ov.pills.join()) && /No music yet/.test(ov.pills.join()), 'Overview: an empty site has five things to do and says email isn’t set up', JSON.stringify(ov.todo) + ov.pills.join(' | '));
+      { // the engines share one test site: once an earlier engine has uploaded, "Add your first music" is done
+        const music = (await site.api('GET', '/api/admin/backup')).tables.tracks.length > 0;
+        check(ov.todo.length === 5 && ov.todo.every((t, i) => t[2] && t[0] === (i === 0 && music)) && /Email isn’t set up/.test(ov.pills.join()) && (music ? /in your library/ : /No music yet/).test(ov.pills.join()),
+          `Overview: five things to do on a new site${music ? ' (music already there: the first is done)' : ''}, and it says email isn’t set up`, JSON.stringify(ov.todo) + ov.pills.join(' | ')); }
       check(ov.quests.length === 3 && ov.quests.every(q => q[1]), 'Overview: three side quests, each with a drawing');
       await page.locator('.ov-quest', { hasText: 'Add music' }).click(); await page.waitForSelector('.up-pop');
       check(true, 'Overview: Add music opens the upload popup');
