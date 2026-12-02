@@ -1241,7 +1241,7 @@ async function dlTrack(c, tid) {
   const t = tracks.find(t => t.id === tid);
   if (!t) throw new Err(404, 'not found');
   const fmt = c.q.get('fmt') === 'flac' && t.flac_size ? 'flac' : 'mp3';
-  if (!c.req.headers.get('range') && c.q.get('as') !== 'retag') logDownload(c, tid, p, via, c.q.get('as') || fmt);
+  if (!c.req.headers.get('range') && c.q.get('as') !== 'retag' && !await zipPassOk(c, 'p:' + p.id)) logDownload(c, tid, p, via, c.q.get('as') || fmt);
   return serveTagged(c, t, fmt, p, safeName(`${t.artist || artist} - ${t.title}`) + '.' + fmt);
 }
 
@@ -1251,11 +1251,37 @@ async function dlZip(c) {
   const { p, via, tracks, artist } = await dlContext(c);
   if (!tracks.length) throw new Err(404, 'Nothing to download yet.');
   const fmt = c.q.get('fmt') === 'flac' ? 'flac' : 'mp3';  // FLAC where the source was lossless, MP3 otherwise
-  const list = tracks.map(t => ({ t, fmt: fmt === 'flac' && t.flac_size ? 'flac' : 'mp3' }));
+  const list = tracks.map((t, i) => ({ t, fmt: fmt === 'flac' && t.flac_size ? 'flac' : 'mp3', name: safeName(`${String(i + 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) }));
+  const filename = safeName(`${artist} - ${p.title}`) + '.zip';
+  if (c.q.has('list')) return zipList(c, 'p:' + p.id, list, p.cover, filename, () => logDownload(c, '*', p, via, fmt), (x, z) => {
+    const q = new URLSearchParams(c.q); q.delete('list'); q.set('fmt', x.fmt); q.set('z', z);
+    return `/dl/${x.t.id}?${q}`;
+  });
   const tagged = await tagEntries(c, list, p, true);
-  const entries = list.map(({ t, fmt: f }, i) => ({ ...tagged[i], name: safeName(`${String(i + 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) + '.' + f }));
+  const entries = list.map((x, i) => ({ ...tagged[i], name: x.name + '.' + x.fmt }));
   logDownload(c, '*', p, via, fmt);
-  return zipResponse(c, entries, p.cover, safeName(`${artist} - ${p.title}`) + '.zip', tagged);
+  return zipResponse(c, entries, p.cover, filename, tagged);
+}
+
+/* The zip made in the visitor's browser (zipInPage() in app.js): each file is fetched like a single download, so the
+   worker's CPU stays per file, not per zip. ?list=1 gives names and sizes and counts nothing, so the page can choose (too big
+   for this device: the worker's zip below, as before). ?list=2 counts the download once, like the worker's zip, and gives
+   each file's address with a pass (z, signed, for this release or order only, ZIP_PASS_H hours), so the files themselves
+   are not counted again. Without a valid pass a file counts as always. */
+const ZIP_PASS_H = 6;
+async function zipPassOk(c, scope) {
+  const [exp, sig] = String(c.q.get('z') || '').split('.');
+  return +exp > now() && !!sig && await same(sig, await sign(c.env, 'zip', scope, exp));
+}
+async function zipList(c, scope, list, cover, filename, count, url) {   // list: [{ t, fmt, name }]
+  let z = null;
+  if (c.q.get('list') === '2') {
+    await count();
+    const exp = Math.floor(now()) + ZIP_PASS_H * 3600;
+    z = exp + '.' + await sign(c.env, 'zip', scope, exp);
+  }
+  return json({ file: filename, cover: cover ? `/media/c/${cover}.jpg` : null,
+    files: list.map(x => ({ name: x.name + '.' + x.fmt, size: x.t[x.fmt + '_size'], ...(z && { url: url(x, z) }) })) });
 }
 
 async function zipResponse(c, entries, cover, filename, known) {
@@ -1652,7 +1678,7 @@ async function dlOrderTrack(c, token, tid) {
   const t = tracks.find(t => t.id === tid);
   if (!t) throw new Err(404, 'not found');
   const fmt = orderFmt(c, o, t), as = ['wav', 'aiff'].includes(c.q.get('as')) && fmt === 'flac' ? c.q.get('as') : fmt;
-  if (!c.req.headers.get('range')) await countDl(c, o, `${tid}:${as}`);
+  if (!c.req.headers.get('range') && !await zipPassOk(c, 'o:' + o.token)) await countDl(c, o, `${tid}:${as}`);
   return serveTagged(c, t, fmt, p, safeName(`${t.artist || p.artist || c.artist} - ${t.title}`) + '.' + fmt);
 }
 /* the bought release as one zip: MP3s, or FLAC + MP3 + cover for a lossless order */
@@ -1660,16 +1686,18 @@ async function dlOrderZip(c, token) {
   const o = await orderOf(c, token), { p, tracks, pos } = await orderTracks(c, o);
   if (!tracks.length) throw new Err(404, 'Nothing to download.');
   const fmt = orderFmt(c, o), artist = p.artist || (await c.settings()).artist;
-  const entry = (t, f, dir) => ({ t, fmt: f, name: dir + safeName(`${String(pos[t.id] || 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) + '.' + f });
+  const entry = (t, f, dir) => ({ t, fmt: f, name: dir + safeName(`${String(pos[t.id] || 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) });
   let list = tracks.map(t => entry(t, 'mp3', fmt === 'flac' ? 'MP3/' : ''));
   if (fmt === 'flac') {
     const flac = tracks.map(t => hasLossless(t) ? entry(t, 'flac', 'FLAC/') : entry(t, 'mp3', 'FLAC/'));
     const both = [...flac, ...list];   // a Worker may open about 50 files per request, and a zip holds 4 GB
     list = both.length <= 44 && both.reduce((n, e) => n + e.t[e.fmt + '_size'], 0) < 3.9e9 ? both : flac;
   }
-  const tagged = await tagEntries(c, list, p, true), entries = list.map((x, i) => ({ ...tagged[i], name: x.name }));
+  const filename = safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${fmt === 'flac' ? ' (FLAC + MP3)' : ' (MP3)'}`) + '.zip';
+  if (c.q.has('list')) return zipList(c, 'o:' + o.token, list, p.cover, filename, () => countDl(c, o, 'zip:' + fmt), (x, z) => `/dl/order/${token}/t/${x.t.id}?fmt=${x.fmt}&z=${z}`);
+  const tagged = await tagEntries(c, list, p, true), entries = list.map((x, i) => ({ ...tagged[i], name: x.name + '.' + x.fmt }));
   await countDl(c, o, 'zip:' + fmt);
-  return zipResponse(c, entries, p.cover, safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${fmt === 'flac' ? ' (FLAC + MP3)' : ' (MP3)'}`) + '.zip', tagged);
+  return zipResponse(c, entries, p.cover, filename, tagged);
 }
 
 async function admShop(c) {

@@ -114,6 +114,11 @@ in every change.
   worker sends the ID3 block in front of the FLAC, and the page writes it into the file (`id3 ` and LIST/INFO in WAV, `ID3 ` in
   AIFF). Browsers turn samples into numbers differently (Chromium divides positive ones by 32767, WebKit by 32768); `pcmFile()`
   finds out which, so the file has the master's exact samples. `tags.mjs` checks that in WebKit, Chromium and Firefox.
+- **Zips are made in the visitor's browser** (`zipInPage()` in `app.js`, `zipList()` in the worker): the page asks for the list,
+  fetches each file as a single download and zips them. The worker's CPU stays per file; a zip made by the worker costs about
+  0.6 ms per file, too much for big releases on the free plan. The worker's zip stays for old pages, links without the page and
+  zips too big for the device (`ZIP_PAGE_MAX`). A zip counts once (`?list=2`); its files carry a pass (`z`) so they are not
+  counted again. After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/zippage.mjs`.
 - **Before a release becomes downloadable or goes on sale**, the page lists what is missing or looks unfinished
   (`offerIssues()` and `offerCheck()` in `app.js`): from the release editor's Downloads field, Shop (a price or a ticked
   track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field
