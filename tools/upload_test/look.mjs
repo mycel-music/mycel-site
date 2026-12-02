@@ -23,7 +23,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 let bad = 0, count = 0;
 const check = (ok, name, note = '') => { count++; if (!ok) bad++; console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${note ? `  (${note})` : ''}`); return !!ok; };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
-const STD = { look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_type: 'swiss', look_order: '', look_hidden: '', look_custom: '', look_themes: '' };
+const STD = { look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '' };
 
 /* ---------- the rules by themselves */
 console.log('the rules (static/look.js)');
@@ -46,8 +46,13 @@ console.log('the rules (static/look.js)');
   check(L.contrast(vars.fg, vars.bg) >= 4.5 && L.contrast(vars.acc, vars.bg) >= 3 && L.contrast(vars.mut, vars.bg) >= 4.5, 'own colours that cannot be read are never written as they are: the page gets readable ones', JSON.stringify(vars));
   let worst = 9; for (let i = 0; i < 400; i++) { const r = () => '#' + Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0'), bg = r(); worst = Math.min(worst, L.contrast(L.fixed(r(), bg, 4.5), bg), L.contrast(L.fixed(r(), bg, 3), bg) + 1.5); }
   check(worst >= 4.5, '“Fix it” lands on a readable colour for 400 random pairs', worst.toFixed(2));
-  const no = [['look_preset', 'x'], ['look_accent', ''], ['look_type', 'comic'], ['look_back', 'url(x)'], ['look_order', 'music,music'], ['look_hidden', 'shop'], ['look_mine', '{"light":{"bg":"red"}}'], ['look_mine', 'nope'], ['look_back_v', '1;x']]
+  const no = [['look_preset', 'x'], ['look_accent', ''], ['look_type', 'comic'], ['look_back', 'url(x)'], ['look_order', 'music,music'], ['look_hidden', 'shop'], ['look_mine', '{"light":{"bg":"red"}}'], ['look_mine', 'nope'], ['look_back_v', '1;x'], ['look_dim', '99'], ['look_dim', '3'], ['look_dim', 'x']]
     .filter(([k, v]) => { try { L.checkSetting(k, v); return true; } catch { return false; } });
+  { const pic = st => L.lookCss(L.lookOf({ look_back: 'picture', look_back_v: '7', ...st })), strong = { look_mine: JSON.stringify({ light: { bg: '#8a8a8a', fg: '#000000', acc: '#ffffff' } }), look_dim: '40' };
+    const lim = L.dimMax(L.lookOf(strong), 'light'), okAll = Object.keys(L.PRESETS).every(p => ['light', 'dark'].every(m => { const l = L.lookOf({ look_preset: p, look_dim: '40' }), c = L.palette(l, m), d = L.dimOf(l, m);
+      return L.contrast(c.fg, L.mix(c.bg, '#000000', d / 100)) >= 4.5 || L.contrast(c.fg, L.mix(c.bg, '#ffffff', d / 100)) >= 4.5; }));
+    check(/var\(--bg\) 86%/.test(pic({})) && /var\(--bg\) 96%/.test(pic({ look_dim: '4' })) && /86%/.test(pic({ look_dim: 'lots' })) && lim < 40 && new RegExp(`var\\(--bg\\) ${100 - lim}%`).test(pic(strong)) && okAll,
+      'a picture shows at 14 % unless set otherwise, and never more than keeps the text at 4.5 : 1 over its worst part', `limit for grey with black text: ${lim}`); }
   check(!no.length && L.checkSetting('look_order', 'bio,music') === 'bio,music' && L.checkSetting('look_mine', '{"dark":{"bg":"#ABCDEF"}}') === '{"dark":{"bg":"#abcdef"}}', 'values a setting cannot have are refused', no.join());
 }
 
@@ -81,7 +86,7 @@ try {
     const badt = [(await post(me, { look_themes: many })).status, (await post(me, { look_themes: '[{"preset":"moss"}]' })).status, (await post(me, { look_themes: '[{"name":"a"},{"name":"A"}]' })).status, (await post(me, { look_custom: '[1]' })).status, (await post({ 'X-Site': '1' }, { look_themes: '[{"name":"x"}]' })).status];
     check(badt.join() === '400,400,400,400,401', 'saved themes: more than twelve, one without a name, two with one name are refused; a visitor cannot save any', badt.join());
     const pub = Object.keys(s1).filter(k => k.startsWith('look_')).sort().join();
-    check(pub === 'look_accent,look_back,look_back_v,look_hidden,look_mine,look_order,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows)', pub);
+    check(pub === 'look_accent,look_back,look_back_v,look_dim,look_hidden,look_mine,look_order,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows)', pub);
     check((await raw('/back.jpg')).status === 404, 'no picture yet: /back.jpg answers 404');
   }
 
@@ -226,7 +231,7 @@ try {
       // a mix of one's own is never lost: it stays as "Custom", and can be kept as a theme with a name
       const cards = () => page.evaluate(() => ({ custom: !!document.querySelector('.look-preset[data-custom]'), customOn: !!document.querySelector('.look-preset[data-custom].on'), keep: !!document.querySelector('.look-keep button'),
         themes: [...document.querySelectorAll('.look-preset[data-theme]')].map(b => [b.dataset.theme, b.classList.contains('on')]), del: [...document.querySelectorAll('.look-del')].every(b => b.querySelector('svg') && b.getAttribute('aria-label')), on: document.querySelectorAll('.look-preset.on').length }));
-      const keepAs = async name => { await tap('.look-keep button'); await page.waitForSelector('.dlg input'); await page.evaluate(n => { document.querySelector('.dlg input').value = n; document.querySelector('.dlg-btns .btn.solid').click(); }, name); return saved(); };
+      const keepAs = async (name, all) => { await tap('.look-keep button'); await page.waitForSelector('.dlg input'); await page.evaluate(([n, all]) => { document.querySelector('.dlg input[type=text]').value = n; if (all) document.querySelector('.dlg .look-all input').click(); document.querySelector('.dlg-btns .btn.solid').click(); }, [name, all]); return saved(); };
       const mix = s.look_mine; let c = await cards();
       check(c.custom && c.customOn && c.keep && c.on === 1 && !c.themes.length, `${sz}: own colours show as the card “Custom”, with “Save as a theme”`, JSON.stringify(c));
       await tap('.look-preset[data-preset=moss]'); s = await saved(); c = await cards();
@@ -273,6 +278,32 @@ try {
       const read = await measure(vis.page);
       check(Math.min(...read.text) >= 4.5 && !read.wide, `${sz}: a visitor’s page with the picture: headings and text keep their contrast (${Math.min(...read.text)} : 1 on the plain colour; the picture is dimmed to 14 %)`);
       await shot(vis.page, `home-${sz}-picture`, false); await vis.ctx.close();
+      // how much of the picture shows: a slider in the site's own look, live while it moves, saved when let go
+      const slide = (v, done) => page.evaluate(([v, done]) => { const i = document.querySelector('.look-dim input.range'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); if (done) i.dispatchEvent(new Event('change', { bubbles: true })); }, [v, done]);
+      const veil = p => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--veil'));
+      const sl = await page.evaluate(() => { const i = document.querySelector('.look-dim input.range'), cs = getComputedStyle(i); return i && { plain: (cs.appearance || cs.webkitAppearance) === 'none', h: Math.round(i.getBoundingClientRect().height), v: i.value, out: document.querySelector('.look-dim output').textContent, label: i.getAttribute('aria-label'), min: i.min, max: i.max, fits: i.getBoundingClientRect().right <= innerWidth }; });
+      check(sl && sl.plain && sl.h >= 44 && sl.v === '14' && sl.out === '14 %' && sl.label && sl.min === '4' && sl.max === '40' && sl.fits && /86%/.test(await veil(page)), `${sz}: with a picture there is a slider “Picture strength”, drawn by the site, a finger high, at 14 %`, JSON.stringify(sl));
+      await slide(30, false); s = await saved();
+      check(/70%/.test(await veil(page)) && s.look_dim === '14' && await page.locator('.look-dim output').innerText() === '30 %', `${sz}: moving it changes the page at once and saves nothing yet`, await veil(page));
+      await slide(30, true); s = await saved();
+      const v2 = await open(sz, 'dark', '/', { out: true });
+      check(s.look_dim === '30' && /70%/.test(await veil(v2.page)), `${sz}: letting go saves it; a visitor’s page shows the picture at 30 %`, s.look_dim + await veil(v2.page));
+      await v2.ctx.close();
+      await slide(40, true); s = await saved();
+      const cap = Math.min(L.dimMax(L.lookOf(s), 'light'), L.dimMax(L.lookOf(s), 'dark')), shown = +(/(\d+)%/.exec(await veil(page)) || [])[1];
+      check(s.look_dim === '40' && shown >= 100 - L.dimMax(L.lookOf(s), 'light') && (cap === 40 || /Your page stops at/.test(await page.locator('.look-dim-n').innerText())), `${sz}: the page never shows more of the picture than keeps text readable on any picture (here at most ${cap} %)`, `${shown} ${cap}`);
+      await slide(30, true); await saved();
+      // a theme can also hold the layout: background, strength, type, order
+      await colour('acc', '#0a7a55'); s = await keepAs('Full look', true);
+      const full = JSON.parse(s.look_themes).find(t => t.name === 'Full look');
+      check(full?.more && full.more.back === 'picture' && full.more.dim === 30 && full.more.type === 'editorial' && !JSON.parse(s.look_themes).find(t => t.name === 'Night shop').more && /colours and layout/.test(await page.locator('.look-preset[data-theme="Full look"]').innerText()),
+        `${sz}: “Also keep the background, the type and the order” saves a theme with its layout; the card says so`, JSON.stringify(full));
+      await tap('.look-card[data-type=swiss]'); await saved(); await tap('.look-card[data-back=none]'); await saved(); await tap('.look-preset[data-preset=mono]'); s = await saved();
+      check(s.look_type === 'swiss' && s.look_back === 'none' && s.look_preset === 'mono' && !(await cards()).themes.find(t => t[0] === 'Full look')[1], `${sz}: changing type, background and preset leaves that theme`);
+      await tap('.look-preset[data-theme="Full look"]'); s = await saved();
+      check(s.look_preset === 'clay' && s.look_type === 'editorial' && s.look_back === 'picture' && s.look_dim === '30' && (await cards()).themes.find(t => t[0] === 'Full look')[1], `${sz}: a tap on it brings colours, picture, strength and type back together`, [s.look_preset, s.look_type, s.look_back, s.look_dim].join());
+      await tap('.look-preset[data-theme="Night shop"]'); s = await saved();
+      check(s.look_type === 'editorial' && s.look_back === 'picture', `${sz}: a theme without layout changes only the colours`, [s.look_type, s.look_back].join());
       // the order
       await tap('.look-ord[data-sec=live] button', 0); s = await saved();
       check(s.look_order === 'music,live,mixes,press,merch,bio' && (await page.locator('.look-site-h span').innerText()).startsWith('Music · Live · Mixes'), `${sz}: Up moves a section; the preview’s menu follows`, s.look_order);

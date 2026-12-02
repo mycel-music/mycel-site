@@ -214,6 +214,14 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--acc); outline-offs
 label.check { display: flex; gap: var(--sp-2); align-items: flex-start; font-size: var(--fs-text); cursor: pointer; }
 label.check input { flex: none; margin-top: var(--sp-0); }
 
+/* --- slider (range() in app.js): a thin line, filled up to --v (0–100), with a round knob; 44 px high for a finger */
+.range { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; padding: 0; background: none; border: 0; cursor: pointer; }
+.range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--r-pill); background: linear-gradient(to right, var(--fg) calc(var(--v, 0) * 1%), var(--line) calc(var(--v, 0) * 1%)); }
+.range::-moz-range-track { height: 4px; border-radius: var(--r-pill); background: var(--line); }
+.range::-moz-range-progress { height: 4px; border-radius: var(--r-pill); background: var(--fg); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: var(--r-round); background: var(--bg); border: 2px solid var(--fg); }
+.range::-moz-range-thumb { box-sizing: border-box; width: 20px; height: 20px; border-radius: var(--r-round); background: var(--bg); border: 2px solid var(--fg); }
+.range:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: var(--r); }
 /* --- layout rows: a line of controls, and simple 2- and 3-column field grids */
 .inline { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
 .inline .dd { width: auto; }
@@ -506,7 +514,16 @@ body:has(.adm) { --max: 1240px; }
 /* a saved theme: its card, and a small button on its corner to delete it */
 .look-theme { position: relative; display: grid; }
 .look-theme .look-preset { overflow-wrap: anywhere; }
-.look-tn { padding-right: 20px; }   /* room for the delete button beside the name */
+.look-tn { padding-right: 20px; }
+/* the picture's strength: name and value on one line, the slider, its two ends named, a note */
+.look-dim { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }
+.look-dim-h { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-small); }
+.look-dim-h output { font: var(--fs-meta)/var(--lh-snug) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
+.look-dim-e { display: flex; justify-content: space-between; margin-top: calc(var(--sp-2) * -1); color: var(--mut); font-size: var(--fs-meta); }
+.look-dim-n { display: block; margin-top: var(--sp-2); color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-text); }
+.look-all { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-small); line-height: var(--lh-text); cursor: pointer; }
+.look-all input { margin-top: 3px; }
+.look-all small { display: block; color: var(--mut); }   /* room for the delete button beside the name */
 .look-del { position: absolute; bottom: var(--sp-2); right: var(--sp-1); display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--r-pill); color: var(--mut); }
 .look-del:hover { color: var(--fg); }
 .look-del svg { width: 11px; height: 11px; }

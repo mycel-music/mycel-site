@@ -21,6 +21,9 @@ const dir = mkdtempSync(join(tmpdir(), 'mycel-admin-')), shots = process.env.SHO
 if (shots) mkdirSync(shots, { recursive: true });
 let bad = 0, count = 0;
 const check = (ok, name, note = '') => { count++; if (!ok) bad++; console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${note ? `  (${note})` : ''}`); return !!ok; };
+let site;
+/* only ever the test's own folder: --local and --persist-to */
+const sql = q => { const r = spawnSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', site.state, '-c', 'wrangler.example.jsonc', '--command', q], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' }); if (r.status) throw new Error(r.stdout + r.stderr); };
 const ff = (...args) => { const r = spawnSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', ...args]); if (r.status) throw new Error(String(r.stderr)); };
 
 let n = 0;
@@ -42,7 +45,7 @@ const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'cont
   payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 
-const site = await startSite(dir);
+site = await startSite(dir);
 const get = path => site.api('GET', path);
 try {
   for (const engine of engines) {
@@ -131,6 +134,14 @@ try {
         pills: [...document.querySelectorAll('.ov-pill')].map(x => x.textContent), quests: [...document.querySelectorAll('.ov-quest')].map(q => [q.querySelector('b').textContent, !!q.querySelector('svg')]) }));
       check(ov.cards.length === 6 && ov.cards.every(c => c[2] && c[3] === 2) && ov.cards.map(c => c[1]).join('|') === 'Music|Your page|People|Money|Activity|Set-up', 'Overview: a card for each group, with a drawing and two facts', JSON.stringify(ov.cards));
       check(new Set(ov.factY.slice(0, 3)).size === 1 && new Set(ov.factY.slice(3)).size === 1, 'Overview: the facts line up across the cards of a row', ov.factY.join());
+      { // this month's real sales on the Money card: from the site's own orders (a sandbox order and one's own test purchase do not count)
+        const money = () => page.evaluate(() => [...document.querySelectorAll('.ov-card[href="/admin/shop"] .ov-fact')].map(f => f.textContent).join(' | '));
+        const m0 = await money(), t = Math.floor(Date.now() / 1000);
+        sql(`INSERT INTO orders(token,status,env,kind,title,tier,cents,currency,dl,created,paid,own) VALUES ('t-real','paid','live','track','A','mp3',1250,'EUR','{}',${t},${t},0),('t-real2','paid','live','release','B','mp3',900,'EUR','{}',${t},${t},NULL),('t-own','paid','live','track','C','mp3',5000,'EUR','{}',${t},${t},1),('t-box','paid','sandbox','track','D','mp3',7000,'EUR','{}',${t},${t},0),('t-new','new','live','track','E','mp3',300,'EUR','{}',${t},NULL,0),('t-old','paid','live','track','F','mp3',400,'EUR','{}',${t - 40 * 86400},${t - 40 * 86400},0)`);
+        await page.reload(); await page.waitForTimeout(900); const m1 = await money();
+        check(/Sales this month0,00 €/.test(m0) && /Sales this month21,50 € · 2$/.test(m1), 'Overview: the Money card shows this month’s real sales, without sandbox orders, test purchases, open checkouts or older months', m0 + ' → ' + m1);
+        sql("DELETE FROM orders WHERE token LIKE 't-%'");
+      }
       check(ov.todo.length === 5 && ov.todo.every(t => t[2] && !t[0]) && /Email isn’t set up/.test(ov.pills.join()) && /No music yet/.test(ov.pills.join()), 'Overview: an empty site has five things to do and says email isn’t set up', JSON.stringify(ov.todo) + ov.pills.join(' | '));
       check(ov.quests.length === 3 && ov.quests.every(q => q[1]), 'Overview: three side quests, each with a drawing');
       await page.locator('.ov-quest', { hasText: 'Add music' }).click(); await page.waitForSelector('.up-pop');
@@ -162,9 +173,9 @@ try {
       check(new URL(page.url()).pathname === '/admin/overview' && await page.locator('.ov').count() === 1, 'an address that is no page shows the Overview');
       // cross-links between the halves of Shop and of the superfan pass
       const see = [];
-      for (const [from, to] of [['shop', 'payments'], ['payments', 'shop'], ['pass', 'superfans'], ['superfans', 'pass'], ['payments', 'legal']]) { await page.goto(site.front + '/admin/' + from); await page.waitForTimeout(700);
+      for (const [from, to] of [['shop', 'payments'], ['payments', 'shop'], ['pass', 'superfans'], ['superfans', 'pass'], ['payments', 'legal'], ['releases', 'pass']]) { await page.goto(site.front + '/admin/' + from); await page.waitForTimeout(700);
         if (!await page.locator(`.adm-pg a[href="/admin/${to}"]`).count()) see.push(`${from} → ${to}`); }
-      check(!see.length, 'Shop, Payments, Superfan pass and Superfans each point to their other half', see.join('; '));
+      check(!see.length, 'Shop, Payments, Superfan pass and Superfans each point to their other half, and Releases & playlists points to the superfan playlists', see.join('; '));
       // a feature switched off takes its page along
       await site.api('POST', '/api/admin/settings', { mod_promo: 'off', mod_qr: 'off' });
       await page.goto(site.front + '/admin/pool'); await page.waitForTimeout(700);

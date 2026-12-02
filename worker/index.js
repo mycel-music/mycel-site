@@ -35,7 +35,7 @@ const MODULES = {
 const DEFAULTS = { artist: 'Artist', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
-  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
+  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   intro: '', why: 'on', mycel_invite: 'off',   // the text under the tagline (empty = the standard one), the /why page, the Mycel form on it
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
 let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
@@ -1914,10 +1914,12 @@ async function admAll(c) {
   const s = await c.settings();
   const settings = Object.fromEntries(PUBLIC_SETTINGS.map(k => [k, s[k]]));
   settings.socials = JSON.parse(settings.socials || '[]');
+  /* real sales this month (UTC, like Money → Sales), for the Overview: from the site's own orders, PayPal is not asked */
+  const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0 AND COALESCE(paid, created) >= ?", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
   const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0), 0);
   return json({
     tracks: tracks.map(t => ({ ...trackJson(t, true), appears: member.filter(m => m.track_id === t.id).map(({ slug, title }) => ({ slug, title })) })),
-    settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes,
+    settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
     // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
     notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
   });

@@ -3368,6 +3368,7 @@ async function viewAdmin(tab, quiet) {
       h('div.list.cols.cols-lib', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
         h('a.g', { href: '/p/' + p.slug }, h('b', p.title), metaCols([p.kind, p.visibility, 'downloads ' + p.download, nn(p.count), ...libSize(p)])),
         h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')))), !S.site.playlists.length && h('p.empty', 'Nothing here yet. Add music makes your first release from your files.')),
+      modOn('superfan') && admSee('Which playlists the superfan pass opens is in ', 'pass'),
       section('Covers', {}, coverBatch(S.site.playlists, again)),
       section('All tracks', { n: d.tracks.length, acts: [h('button.btn.sm', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music')], about: 'Drag files or a folder anywhere onto this page, or use Add music.' },
       h('div.tracks', d.tracks.map((t, i) => { const r = trackRow(t, i, lp, ctx, { edit: true, remove: () => delTrack(t, again) }); r.querySelector('.grip').remove(); r.classList.add('lib');
@@ -3816,6 +3817,14 @@ const LOOK_BACK_ART = {
   grain: '<defs><pattern id="look-gr" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.5" r=".5" fill="currentColor" fill-opacity=".35" stroke="none"/><circle cx="3.8" cy="3.6" r=".4" fill="currentColor" fill-opacity=".22" stroke="none"/></pattern></defs><rect x="34" y="14" width="52" height="36" rx="3" fill="url(#look-gr)" stroke-opacity=".3"/><path d="M42 26h24M42 33h34M42 40h16" stroke-width="2.5" stroke-linecap="round" stroke-opacity=".5"/>',
   picture: '<defs><clipPath id="look-pc"><rect x="34" y="14" width="52" height="36" rx="3"/></clipPath></defs><g clip-path="url(#look-pc)" stroke="none"><rect x="34" y="14" width="52" height="36" fill="currentColor" fill-opacity=".08"/><circle cx="72" cy="26" r="6" fill="currentColor" fill-opacity=".5"/><path d="M34 50l14-14l10 8l8-6l20 12z" fill="currentColor" fill-opacity=".28"/></g><rect x="34" y="14" width="52" height="36" rx="3" stroke-opacity=".3"/>',
 };
+/* A slider in the site's own look (.range in style.css): a thin line, filled up to a round knob. o: min, max, step,
+   value, label, oninput(v) while it moves, onchange(v) when it is let go. Use it instead of a bare <input type=range>. */
+function range(o) {
+  const i = h('input.range', { type: 'range', min: o.min, max: o.max, step: o.step || 1, value: o.value, 'aria-label': o.label });
+  const fill = () => i.style.setProperty('--v', String(Math.round((i.value - o.min) / (o.max - o.min) * 100)));
+  i.oninput = () => { fill(); o.oninput?.(+i.value); }; i.onchange = () => o.onchange?.(+i.value);
+  fill(); return i;
+}
 async function lookEditor(st) {
   const L = S.lookLib ||= await import('/static/look.js');
   const el = h('div.look'), draft = { light: null, dark: null };   // draft: own colours that are not readable yet, so not saved
@@ -3826,7 +3835,9 @@ async function lookEditor(st) {
   /* the colours as they are saved now, as a theme; and whether they are a mix of the owner's own that no saved theme holds */
   const cur = () => { const l = L.lookOf(st); return L.themeOf({ preset: l.preset, accent: l.accent, mine: l.mine }); };
   const loose = t => !!(t.mine.light || t.mine.dark) && !L.themesOf(st).some(x => L.sameTheme(x, t));
-  const wear = t => ({ look_preset: t.preset, look_accent: t.accent, look_mine: Object.keys(t.mine).length ? JSON.stringify(t.mine) : '' });
+  const wear = t => ({ look_preset: t.preset, look_accent: t.accent, look_mine: Object.keys(t.mine).length ? JSON.stringify(t.mine) : '',
+    ...(t.more ? { look_back: t.more.back === 'picture' && !L.lookOf(st).backV ? 'none' : t.more.back, look_dim: String(t.more.dim), look_type: t.more.type, look_order: t.more.order, look_hidden: t.more.hidden } : {}) });
+  const sameMore = t => !t.more || JSON.stringify(t.more) === JSON.stringify(L.moreOf(st));   // a theme that also holds the layout is only "on" while the layout matches
   const save = patch => {
     /* leaving a mix of one's own (another preset or theme, or back to the preset's colours): it stays as "Custom" */
     const was = cur(); if (loose(was) && !('look_custom' in patch) && ('look_preset' in patch || patch.look_mine === '')) patch = { ...patch, look_custom: JSON.stringify(was) };
@@ -3856,15 +3867,24 @@ async function lookEditor(st) {
     const list = L.themesOf(st), free = n => !list.some(t => t.name.toLowerCase() === n.toLowerCase());
     if (list.length >= L.MAX_THEMES) return toast(`You can keep ${L.MAX_THEMES} themes. Delete one first.`);
     let n = 'My theme'; for (let i = 2; !free(n); i++) n = `My theme ${i}`;
-    const name = h('input', { type: 'text', value: n, maxlength: 30, 'aria-label': 'Name of the theme' });
-    const ok = await ask({ title: 'Save as a theme', lead: 'It keeps the colours of both versions, light and dark. Your other themes stay as they are.', body: h('label.f', h('span', 'Name'), name), buttons: [{ label: 'Save theme', value: true, solid: true }] });
+    const name = h('input', { type: 'text', value: n, maxlength: 30, 'aria-label': 'Name of the theme' }), all = h('input', { type: 'checkbox' });
+    const ok = await ask({ title: 'Save as a theme', lead: 'It keeps the colours of both versions, light and dark. Your other themes stay as they are.',
+      body: [h('label.f', h('span', 'Name'), name), h('label.look-all', all, h('span', 'Also keep the background, the type and the order of the sections', h('small', 'Without this, a theme changes only the colours.')))], buttons: [{ label: 'Save theme', value: true, solid: true }] });
     if (!ok) return;
-    const t = L.themeOf({ ...cur(), name: name.value });
+    const t = L.themeOf({ ...cur(), name: name.value, ...(all.checked ? { more: L.moreOf(st) } : {}) });
     if (!t.name) return toast('A theme needs a name.');
     if (!free(t.name)) return toast('There is already a theme with this name.');
     draft.light = draft.dark = null; save({ look_themes: JSON.stringify([...list, t]) });
   };
   const drop = async t => { if (await sure(`Delete the theme “${t.name}”?`, 'Your page keeps the colours it has now.', 'Delete theme')) save({ look_themes: JSON.stringify(L.themesOf(st).filter(x => x.name !== t.name)) }); };
+  /* how much of the picture shows: live while the slider moves, saved when it is let go. The page never shows more than
+     keeps its text readable on any picture (dimMax), so the slider says where that is. */
+  const dimRow = (saved, mode) => { const max = Math.min(L.dimMax(saved, 'light'), L.dimMax(saved, 'dark')), out = h('output', `${saved.dim} %`);
+    const note = h('small.look-dim-n'), say = v => { out.textContent = `${v} %`; note.textContent = v > max ? `Your page stops at ${max} %: with more, text could get hard to read on parts of a picture.` : 'Low keeps the page calm. Look at your page in light and dark after a change.'; };
+    const r = range({ min: L.DIM[0], max: L.DIM[1], value: saved.dim, label: 'How much of the picture shows',
+      oninput: v => { say(v); st.look_dim = String(v); ($('#look') || {}).textContent = L.lookCss(L.lookOf(st)); }, onchange: v => save({ look_dim: String(v) }) });
+    say(saved.dim);
+    return h('div.look-dim', h('div.look-dim-h', h('b', 'Picture strength'), out), r, h('div.look-dim-e', { 'aria-hidden': 'true' }, h('span', 'Faint'), h('span', 'Strong')), note); };
   const card = (on, art, t, about, o) => h('button.look-card' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(!!on), ...o }, h('span.look-art', { 'aria-hidden': 'true' }, art), h('b', t), h('small', about));
   const has = { music: S.site.playlists.length, mixes: (S.site.media || []).some(m => m.kind === 'listen'), live: S.site.shows.length, press: (S.site.media || []).some(m => m.kind === 'press'), merch: S.site.merch.length, bio: st.bio || (st.socials || []).length || st.contact };
   function draw() {
@@ -3885,8 +3905,8 @@ async function lookEditor(st) {
           onclick: () => { draft.light = draft.dark = null; save({ look_preset: k, look_mine: '' }); } }, h('span.look-mini', { 'aria-hidden': 'true' }, mini(p.light), mini(p.dark)), p.name)),
           custom && h('button.look-preset' + (mixed ? '.on' : ''), { type: 'button', 'data-custom': '1', 'aria-pressed': String(mixed), title: mixed ? 'The colours on your page now' : 'Back to the colours you mixed last',
             onclick: () => { if (!mixed) { draft.light = draft.dark = null; save(wear(custom)); } } }, h('span.look-mini', { 'aria-hidden': 'true' }, miniT(custom)), h('span', 'Custom ', h('small', mixed ? 'not saved as a theme' : 'your last mix'))),
-          themes.map(t => { const on = hasOwn && L.sameTheme(t, now);
-            return h('div.look-theme', h('button.look-preset' + (on ? '.on' : ''), { type: 'button', 'data-theme': t.name, 'aria-pressed': String(on), onclick: () => { draft.light = draft.dark = null; save(wear(t)); } }, h('span.look-mini', { 'aria-hidden': 'true' }, miniT(t)), h('span.look-tn', t.name)),
+          themes.map(t => { const on = hasOwn && L.sameTheme(t, now) && sameMore(t);
+            return h('div.look-theme', h('button.look-preset' + (on ? '.on' : ''), { type: 'button', 'data-theme': t.name, 'aria-pressed': String(on), onclick: () => { draft.light = draft.dark = null; save(wear(t)); } }, h('span.look-mini', { 'aria-hidden': 'true' }, miniT(t)), h('span.look-tn', t.name, t.more && h('small', 'colours and layout'))),
               h('button.look-del', { type: 'button', 'aria-label': `Delete the theme ${t.name}`, title: 'Delete this theme', onclick: () => drop(t) }, I('close'))); })),
         mixed && h('p.look-keep', h('button.btn', { type: 'button', onclick: keep }, 'Save as a theme'), h('span', 'Custom holds the colours you mixed last, also while you try a preset. A saved theme stays until you delete it.')),
         h('h2', 'Accent'),
@@ -3901,6 +3921,7 @@ async function lookEditor(st) {
         h('h2', 'Background'),
         h('div.look-cards', [['none', 'Plain', 'Just the colour'], ['grain', 'Grain', 'A fine texture, like paper'], ['picture', 'Your picture', 'Dimmed, so text stays readable']].map(([k, t, about]) =>
           card(saved.back === k, h('span', { innerHTML: `<svg viewBox="0 0 120 64">${LOOK_BACK_ART[k]}</svg>` }), t, about, { 'data-back': k, onclick: () => k === 'picture' && !saved.backV ? upload() : save({ look_back: k }) }))),
+        saved.back === 'picture' && dimRow(saved, mode),
         saved.backV && h('button.look-reset', { type: 'button', onclick: upload }, saved.back === 'picture' ? 'Choose another picture' : 'Choose a new picture'),
         h('h2', 'Type'),
         h('div.look-cards', Object.entries(L.TYPES).map(([k, [t, about, f]]) => card(saved.type === k, h('span.look-aa', { style: `--f:${f}` }, 'Aa'), t, about, { 'data-type': k, onclick: () => save({ look_type: k }) }))),
@@ -3946,7 +3967,7 @@ async function admOverview(d) {
       card('releases', 'Music', 'Releases, mixes, gigs and merch.', fact('Releases', `${pls.length} · ${pub} public`), fact('Tracks', d.tracks.length)),
       card('profile', 'Your page', 'What visitors read and see.', fact('Look', lookName(st)), fact('Legal page', legal ? 'filled in' : 'empty', !legal)),
       card('newsletter', 'People', 'Fans, promo list and team.', fact('Newsletter', subs.length), modOn('promo') ? fact('Promo list', d.contacts.length) : fact('Promo list', 'off')),
-      card('shop', 'Money', 'Shop, pass, donations, sales.', fact('Shop', shop), fact('Donations', st.donation_url ? 'link set' : 'no link')),
+      card('shop', 'Money', 'Shop, pass, donations, sales.', fact('Shop', shop), fact('Sales this month', d.sales_month?.n ? `${eur(d.sales_month.cents)} · ${d.sales_month.n}` : eur(0))),
       card('feedback', 'Activity', 'Feedback, downloads, visitors.', fact('Feedback', d.feedback.length), fact('Visitors', st.analytics_token ? 'counted' : 'off')),
       card('features', 'Set-up', 'Accounts and keys, once.', fact('Email', mail ? 'works' : 'not set up', !mail), fact('Storage', `${(d.storage_bytes / 1e9).toFixed(1)} of ${R2_FREE_GB} GB`))),
     h('div.ov-two',

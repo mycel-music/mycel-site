@@ -50,6 +50,8 @@ export function fixed(c, bg, min) {
 export const faults = c => [contrast(c.fg, c.bg) < MIN_TEXT && 'fg', contrast(c.acc, c.bg) < MIN_ACCENT && 'acc'].filter(Boolean);
 
 /* The look as saved in the settings, with everything unknown or broken replaced by the standard. Never throws. */
+/* a background picture: how much of it shows through the background colour, in percent: least, most, standard */
+export const DIM = [4, 40, 14];
 export function lookOf(st = {}) {
   let mine = {};
   try { mine = JSON.parse(st.look_mine || '{}') || {}; } catch {}
@@ -61,6 +63,7 @@ export function lookOf(st = {}) {
     mine: { light: own(mine.light), dark: own(mine.dark) },
     back: BACKS.includes(st.look_back) ? st.look_back : 'none', backV: /^\d{1,16}$/.test(st.look_back_v || '') ? st.look_back_v : '',
     type: TYPES[st.look_type] ? st.look_type : 'swiss',
+    dim: Math.min(DIM[1], Math.max(DIM[0], Math.round(+st.look_dim) || DIM[2])),   // how much of the picture shows, in percent
     order: [...first, ...keys.filter(k => !first.includes(k))], hidden: [...new Set(list(st.look_hidden))],
   };
   if (look.back === 'picture' && !look.backV) look.back = 'none';   // no picture was ever added
@@ -111,9 +114,20 @@ export function lookCss(look) {
   if (look.type !== 'swiss') out.push(`:root{--f-head:${TYPES[look.type][2]}}`);
   if (look.back === 'grain') out.push('body{background-image:var(--grain)}');
   /* the picture stays put behind the page and is dimmed towards the background colour, so the text keeps its contrast */
-  if (look.back === 'picture') out.push(`body{background:none}body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(color-mix(in srgb,var(--bg) 86%,transparent),color-mix(in srgb,var(--bg) 86%,transparent)),url("/back.jpg?v=${look.backV}") center/cover no-repeat}`);
+  if (look.back === 'picture') { const veil = m => { const v = 100 - dimOf(look, m); return `--veil:color-mix(in srgb,var(--bg) ${v}%,transparent)`; };
+    out.push(`:root,:root[data-theme="light"]{${veil('light')}}`, `:root[data-theme="dark"]{${veil('dark')}}`,
+      `body{background:none}body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(var(--veil),var(--veil)),url("/back.jpg?v=${look.backV}") center/cover no-repeat}`); }
   return out.join('\n');
 }
+/* The most of a picture that may show (percent) so the page's text stays readable wherever the picture is at its worst:
+   pure black behind dark text, pure white behind light text. dimOf() is what the page really uses: the owner's wish,
+   but never more than that. */
+export function dimMax(look, mode) {
+  const p = palette(look, mode), worst = contrast('#000000', p.fg) <= contrast('#ffffff', p.fg) ? '#000000' : '#ffffff';
+  for (let d = DIM[1]; d > DIM[0]; d--) if (contrast(p.fg, mix(p.bg, worst, d / 100)) >= MIN_TEXT) return d;
+  return DIM[0];
+}
+export const dimOf = (look, mode) => Math.min(look.dim, dimMax(look, mode));
 /* the browser's own colour around the page (the status bar on a phone), light and dark */
 export const themeColors = look => ['light', 'dark'].map(m => asShipped(look, m) ? PRESETS.original[m][0] : palette(look, m).bg);
 
@@ -124,8 +138,14 @@ export const MAX_THEMES = 12;
 export function themeOf(o) {
   const l = lookOf({ look_preset: o?.preset, look_accent: o?.accent, look_mine: JSON.stringify(o?.mine || {}) }), mine = {};
   for (const m of ['light', 'dark']) if (l.mine[m]) mine[m] = l.mine[m];
-  return { name: String(o?.name ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30), preset: l.preset, accent: l.accent, mine };
+  const t = { name: String(o?.name ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30), preset: l.preset, accent: l.accent, mine };
+  /* optional: the rest of the look too (background, how much of the picture shows, type, the sections' order) */
+  if (o?.more && typeof o.more === 'object') { const m = lookOf({ look_back: o.more.back, look_back_v: '1', look_dim: o.more.dim, look_type: o.more.type, look_order: o.more.order, look_hidden: o.more.hidden });
+    t.more = { back: m.back, dim: m.dim, type: m.type, order: m.order.join(','), hidden: m.hidden.join(',') }; }
+  return t;
 }
+/* the same for the look as it is saved now */
+export const moreOf = st => themeOf({ more: { back: st?.look_back, dim: st?.look_dim, type: st?.look_type, order: st?.look_order, hidden: st?.look_hidden } }).more;
 export const sameTheme = (a, b) => !!a && !!b && a.preset === b.preset && a.accent === b.accent && JSON.stringify([a.mine.light || 0, a.mine.dark || 0]) === JSON.stringify([b.mine.light || 0, b.mine.dark || 0]);
 export const themesOf = st => { try { const a = JSON.parse(st?.look_themes || '[]'); return Array.isArray(a) ? a.slice(0, MAX_THEMES).map(themeOf).filter(t => t.name) : []; } catch { return []; } };
 export const customOf = st => { try { const o = JSON.parse(st?.look_custom || 'null'); return o && typeof o === 'object' ? themeOf(o) : null; } catch { return null; } };
@@ -150,6 +170,7 @@ export function checkSetting(key, value) {
       for (const k of ['bg', 'fg', 'acc']) if (o[k] != null) { if (!isHex(o[k])) bad('A colour is written as # and six digits or letters, like #b5502f.'); out[mode][k] = o[k].toLowerCase(); } }
     return Object.keys(out).length ? JSON.stringify(out) : '';
   }
+  if (key === 'look_dim') return /^\d{1,2}$/.test(v) && +v >= DIM[0] && +v <= DIM[1] ? String(+v) : bad('Picture strength is a number from ' + DIM[0] + ' to ' + DIM[1] + '.');
   if (key === 'look_custom') {
     if (!v) return '';
     let o; try { o = JSON.parse(v); } catch { bad('The theme could not be read.'); }

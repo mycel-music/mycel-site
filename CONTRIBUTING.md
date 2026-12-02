@@ -36,6 +36,8 @@ in every change.
 - **Every dropdown opens the same list** (`openList()` in `app.js`, `.dd` in `style.css`): `select()` to choose one,
   `suggest()` for a text field that offers names. Never use a plain `<select>` or `<datalist>`: they open the
   browser's own list. For releases and playlists use `plOpt()`, which adds the cover.
+- **A slider is `range()`** (`app.js`, `.range` in `style.css`): the site's own line and knob, a finger high. Never a bare
+  `<input type=range>`, which each browser draws its own way.
 - **Something set up outside the site** (Cloudflare secrets, PayPal, email, phone push) is shown with `checkList()` and
   `checkRow()` (`app.js`, `.checks` in `style.css`): a drawn tick or cross, what is missing, and quieter, what to do. Never
   a typed ✓ or ✗, and never "see the README": the artist doesn't have it in front of them.
