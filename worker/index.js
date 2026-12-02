@@ -18,6 +18,7 @@
  * does a handful of queries (batched where possible) and only pipes audio bytes, never touches them.
  */
 import TEMPLATE from '../templates/index.html';
+import { lookOf, lookCss, themeColors, sectionsOf, checkSetting } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
 import SEED from '../seed.json';
 import { EmailMessage } from 'cloudflare:email';
 
@@ -34,10 +35,12 @@ const MODULES = {
 const DEFAULTS = { artist: 'Artist', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
+  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   intro: '', why: 'on', mycel_invite: 'off',   // the text under the tagline (empty = the standard one), the /why page, the Mycel form on it
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
 let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
 const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
+const OWNER_SETTINGS = ['look_custom', 'look_themes'];   // saved with the others, sent to the owner's browser only
 const COOKIE = 'site_s';   // the session cookie
 const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit'];
 const T_FIELDS = ['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'notes', 'lyrics', 'links', 'stage'];
@@ -518,7 +521,7 @@ async function apiSite(c) {
     c.st('SELECT * FROM shows ORDER BY date'), c.st('SELECT * FROM merch ORDER BY id DESC'),
     c.st("SELECT * FROM media ORDER BY COALESCE(NULLIF(date,''),'0') DESC, id DESC")]);
   const s = await c.settings();
-  const settings = Object.fromEntries(PUBLIC_SETTINGS.map(k => [k, s[k]]));
+  const settings = Object.fromEntries(PUBLIC_SETTINGS.filter(k => admin || !OWNER_SETTINGS.includes(k)).map(k => [k, s[k]]));
   settings.socials = JSON.parse(settings.socials || '[]');
   const mb = await c.member(), fan = await c.fan(), team = mb && mb.role !== FAN_ROLE;
   if (!admin && s.mod_superfan === 'off') for (let i = pls.length - 1; i >= 0; i--) if (pls[i].visibility === 'fan') pls.splice(i, 1);
@@ -1924,8 +1927,20 @@ async function admRow(c, table) {
   return json({ id: r.id });
 }
 
+/* Admin → Look: the artist's own background picture, a JPEG the page made (brand/back.jpg, served as /back.jpg) */
+async function admLookBack(c) {
+  const n = +c.req.headers.get('content-length');
+  if (!(n > 0 && n < 8e6)) throw new Err(400, 'Image missing or too large.');
+  const buf = await c.req.arrayBuffer(), head = new Uint8Array(buf, 0, Math.min(3, buf.byteLength));
+  if (buf.byteLength >= 8e6 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) throw new Err(400, 'That is not a JPEG picture, or it is too large.');
+  await c.env.BUCKET.put('brand/back.jpg', buf, { httpMetadata: { contentType: 'image/jpeg' } });
+  const v = String(Date.now());
+  await c.batch([['look_back_v', v], ['look_back', 'picture']].map(([k, x]) => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, x)));
+  return json({ ok: true, v });
+}
 async function admSettings(c) {
   const b = await c.body();
+  for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
   const st = PUBLIC_SETTINGS.filter(k => k in b).map(k => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
     k, k === 'socials' ? JSON.stringify(b[k]) : String(b[k]).slice(0, 20000)));
   if (st.length) await c.batch(st);
@@ -2372,10 +2387,11 @@ async function crawlerView(c, s, base, p) {
     performer: { '@id': base + '/#band' }, url: g.url || base + '/#live', image: base + '/og.png' }));
   const ld = { '@context': 'https://schema.org', '@graph': [band(s, base),
     { '@type': 'WebSite', '@id': base + '/#site', name: s.artist, url: base + '/' }, ...events] };
-  const html = `<div class="ssr wrap"><h1>${esc(s.artist)}</h1><p>${esc(s.tagline)}</p>${s.bio ? `<p>${esc(s.bio)}</p>` : ''}` +
-    (shows.length ? `<h2>Live</h2><ul>${shows.map(g => `<li>${fmtDate(g.date)} — ${esc(g.city)} — ${g.url ? `<a href="${esc(g.url)}">${esc(g.venue)}</a>` : esc(g.venue)}</li>`).join('')}</ul>` : '') +
-    (rels.length ? `<h2>Releases</h2><ul>${rels.map(r => `<li><a href="/p/${encodeURIComponent(r.slug)}">${esc(r.title)}</a>${r.label ? ' — ' + esc(r.label) : ''}${r.visibility === 'teaser' ? ' (' + esc(r.soon || 'coming soon') + ')' : r.date ? ' (' + r.date.slice(0, 4) + ')' : ''}</li>`).join('')}</ul>` : '') +
-    (s.contact ? `<h2>Booking</h2><p>${esc(s.contact_name || '')} <a href="mailto:${esc(s.contact)}">${esc(s.contact)}</a></p>` : '') + '</div>';
+  /* the same sections in the same order as the page people see (Admin → Look); a hidden one is left out here too */
+  const parts = { live: (shows.length ? `<h2>Live</h2><ul>${shows.map(g => `<li>${fmtDate(g.date)} — ${esc(g.city)} — ${g.url ? `<a href="${esc(g.url)}">${esc(g.venue)}</a>` : esc(g.venue)}</li>`).join('')}</ul>` : ''),
+    music: (rels.length ? `<h2>Releases</h2><ul>${rels.map(r => `<li><a href="/p/${encodeURIComponent(r.slug)}">${esc(r.title)}</a>${r.label ? ' — ' + esc(r.label) : ''}${r.visibility === 'teaser' ? ' (' + esc(r.soon || 'coming soon') + ')' : r.date ? ' (' + r.date.slice(0, 4) + ')' : ''}</li>`).join('')}</ul>` : ''),
+    bio: (s.bio ? `<p>${esc(s.bio)}</p>` : '') + (s.contact ? `<h2>Booking</h2><p>${esc(s.contact_name || '')} <a href="mailto:${esc(s.contact)}">${esc(s.contact)}</a></p>` : '') };
+  const html = `<div class="ssr wrap"><h1>${esc(s.artist)}</h1><p>${esc(s.tagline)}</p>` + sectionsOf(s).map(k => parts[k] || '').join('') + '</div>';
   return { ld: ldScript(ld), html };
 }
 
@@ -2427,7 +2443,9 @@ async function shell(c) {
   ].join('');
   // Cloudflare Web Analytics: cookie-free, no personal profiles; only when a token is set in Admin → Settings
   const beacon = /^[\w-]{10,64}$/.test(s.analytics_token || '') ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${s.analytics_token}"}'></script>` : '';
-  return new Response(TEMPLATE.replace('<!--og-->', head).replace('<main id="app"></main>', `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', `<title>${esc(title)}</title>`).replace('content="Mycel"', `content="${esc(s.artist)}"`).replace('</body>', beacon + '</body>'),
+  /* the look: its colours are in the page itself, after the stylesheet, so no visitor sees the standard colours first */
+  const look = lookOf(s), css = lookCss(look), [tl, td] = themeColors(look);
+  return new Response(TEMPLATE.replace("'#e9e8e0':'#121311'", `'${tl}':'${td}'`).replace('</head>', `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', head).replace('<main id="app"></main>', `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', `<title>${esc(title)}</title>`).replace('content="Mycel"', `content="${esc(s.artist)}"`).replace('</body>', beacon + '</body>'),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
 }
 
@@ -2573,13 +2591,13 @@ async function sitemap(c) {
 /* ---------------------------------------------------------------- the artist's brand files
    Icons, the link-preview image and QR sticker files come from R2 (brand/<name>), put there by
    `tools/mycel.py brand`; until then the neutral ones in public/ are served. The app manifest is made from settings. */
-const BRAND_FILES = /^\/(favicon\.(svg|ico)|apple-touch-icon\.png|icon-(192|512|maskable-512)\.png|og\.png|manifest\.webmanifest|qr\/[\w.-]+\.(svg|pdf|png))$/;
+const BRAND_FILES = /^\/(back\.jpg|favicon\.(svg|ico)|apple-touch-icon\.png|icon-(192|512|maskable-512)\.png|og\.png|manifest\.webmanifest|qr\/[\w.-]+\.(svg|pdf|png))$/;
 async function brandFile(c, path) {
   const name = path.slice(1);
   if (name === 'manifest.webmanifest') {
-    const s = await c.settings(), short = s.artist.length > 12 ? s.artist.split(/\s+/)[0].slice(0, 12) : s.artist;
+    const s = await c.settings(), short = s.artist.length > 12 ? s.artist.split(/\s+/)[0].slice(0, 12) : s.artist, dark = themeColors(lookOf(s))[1];
     return new Response(JSON.stringify({ name: s.artist, short_name: short, description: s.tagline || undefined, start_url: '/', scope: '/', display: 'standalone',
-      background_color: '#121311', theme_color: '#121311', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+      background_color: dark, theme_color: dark, icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
         { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] }, null, 1),
       { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' } });
   }
@@ -2716,6 +2734,7 @@ const ROUTES = [
   R('POST', '/api/admin/media', admMedia, true),
   R('DELETE', '/api/admin/media/(\\d+)', async (c, id) => { await c.run('DELETE FROM media WHERE id=?', +id); return json({ ok: true }); }, true),
   R('POST', '/api/admin/settings', admSettings, true),
+  R('PUT', '/api/admin/look/back', admLookBack, true),
   R('POST', '/api/admin/share', admShare, true),
   R('POST', '/api/admin/share/([\\w-]+)', admShareEdit, true),
   R('DELETE', '/api/admin/share/([\\w-]+)', admShareDel, true),

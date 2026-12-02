@@ -1,4 +1,4 @@
-/* The storage meter and what it costs, in the upload popup and in Admin → Settings → Storage, in WebKit and Chromium, at
+/* The storage meter and what it costs, in the upload popup and in Admin → Set-up → Storage, in WebKit and Chromium, at
    390 px and on a laptop, light and dark.
      PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs [engine]
    Starts an empty local site and writes made-up sizes into its local database (never a real one): empty, 9.8 GB, exactly
@@ -68,7 +68,7 @@ const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, heigh
 try {
   for (const engine of engines) {
     const browser = await pw[engine].launch(engine === 'chromium' ? { channel: 'chromium' } : {});
-    const open = async (sz, theme, path = '/admin/settings') => {
+    const open = async (sz, theme, path = '/admin/storage') => {
       const ctx = await browser.newContext({ viewport: sizes[sz], deviceScaleFactor: 2, hasTouch: sz === 'phone' });
       await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
       await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
@@ -137,7 +137,7 @@ try {
       check(c === 200 && !/storage_bytes|flac_size|mp3_size|"size":/.test(t), `nothing about storage in ${p}`, String(c));
     }
     { const ctx = await browser.newContext({ viewport: sizes.laptop }), page = await ctx.newPage();
-      await page.goto(site.front + '/admin/settings'); await page.waitForSelector('input[type=password]');
+      await page.goto(site.front + '/admin/storage'); await page.waitForSelector('input[type=password]');
       check(!await page.locator('.r2-meter').count() && !/of 10 GB/.test(await page.locator('body').innerText()), 'a visitor who opens Settings only sees the login');
       await ctx.close(); }
 
@@ -166,7 +166,7 @@ try {
         const r = [n0, t, el.querySelectorAll('.list > div').length, !!b && b.hidden, /Not in any release or playlist/.test(el.textContent)];
         el.remove(); S.site.playlists = keep; return r.join(' '); });
       same(many, '10 Show all 13 13 true true', 'more than ten rows: ten, then Show all; tracks in nothing have their own row');
-      await page.goto(site.front + '/admin'); await page.waitForSelector('.sec');
+      await page.goto(site.front + '/admin/releases'); await page.waitForSelector('.sec');
       const lib = (await page.locator('.sec').first().locator('.list > div .cols-m').evaluateAll(x => x.map(m => [...m.children].map(e => e.textContent).join(' ')))).join(' | ');
       /* the parts of the grey line stand in columns: each part starts where the same part of the row above starts */
       const cols = await page.locator('.sec').first().locator('.list > div .cols-m').evaluateAll(x => x.map(m => [...m.children].map(e => Math.round(e.getBoundingClientRect().left))));
@@ -175,7 +175,7 @@ try {
       check(/release · public · downloads off · 1 track · 3\.0 GB/.test(lib) && /playlist · private · downloads off · 2 tracks · 1\.2 GB · 1 counted elsewhere/.test(lib) && /release · private · downloads off · 2 tracks · 1\.0 GB · 1 counted elsewhere/.test(lib),
         'Library: each item with the same size as in Settings', lib);
       await shot(page, `${tag}-2b-library`, page.locator('.sec').first());
-      await page.goto(site.front + '/admin/settings'); await page.waitForSelector('.sec');
+      await page.goto(site.front + '/admin/storage'); await page.waitForSelector('.sec');
       check(/Not counted yet: originals you kept/.test(await sec(page).innerText()), 'Settings says what is not counted');
       const gap = await page.evaluate(() => document.querySelector('.r2-cost').getBoundingClientRect().top - document.querySelector('.r2-bar').getBoundingClientRect().bottom);
       const gap2 = await page.evaluate(() => document.querySelector('.r2-meter .msg').getBoundingClientRect().top - document.querySelector('.r2-cost').getBoundingClientRect().bottom);
@@ -183,7 +183,7 @@ try {
       await shot(page, `${tag}-2-settings`, sec(page)); await scan(page, 'Settings, 9.8 GB');
 
       /* the popup: past the limit, with and without originals, the question once */
-      await page.goto(site.front + '/admin'); await page.waitForSelector('.sec'); await hold(page);
+      await page.goto(site.front + '/admin/releases'); await page.waitForSelector('.sec'); await hold(page);
       await choose(page, [under]);
       same(await page.locator('.up-pane:not([hidden]) .r2-t').innerText(), '9.8 of 10 GB · 114 MB still to come', 'popup, 9.91 GB: the meter');
       check(await ask(page).isHidden() && await cost(page).isHidden(), 'popup, below 10 GB: no cost');
@@ -283,7 +283,7 @@ try {
     /* ---------- exactly 10 GB, and an upload that really happens */
     console.log(`\n${engine}: a real upload across the limit, replaced, and one that fails`);
     sql(`UPDATE tracks SET flac_size = ${10_000_000_000 - SEEDED + 1_188_000_000} WHERE id='seedloose'`);
-    { const { ctx, page, errs } = await open('laptop', 'dark', '/admin');
+    { const { ctx, page, errs } = await open('laptop', 'dark', '/admin/releases');
       const close = async () => { await page.evaluate(() => UP.saves); await page.locator('.up-pop .ic[aria-label="Close"]').click(); await page.waitForFunction(() => !UP); await page.waitForTimeout(600); };
       const finished = () => page.waitForFunction(() => UP && UP.finished, null, { timeout: 120000 });
       await choose(page, [six]);

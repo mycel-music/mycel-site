@@ -8,6 +8,7 @@ It makes its own private links, a team member with and without access and a supe
 Then it checks whose name a play, a chat message and a vote get: a signed-in team member must never
 become the person a remembered link was made for. Its test plays stay in the local database.
 The upload routes may only be used by the owner's own browser: their session and X-Site: 1, never a key.
+The page's look (colours, background picture, order of sections) may only be changed by the owner's own browser.
 Set SITE to test another local address, and TOKEN to its ADMIN_TOKEN to check that the key alone is refused too.
 Needs mail to be off (local), because sign-in links are then returned instead of mailed.
 """
@@ -117,6 +118,30 @@ def uploads(people):
     return bad
 
 
+def look(people):
+    """The page's look: only the owner's own browser may change it or add a background picture."""
+    tries = [(name, ck, {}) for name, ck in people] + [('owner, no X-Site', ADM, {'X-Site': ''}), ('owner, with a key only', None, {'Authorization': 'Bearer nonsense'}),
+                                                       ('an old or made-up session', 'nosuchsession', {})]
+    bad = 0
+    print('\nthe look')
+    before = call('/api/site')[1]['settings'].get('look_preset')
+    for name, ck, headers in tries:
+        got = [call('/api/admin/settings', {'look_preset': 'mono'}, ck, 'POST', headers)[0], call('/api/admin/look/back', {'x': 1}, ck, 'PUT', headers)[0]]
+        fine = all(g in (401, 403) for g in got)
+        bad += not fine
+        print(f"  {'ok  ' if fine else 'FAIL'} {name:29} {got}")
+    after = call('/api/site')[1]['settings']
+    same = after.get('look_preset') == before and after.get('look_back') != 'picture'
+    bad += not same
+    print(f"  {'ok  ' if same else 'FAIL'} {'nothing changed':29} {after.get('look_preset')}")
+    for name, want, path, method, body in (('owner, no such preset', 400, 'settings', 'POST', {'look_preset': 'nope'}), ('owner, not a colour', 400, 'settings', 'POST', {'look_mine': '{"light":{"bg":"red"}}'}),
+                                           ('owner, not a JPEG', 400, 'look/back', 'PUT', {'x': 1})):
+        got = call('/api/admin/' + path, body, ADM, method)[0]
+        bad += got != want
+        print(f"  {'ok  ' if got == want else 'FAIL'} {name:29} {got}")
+    return bad
+
+
 def main():
     code, p, _ = call('/api/p/' + SLUG, ck=ADM)
     assert code == 200 and p.get('tracks'), 'admin cannot open the playlist: is the dev server running and the admin session valid?'
@@ -165,6 +190,7 @@ def main():
                 print(f"  {'ok  ' if fine else 'FAIL'} {name:17} tracks {'yes' if tracks else 'no ':3}  stream {c2}  stream without playlist {c3}  team chat {'yes' if chat else 'no'}")
         bad += names(pid, tid, good, {'team, has access': (team_in, 'team-in'), 'team, no access': (team_out, 'team-out')}, fan)
         bad += uploads([('visitor', None), ('superfan', fan), ('team, has access', team_in), ('team, no access', team_out)])
+        bad += look([('visitor', None), ('superfan', fan), ('team, has access', team_in), ('team, no access', team_out)])
         for path in ('/api/admin/shop', '/api/admin/all', '/api/admin/backup', '/api/admin/subscribers.csv', '/api/team/home'):
             for name, ck in (('visitor', None), ('superfan', fan), ('team, no access', team_out)):
                 c = call(path, ck=ck)[0]

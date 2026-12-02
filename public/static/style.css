@@ -16,6 +16,7 @@
   --acc: #b5502f; --on-acc: #fff; --inv: #252926; --on-inv: #f2f1ea;
   --ex: #7b62b8; --on-ex: #fff;                        /* exclusive: what a visitor would not get here */
   --wave: #c7cbc1; --wave-on: #252926;
+  --ok: #4c8a5b;                                       /* done, working */
   --shade: rgba(37, 41, 38, .38);                      /* behind dialogs */
   --shade-pop: rgba(37, 41, 38, .16);                  /* under things that float: menus, popups, cards */
   --shot-shadow: 0 32px 64px -40px rgba(37, 41, 38, .38), 0 1px 3px rgba(37, 41, 38, .08);
@@ -28,6 +29,7 @@
   --acc: #d0694a; --on-acc: #fff; --inv: #e6e4dc; --on-inv: #121311;
   --ex: #a891e0; --on-ex: #fff;
   --wave: #34372f; --wave-on: #e6e4dc;
+  --ok: #74b083;
   --shade: rgba(0, 0, 0, .62);
   --shade-pop: rgba(0, 0, 0, .45);
   --shot-shadow: 0 40px 80px -40px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .12);
@@ -45,6 +47,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --ui: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;   /* fields: keeps i, l and 1 apart */
   --serif: Georgia, "Times New Roman", serif;
+  --f-head: var(--sans);       /* headings; a look may set another family (Admin → Look, static/look.js) */
 
   /* type: sizes, one name per role */
   --fs-micro: 10px;     /* tags, badges, counters */
@@ -145,6 +148,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   font-variant-numeric: tabular-nums; }
 /* line breaks: headings balanced, running text without a single last word */
 h1, h2, h3, .sec-h b, .sheet h2, .dlg h2 { text-wrap: balance; }
+h1, h2, h3, .sec-h b, .brand b { font-family: var(--f-head); }
 p, .dlg-lead, .msg, .notes, .who-hint { text-wrap: pretty; }
 
 
@@ -432,7 +436,199 @@ details summary::-webkit-details-marker { display: none; }
 .tabs a { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-text); font-weight: var(--fw-medium); white-space: nowrap; color: var(--mut); text-transform: capitalize; }
 .tabs a:hover { color: var(--fg); }
 .tabs a.on { background: var(--inv); color: var(--on-inv); }
-.adm { padding-bottom: var(--sp-18); }
+.adm { padding-top: var(--sp-7); padding-bottom: var(--sp-18); }
+/* the sidebar (viewAdmin in app.js), like System Settings on a Mac: groups of pages, each with a small drawing, and a
+   search on top. Admin is wider than the site's pages, and the header and footer follow, so the edges line up.
+   Under 900 px it is a list like Settings on an iPhone: /admin shows the list (.adm-bare), a page shows only itself */
+body:has(.adm) { --max: 1240px; }
+.adm-ic { display: block; flex: none; }
+.adm-ic svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.adm-ic .f { fill: currentColor; fill-opacity: .16; }
+.adm-ic .s { fill: currentColor; stroke: none; }
+.adm-ic .d { stroke-dasharray: 1.4 2.6; }
+.adm-nav { display: grid; align-content: start; gap: var(--sp-0); }
+.adm-who { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-1) var(--sp-2) var(--sp-3); }
+.adm-who .av { width: 36px; height: 36px; font-size: var(--fs-small); }
+.adm-who b { display: block; font-weight: var(--fw-semi); line-height: var(--lh-snug); overflow-wrap: anywhere; }
+.adm-who small { display: block; color: var(--mut); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.adm-find { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: 0 var(--sp-3); border: 1px solid transparent; border-radius: var(--r-m); background: var(--sunk); color: var(--mut); }
+.adm-find:focus-within { border-color: var(--fg); }
+.adm-find .adm-ic { width: 14px; height: 14px; }
+.adm-find input { flex: 1; width: auto; min-width: 0; min-height: var(--h-ctl-s); padding: 0; border: 0; border-radius: 0; background: none; font-size: var(--fs-small); color: var(--fg); }
+.adm-grp { display: grid; gap: var(--sp-0); }
+.adm-grp .t-cap { margin: var(--sp-3) var(--sp-2) var(--sp-1); }
+.adm-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); min-height: var(--h-ctl-s); padding: 0 var(--sp-2); border-radius: var(--r-m); color: var(--body); font-size: var(--fs-text); }
+.adm-item .adm-ic { width: 22px; height: 22px; color: var(--mut); }
+.adm-item .adm-go { display: none; }
+.adm-item .tag { margin: 0; border-radius: var(--r-pill); }
+.adm-item:hover { background: var(--sunk); }
+.adm-none { margin: var(--sp-2); }
+.adm-back { display: none; }
+.adm-see a, .ov-todo :is(a, button) { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.sec + .adm-see { margin-top: var(--sp-4); }
+/* the head of a page: its drawing, its name, what it is for and who sees it */
+.adm-head { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-4); align-items: center; }
+.adm-head > .adm-ic { width: 64px; height: 64px; }
+.adm-head h1, .ov-top h1 { margin: 0; font-size: var(--fs-heading); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
+.adm-head p { margin: var(--sp-1) 0 0; color: var(--mut); }
+.adm-seen { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-small); color: var(--body); }
+.adm-seen .adm-ic { width: 16px; height: 16px; }
+@media (min-width: 900px) {
+  .adm { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: var(--sp-8); align-items: start; }
+  .adm-nav { position: sticky; top: var(--sp-4); max-height: calc(100vh - var(--sp-8) - var(--player)); overflow-y: auto; padding: var(--sp-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); }
+  .adm-item.on { background: var(--inv); color: var(--on-inv); }
+  .adm-item.on .adm-ic { color: var(--on-inv); }
+  .adm-item.on .tag { border-color: var(--on-inv); color: var(--on-inv); }
+}
+@media (max-width: 899px) {
+  .adm:not(.adm-bare) .adm-nav, .adm-bare .adm-pg { display: none; }
+  .adm-item { grid-template-columns: 22px minmax(0, 1fr) auto 16px; min-height: 44px; border-bottom: 1px solid var(--line); border-radius: 0; font-size: var(--fs-body); }
+  .adm-item:hover { background: none; }
+  .adm-item .adm-go { display: block; width: 16px; height: 16px; color: var(--dim); }
+  .adm-back { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--h-ctl-s); margin-bottom: var(--sp-3); color: var(--mut); font-size: var(--fs-text); }
+  .adm-back .adm-ic { width: 16px; height: 16px; }
+  .adm-head { grid-template-columns: 48px minmax(0, 1fr); gap: var(--sp-3); }
+  .adm-head > .adm-ic { width: 48px; height: 48px; }
+}
+/* the Look editor (lookEditor in app.js): choices on the left, a sketch of the home page on the right; on a phone the
+   sketch comes first and the cards become rows. Colours that come from data are passed as --b, --c, --c2 and --p-* */
+.look { display: grid; gap: var(--sp-6); margin-top: var(--sp-6); }
+.look-main { min-width: 0; }
+.look h2 { margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-text); font-weight: var(--fw-semi); letter-spacing: 0; line-height: var(--lh-text); }
+.look h2 small { margin-left: var(--sp-1); font-weight: var(--fw-regular); color: var(--mut); font-size: var(--fs-small); }
+.look-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.look-h h2 { margin: 0; }
+.look .msg { margin: var(--sp-2) 0; max-width: var(--measure); }
+.look-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.look-preset { display: grid; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); font-size: var(--fs-small); text-align: left; }
+.look-preset.on, .look-card.on, .look-sw.on { box-shadow: 0 0 0 2px var(--fg); }
+.look-preset small { display: block; color: var(--mut); font-size: var(--fs-meta); }
+/* a saved theme: its card, and a small button on its corner to delete it */
+.look-theme { position: relative; display: grid; }
+.look-theme .look-preset { overflow-wrap: anywhere; }
+.look-tn { padding-right: 20px; }   /* room for the delete button beside the name */
+.look-del { position: absolute; bottom: var(--sp-2); right: var(--sp-1); display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--r-pill); color: var(--mut); }
+.look-del:hover { color: var(--fg); }
+.look-del svg { width: 11px; height: 11px; }
+.look-del::after { content: ""; position: absolute; inset: -12px; }   /* a finger-sized target */
+.look-keep { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-3) 0 0; color: var(--mut); font-size: var(--fs-small); }
+.look-keep span { flex: 1 1 220px; }
+.look-mini { display: grid; grid-template-columns: 1fr 1fr; height: 44px; border-radius: var(--r); overflow: hidden; }
+.look-mini span { position: relative; background: var(--b); }
+.look-mini span::after { content: ""; position: absolute; left: 8px; right: 30%; top: 12px; height: 4px; border-radius: var(--r-xs); background: var(--c); box-shadow: 0 9px 0 -1px var(--c2), 0 17px 0 -1px var(--c2); }
+.look-sws { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.look-sws small { color: var(--mut); font-size: var(--fs-small); }
+.look-sw { width: 30px; height: 30px; border-radius: var(--r-round); background: var(--c); border: 2px solid var(--bg); }
+.look-picks { display: grid; gap: var(--sp-2); }
+.look-pick { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--sp-2); align-items: center; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); cursor: pointer; }
+.look-pick input { width: 40px; height: 40px; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-round); background: none; cursor: pointer; -webkit-appearance: none; appearance: none; overflow: hidden; }
+.look-pick input::-webkit-color-swatch-wrapper { padding: 0; }
+.look-pick input::-webkit-color-swatch { border: 0; border-radius: var(--r-round); }
+.look-pick input::-moz-color-swatch { border: 0; border-radius: var(--r-round); }
+.look-pick b { display: block; font-weight: var(--fw-medium); font-size: var(--fs-text); }
+.look-pick small { display: block; font: var(--fs-meta) var(--mono); color: var(--mut); }
+.look-line { margin: var(--sp-2) 0 0; font-size: var(--fs-small); color: var(--mut); }
+.look-line.bad { color: var(--acc); }
+.look-line button, .look-reset { color: var(--fg); font-size: var(--fs-small); text-decoration: underline; text-underline-offset: 3px; }
+.look-reset { display: block; margin-top: var(--sp-2); min-height: var(--h-ctl-s); }
+.look-cards { display: grid; gap: var(--sp-2); }
+.look-card { display: grid; grid-template-columns: 88px minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: var(--sp-3); min-height: 64px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); overflow: hidden; text-align: left; }
+.look-art { grid-row: 1 / span 2; display: grid; place-items: center; background: var(--sunk); color: var(--fg); }
+.look-art svg { display: block; width: 88px; height: 47px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.look-aa { font-family: var(--f); font-size: 24px; line-height: var(--lh-none); letter-spacing: var(--ls-snug); }
+.look-card b { align-self: end; font-size: var(--fs-text); font-weight: var(--fw-semi); }
+.look-card small { align-self: start; color: var(--mut); font-size: var(--fs-meta); line-height: var(--lh-text); }
+.look-order { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }
+.look-ord { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 32px); align-items: center; gap: var(--sp-1); min-height: 44px; padding: 0 var(--sp-2) 0 var(--sp-3); border-bottom: 1px solid var(--line); }
+.look-ord:last-child { border-bottom: 0; }
+.look-ord b { font-weight: var(--fw-medium); font-size: var(--fs-text); }
+.look-ord small { margin-left: var(--sp-2); color: var(--mut); font-size: var(--fs-meta); }
+.look-ord.off b { color: var(--dim); text-decoration: line-through; }
+.look-ord button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r); color: var(--mut); }
+.look-ord button:hover { background: var(--sunk); color: var(--fg); }
+.look-ord button:disabled { opacity: .3; pointer-events: none; }
+.look-ord .adm-ic { width: 16px; height: 16px; }
+.look-prev { display: grid; gap: var(--sp-2); align-content: start; order: -1; min-width: 0; max-width: 420px; }
+.look-prev > small { color: var(--mut); font-size: var(--fs-small); }
+.look-prev a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.look-site { background: var(--p-bg); color: var(--p-fg); border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; font-size: var(--fs-meta); line-height: var(--lh-text); }
+.look-site.look-back-grain { background-image: radial-gradient(color-mix(in srgb, var(--p-fg) 22%, transparent) .6px, transparent .8px); background-size: 3px 3px; }
+.look-site.look-back-picture .look-site-hero { background: linear-gradient(color-mix(in srgb, var(--p-bg) 72%, transparent), var(--p-bg)), url("/back.jpg") center/cover; }
+.look-site-h { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--p-line); }
+.look-site-h b { font-family: var(--p-h); font-size: var(--fs-prose); }
+.look-site-h span { color: var(--p-mut); font-size: var(--fs-micro); text-align: right; }
+.look-site-hero { padding: var(--sp-4) var(--sp-3) var(--sp-3); }
+.look-site-hero b { display: block; font-family: var(--p-h); font-size: var(--fs-title); line-height: var(--lh-heading); font-weight: var(--fw-medium); letter-spacing: var(--ls-snug); }
+.look-site-hero span { display: block; color: var(--p-mut); }
+.look-site-hero i { display: inline-block; margin-top: var(--sp-2); padding: var(--sp-0) var(--sp-3); border-radius: var(--r-pill); background: var(--p-acc); color: var(--p-on); font-size: var(--fs-micro); font-style: normal; font-weight: var(--fw-semi); }
+.look-site-sec { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--p-line); }
+.look-site-sec > span { font: var(--fs-micro) var(--mono); letter-spacing: var(--ls-cap); text-transform: uppercase; color: var(--p-mut); }
+.look-site-row { display: flex; gap: var(--sp-2); margin-top: var(--sp-1); }
+.look-site-row i { flex: 1; height: 34px; border-radius: var(--r-xs); background: var(--p-panel); border-top: 2px solid var(--p-acc); }
+.look-site-lines i { display: block; width: 70%; height: 5px; margin-top: var(--sp-1); border-radius: var(--r); background: var(--p-panel); }
+.look-site-lines i + i { width: 55%; }
+@media (min-width: 700px) {
+  .look-presets { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .look-picks, .look-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .look-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: 64px auto 1fr; row-gap: var(--sp-0); padding-bottom: var(--sp-3); }
+  .look-art { grid-row: auto; margin-bottom: var(--sp-2); }
+  .look-art svg { width: 120px; height: 64px; }
+  .look-aa { font-size: 30px; }
+  .look-card b, .look-card small { align-self: start; padding: 0 var(--sp-3); }
+}
+@media (min-width: 1100px) {
+  .look { grid-template-columns: minmax(0, 1fr) 340px; }
+  .look-prev { order: 0; position: sticky; top: var(--sp-4); }
+}
+/* the Overview (admOverview): what is live, a card for each group with two facts, what to do next, shortcuts */
+.ov { display: grid; gap: var(--sp-5); }
+.ov-pills { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.ov-pill { display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-0) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-small); color: var(--body); }
+.ov-pill i { flex: none; width: 7px; height: 7px; border-radius: var(--r-round); background: var(--ok); }
+.ov-pill.warn i { background: var(--acc); }
+.ov-pill.off i { background: var(--dim); }
+.ov-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+.ov-card { display: grid; grid-template-rows: auto 1fr; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); overflow: hidden; transition: border-color var(--dur); }
+.ov-card:is(:hover, :focus-visible) { border-color: var(--fg); }
+.ov-art { display: grid; place-items: center; height: 64px; background: var(--sunk); }
+.ov-art .adm-ic { width: 40px; height: 40px; }
+.ov-txt { display: grid; grid-template-rows: auto 1fr auto; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3) var(--sp-3); }   /* the facts stand on the card's floor, so they line up across cards */
+.ov-txt b { font-size: var(--fs-body); font-weight: var(--fw-semi); }
+.ov-txt small, .ov-todo small, .ov-quest small { display: block; color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-text); }
+.ov-facts { display: none; gap: var(--sp-0); margin-top: var(--sp-1); }
+.ov-fact { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-small); }
+.ov-fact .t-cap { white-space: nowrap; }
+.ov-fact i { flex: 1; min-width: var(--sp-2); height: 2px; background: radial-gradient(circle, var(--dim) 1px, transparent 1.2px) right center / 6px 2px repeat-x; }
+.ov-fact > span:last-child { color: var(--fg); white-space: nowrap; }
+.ov-fact.warn > span:last-child { color: var(--acc); }
+.ov-two { display: grid; gap: var(--sp-5); }
+.ov-two .t-cap { margin-bottom: var(--sp-2); }
+.ov-todo { list-style: none; margin: 0; padding: var(--sp-1) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.ov-todo li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: var(--sp-3); align-items: start; padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+.ov-todo li:last-child { border-bottom: 0; }
+.ov-todo .adm-ic { width: 20px; height: 20px; color: var(--mut); }
+.ov-todo li.done .adm-ic { color: var(--ok); }
+.ov-todo li.done b { color: var(--mut); font-weight: var(--fw-regular); }
+.ov-todo b, .ov-quest b { display: block; font-weight: var(--fw-medium); }
+.ov-todo :is(a, button) { font-size: var(--fs-small); white-space: nowrap; }
+.ov-quests { display: grid; gap: var(--sp-2); }
+.ov-quest-in { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+.ov-quest { display: block; width: 100%; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); text-align: left; transition: border-color var(--dur); }
+.ov-quest:is(:hover, :focus-visible) { border-color: var(--fg); }
+.ov-quest:is(:hover, :focus-visible) .up-side { color: var(--fg); }
+.ov-quest:is(:hover, :focus-visible) .up-n-rise { transform: translateY(-4px); }
+.ov-quest:is(:hover, :focus-visible) .up-n-l { transform: translateX(1.5px); }
+.ov-quest:is(:hover, :focus-visible) .up-n-r { transform: translateX(-1.5px); }
+.ov-quest:is(:hover, :focus-visible) .up-n-sat { transform: rotate(-50deg); }
+@media (min-width: 700px) {
+  .ov-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ov-art { height: 92px; }
+  .ov-art .adm-ic { width: 60px; height: 60px; }
+  .ov-txt { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+  .ov-txt b { font-size: var(--fs-lead); }
+  .ov-facts { display: grid; }
+}
+@media (min-width: 1100px) { .ov-two { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); } }
 /* the admin section: a .panel with a real title. app.js draws every one with section() and subSection(), so a change
    here changes all of admin. .sec-fan: what belongs to superfans */
 .sec { margin-top: var(--sp-8); padding: var(--sp-5) var(--sp-4); }
@@ -684,21 +880,35 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .access .tag { margin-left: var(--sp-1); }
 .team-home { padding-top: var(--sp-10); }
 .team-home > .grid, .team-home > .empty { margin-bottom: var(--sp-12); }   /* room before the next section heading */
-.roles { overflow-x: auto; margin: var(--sp-2) 0 var(--sp-3); }
-.roles-t { border-collapse: collapse; font-size: var(--fs-small); }
-.roles-t th { font-weight: var(--fw-medium); text-align: center; padding: var(--sp-1) var(--sp-2); color: var(--mut); white-space: nowrap; }
-.roles-t td { padding: var(--sp-2) var(--sp-2); text-align: center; border-top: 1px solid var(--line); }
-.roles-t td:first-child { text-align: left; white-space: nowrap; }
-@media (max-width: 620px) {   /* each role a card: its name, then one line per right, its name on the left and the tick on the right */
-  .roles { overflow: visible; }
+/* The roles table always fits its panel: equal columns for the ticks, headers that break onto two lines. When the panel
+   is too narrow for that (a phone, or a small window beside the sidebar), each role is a card instead (below). */
+.roles { margin: var(--sp-2) 0 var(--sp-3); container-type: inline-size; }
+.roles-t { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-small); }
+.roles-t th { font: var(--fw-medium) var(--fs-small)/var(--lh-snug) var(--sans); letter-spacing: 0; text-transform: none; text-align: center; vertical-align: bottom; padding: var(--sp-1) var(--sp-0) var(--sp-2); color: var(--mut); }
+.roles-t th:first-child { width: 20%; }
+.roles-t th:nth-last-child(2) { width: 100px; }
+.roles-t th:last-child { width: 76px; }
+.roles-t td { padding: var(--sp-3) var(--sp-1); text-align: center; vertical-align: middle; border-top: 1px solid var(--line); }
+.roles-t td:first-child { text-align: left; padding-left: 0; overflow-wrap: anywhere; }
+.roles-t td:last-child { text-align: right; padding-right: 0; }
+/* the role's name is a button: on a phone it folds the card (below); in the table it is plain text */
+.role-tog { display: block; width: 100%; text-align: left; font-size: inherit; cursor: default; }
+.role-sum, .role-chev { display: none; }
+@container (max-width: 860px) {   /* each role a card: its name, then one line per right, its name on the left and the tick on the right */
   .roles-t, .roles-t tbody, .roles-t tr, .roles-t td { display: block; }
   .roles-t tr:first-child { display: none; }
   .roles-t tr { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
-  .roles-t td { border: 0; padding: var(--sp-1) 0; text-align: left; }
+  .roles-t td, .roles-t td:last-child { border: 0; padding: var(--sp-1) 0; text-align: left; }
   .roles-t td[data-l] { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
   .roles-t td[data-l]::before { content: attr(data-l); color: var(--mut); }
   .roles-t td:first-child { padding-bottom: var(--sp-2); }
   .roles-t td:nth-last-child(-n+2) { display: inline-block; margin: var(--sp-2) var(--sp-2) 0 0; }
+  .roles-t tr:not(.open) td:not(:first-child) { display: none; }
+  .roles-t tr:not(.open) td:first-child { padding-bottom: var(--sp-1); }
+  .role-tog { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: var(--sp-2); min-height: 44px; cursor: pointer; }
+  .role-sum { display: block; font-size: var(--fs-small); }
+  .role-chev { display: block; width: 16px; height: 16px; color: var(--dim); transition: transform var(--dur); }
+  .open .role-chev { transform: rotate(90deg); }
 }
 /* select all: the head of the track list, pinned while you scroll; its tick sits exactly over the tracks' ticks */
 .sel-bar { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--bg); }

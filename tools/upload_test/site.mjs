@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CONFIG = 'wrangler.example.jsonc', PORT = 8797, FRONT = 8798;
+const CONFIG = 'wrangler.example.jsonc', PORT = +process.env.TEST_PORT || 8797, FRONT = PORT + 1;   // TEST_PORT=<number>: two test runs at once need two ports
 
 export async function startSite(dir) {
   // made up for this run only; .dev.vars is not used

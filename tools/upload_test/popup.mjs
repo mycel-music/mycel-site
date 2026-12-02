@@ -53,7 +53,7 @@ try {
       await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
       const page = await ctx.newPage(), errs = [];
       page.on('pageerror', e => errs.push(String(e))); page.on('console', m => m.type() === 'error' && errs.push(m.text()));
-      await page.goto(site.front + '/admin'); await page.waitForSelector('.sec');
+      await page.goto(site.front + '/admin/releases'); await page.waitForSelector('.sec');
       return { ctx, page, errs };
     };
     const scan = async (page, where) => {
@@ -82,7 +82,7 @@ try {
       check((await up(page)).step === 1, 'Add music asks for the type first');
       { const t = (await page.locator('.up-pane:not([hidden])').innerText()).replace(/\s+/g, ' ');
         check(/Everything starts private: only you can hear it\. You choose who else can in step 4, Access\./.test(t) && /show it as a teaser \(“coming soon”\) that visitors can’t hear yet/.test(t)
-          && /becomes a chapter listeners can jump to/.test(t) && /SoundCloud, Mixcloud or YouTube, you can add its link later in Admin → Media/.test(t) && /B-sides, rarities and your back catalogue/.test(t), 'each type says what it is for, and that everything starts private');
+          && /becomes a chapter listeners can jump to/.test(t) && /SoundCloud, Mixcloud or YouTube, you can add its link later in Admin → Mixes & press/.test(t) && /B-sides, rarities and your back catalogue/.test(t), 'each type says what it is for, and that everything starts private');
         const tops = await page.locator('.up-type').evaluateAll(x => x.map(e => [...e.querySelectorAll('.up-why')].map(y => y.getBoundingClientRect().top)));
         check(tops.length === 3 && tops.every(x => x.length === 2) && (sz === 'phone' || tops.every(x => x.every((t, j) => Math.abs(t - tops[0][j]) <= 1))), 'each type has two short parts, which line up across the cards on a laptop', JSON.stringify(tops));
         const last = await page.locator('.up-type').last().locator('b').boundingBox(), foot = await page.locator('.up-foot').boundingBox();
@@ -106,7 +106,7 @@ try {
       await tp.waitForLoadState();
       check(new URL(tp.url()).pathname.replace(/\.html$/, '') === '/third-party' && /LAME/.test(await tp.locator('body').innerText()), 'the link opens the third-party notices in a new tab', tp.url());
       const during = await up(page);
-      check(during && !during.finished && await page.locator('.up-pop').isVisible() && new URL(page.url()).pathname === '/admin', 'the popup stays and the upload goes on', JSON.stringify(during?.files));
+      check(during && !during.finished && await page.locator('.up-pop').isVisible() && new URL(page.url()).pathname === '/admin/releases', 'the popup stays and the upload goes on', JSON.stringify(during?.files));
       await tp.close();
 
       /* details and access, while it uploads */

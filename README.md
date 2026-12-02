@@ -34,8 +34,8 @@ The code is never edited for an artist. That keeps every site on the same code, 
 
 | What | Where | Set by |
 |---|---|---|
-| Name, tagline, aliases, genres, bio, links, legal details, footer credit | D1 settings | Admin → Settings |
-| Module switches: superfan pass, team, promo pool, chat and notes, QR stickers | D1 settings | Admin → Settings → Modules |
+| Name, tagline, aliases, genres, bio, links, legal details, footer credit | D1 settings | Admin → Your page (Profile, Legal page) |
+| Module switches: superfan pass, team, promo pool, chat and notes, QR stickers | D1 settings | Admin → Set-up → Features |
 | Shop (off / only you / everyone), prices, PayPal sandbox or live | D1 settings | Admin → Shop |
 | Icons, link-preview image, QR sticker files | R2 `brand/` | `tools/icons.py` + `tools/mycel.py brand` |
 | Worker name, D1 + R2 names, domain, `ARTIST`, `TAGLINE`, `SITE_URL` | `wrangler.jsonc` | once, at setup |
@@ -54,7 +54,7 @@ The pilot does this by hand with each artist; the steps become a deploy button a
 
 1. **Cloudflare account** (the artist's own). R2 asks for a payment method once, even on the free plan.
 2. **Fill in the config:** in `wrangler.jsonc`, set `name`, the D1 and R2 names, and
-   `ARTIST` / `TAGLINE` (only the first-run defaults; later they are changed in Admin → Settings).
+   `ARTIST` / `TAGLINE` (only the first-run defaults; later they are changed in Admin → Your page → Profile).
 3. **Create storage:** `npx wrangler d1 create <name>` (paste the ID into `wrangler.jsonc`) and
    `npx wrangler r2 bucket create <name>`.
 4. **Secrets:** `npx wrangler secret put` for each:
@@ -73,11 +73,11 @@ The pilot does this by hand with each artist; the steps become a deploy button a
    something else (a portfolio), check those DNS records stay as they are.
 7. **Brand:** `python3 tools/icons.py logo.svg --out brand/`, then `python3 tools/mycel.py brand brand/`.
    QR sticker files go up with `--qr <folder>`.
-8. **Settings:** log in at `/admin` → Settings (name, bio, links, legal details, modules), then Shop for PayPal.
+8. **Settings:** log in at `/admin`: Your page (name, bio, links, legal details, the look), Set-up → Features, then Money → Shop for PayPal.
 9. **Music:** on the artist's laptop, `python3 tools/mycel.py setup`, then `sync`.
 
 Optional: email through Resend (`RESEND_API_KEY`, `MAIL_FROM`, `NOTIFY_TO`), phone pushes
-(`NTFY_TOPIC`), bot protection with Turnstile (site key in Settings, secret `TURNSTILE_SECRET`), PayPal
+(`NTFY_TOPIC`), bot protection with Turnstile (site key in Set-up → Bot protection, secret `TURNSTILE_SECRET`), PayPal
 (`PAYPAL_CLIENT_ID` / `PAYPAL_SECRET`, and the `PAYPAL_SANDBOX_…` pair for test money).
 
 ## Adding music

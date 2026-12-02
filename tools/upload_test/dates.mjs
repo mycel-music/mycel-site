@@ -55,7 +55,7 @@ try {
     const until = async (fn, want) => { let v; for (let i = 0; i < 30; i++) { v = await fn(); if (v === want) break; await new Promise(r => setTimeout(r, 100)); } return v; };
 
     console.log(`\n${engine}: every way of writing a date`);
-    const { ctx, page, errs } = await open('/admin'); await page.waitForSelector('.sec');
+    const { ctx, page, errs } = await open('/admin/releases'); await page.waitForSelector('.sec');
     const got = await page.evaluate(list => list.map(([t]) => readDate(t)), CASES);
     CASES.forEach(([text, want], i) => check(JSON.stringify(got[i]) === JSON.stringify(want === null ? {} : Array.isArray(want) ? { either: want } : { iso: want }), `“${text}” → ${JSON.stringify(want)}`, JSON.stringify(got[i])));
     const yr = new Date().getFullYear(), yy = n => String(n % 100).padStart(2, '0');
@@ -107,7 +107,7 @@ try {
     const s = await slug(), id = await page.evaluate(() => UP.pl.id);
     await ctx.close();
     /* on a phone */
-    const ph = await open('/admin', 390, 844, 'light'); await ph.page.waitForSelector('.sec');
+    const ph = await open('/admin/releases', 390, 844, 'light'); await ph.page.waitForSelector('.sec');
     await ph.page.getByRole('button', { name: 'Add music' }).first().click();
     await ph.page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'A release' }).click();
     const [pc] = await Promise.all([ph.page.waitForEvent('filechooser'), ph.page.locator('.up-pick').click()]);
@@ -130,7 +130,7 @@ try {
     await ph.ctx.close();
 
     console.log(`\n${engine}: the release editor and Media`);
-    const ed = await open('/admin'), e = ed.page.locator('label.f', { hasText: 'Release date' }).locator('input');
+    const ed = await open('/admin/releases'), e = ed.page.locator('label.f', { hasText: 'Release date' }).locator('input');
     const edit = async () => { await ed.page.locator('.list > div', { has: ed.page.locator(`a[href="/p/${s}"]`) }).getByRole('button', { name: 'Edit' }).click(); await e.waitFor(); };
     await edit();
     await e.fill('1. Dezember 2025'); await e.blur();
@@ -147,12 +147,12 @@ try {
     check(r2[0] <= r2[1], 'the longest date can be read in full there too', r2.join(' of ') + ' px');
     /* what was kept before this: shown in words where it is clear, as it was where it isn't */
     await site.api('POST', '/api/admin/playlist/' + id, { date: '01/12/2025' });
-    await ed.page.goto(site.front + '/admin'); await edit();
+    await ed.page.goto(site.front + '/admin/releases'); await edit();
     check(await e.inputValue() === '01/12/2025' && await date(s) === '01/12/2025', 'an old date that could be two days stays as it is until someone changes it');
     check(!ed.errs.length, 'no errors in the editor', ed.errs.join(' | '));
     await ed.ctx.close();
 
-    const md = await open('/admin/media', 390, 844, 'light'); await md.page.waitForSelector('.sec');
+    const md = await open('/admin/mixes', 390, 844, 'light'); await md.page.waitForSelector('.sec');
     const f = md.page.getByPlaceholder('Date — 2025 or 1 December 2025'), mn = md.page.locator('.date-note'), n0 = (await site.api('GET', '/api/site')).media.length;
     await md.page.getByPlaceholder(/^Link — YouTube/).fill('https://example.com/article'); await md.page.getByPlaceholder(/^Title/).fill('An article'); await f.fill('01/12/2025');
     await md.page.getByRole('button', { name: 'Add', exact: true }).click();

@@ -2,9 +2,11 @@
      PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/admin.mjs [engine]
    Checks: Add music from the editor of an existing release (its tracks stay first, its settings and cover stay, closing
    never deletes it, dropping files there works), Merch (picture with preview, add, edit, home page), Live (the site's own
-   date field, edit), the set-up lists in Shop, Settings and Mailing list (drawn icons, no typed ✓ ✗ +), the empty Sales
-   chart and QR chart, Team roles on a phone, and every admin tab at 390 px and on a laptop, light and dark: no stray
-   false/null/undefined/NaN, nothing wider than the screen. SHOTS=<folder> keeps screenshots. Downloads nothing. */
+   date field, edit), the set-up lists in Payments, Email & alerts and Newsletter (drawn icons, no typed ✓ ✗ +), the empty
+   Sales chart and QR chart, Team roles on a phone, and every admin page at 390 px and on a laptop, light and dark: no stray
+   false/null/undefined/NaN, nothing wider than the screen. The sidebar: every page is in it with a drawing, the search,
+   the list on a phone, the addresses of the old tabs, a page that goes away with its feature, and every section the
+   tabs had is still on some page. SHOTS=<folder> keeps screenshots. Downloads nothing. */
 import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -24,7 +26,20 @@ const ff = (...args) => { const r = spawnSync('ffmpeg', ['-v', 'error', '-nostdi
 let n = 0;
 const fresh = (name, sec = 4) => tone(join(dir, `${++n} ${name}.wav`), sec + n / 100, 44100, 'pcm_s16le');   // a new file each time: the site knows a file it has seen
 const pic = join(dir, 'shirt.png'); ff('-f', 'lavfi', '-i', 'color=c=0xc0502a:s=300x200', '-frames:v', '1', pic);
-const TABS = ['library', 'media', 'pool', 'list', 'team', 'feedback', 'live', 'merch', 'shop', 'removed', 'settings'];
+const TABS = ['overview', 'releases', 'mixes', 'live', 'merch', 'deleted', 'profile', 'look', 'sections', 'legal', 'newsletter', 'superfans', 'promo', 'team', 'shop', 'pass', 'donations', 'sales',
+  'feedback', 'downloads', 'visitors', 'qr', 'features', 'email', 'payments', 'bot', 'storage', 'password'];
+/* the tabs there were before, and the page each address leads to now */
+const OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', team: 'team', feedback: 'feedback', live: 'live', merch: 'merch', shop: 'shop', removed: 'deleted', settings: 'profile' };
+/* every section the tabs had (the map in the design note), by the title it has now, and the page it must be on */
+const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], mixes: ['Add a mix, video or article', 'Mixes & live', 'Press'], promo: ['Add to promo pool', 'Contacts'],
+  newsletter: ['Subscribers'], team: ['Team', 'Roles'], feedback: ['Feedback'], downloads: ['Recent downloads'], live: ['Add a date', 'Dates'], merch: ['Add an item', 'Items'],
+  shop: ['Shop', 'Prices'], payments: ['Payments'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
+  profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
+  visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], password: ['Password and log out'] };
+/* every field Settings → Site had, and the page it is on now */
+const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials', 'credit_name', 'credit_url'], sections: ['why', 'mycel_invite'], bot: ['turnstile_site_key'],
+  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_track_price', 'shop_tax_note', 'tip_after'],
+  payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 
 const site = await startSite(dir);
@@ -59,38 +74,140 @@ try {
     const closeUp = async page => { await page.locator('.up-pop .ic[aria-label="Close"]').click(); await page.waitForFunction(() => !UP); await page.waitForTimeout(900); };
 
     /* ---------- every tab, both sizes, both themes: before anything is added */
-    console.log(`\n${engine}: every admin tab, empty site`);
+    console.log(`\n${engine}: every admin page, empty site`);
     for (const sz of ['phone', 'laptop']) for (const theme of ['light', 'dark']) {
       const { ctx, page, errs } = await open(sz, theme);
-      const found = [];
-      for (const t of TABS) { await page.goto(site.front + '/admin/' + t); await page.waitForTimeout(700); const r = await scan(page); if (r.hits.length || r.wide) found.push(`${t}: ${[...r.hits, r.wide && 'too wide'].filter(Boolean).join(' | ')}`); if (theme === 'light' || t === 'shop') await shot(page, `${sz}-${theme}-${t}`); }
+      const found = [], lost = [];
+      for (const t of TABS) { await page.goto(site.front + '/admin/' + t); await page.waitForTimeout(700); const r = await scan(page); if (r.hits.length || r.wide) found.push(`${t}: ${[...r.hits, r.wide && 'too wide'].filter(Boolean).join(' | ')}`); if (theme === 'light' || ['overview', 'shop', 'profile'].includes(t)) await shot(page, `${sz}-${theme}-${t}`);
+        if (sz === 'laptop' && theme === 'light') {   // once per engine: nothing the tabs had is lost
+          const has = await page.evaluate(() => ({ at: location.pathname, secs: [...document.querySelectorAll('.adm-pg .sec-top h2, .adm-pg .sec-add h3')].map(x => x.textContent), sets: [...document.querySelectorAll('.adm-pg [data-set]')].map(x => x.dataset.set),
+            head: document.querySelector('.adm-head h1')?.textContent, art: !!document.querySelector('.adm-head > .adm-ic svg'), seen: document.querySelector('.adm-seen')?.textContent, on: document.querySelector('.adm-item.on')?.getAttribute('href') }));
+          const miss = [...(SECTIONS[t] || []).filter(x => !has.secs.includes(x)), ...(FIELDS[t] || []).filter(x => !has.sets.includes(x))];
+          if (miss.length || has.at !== '/admin/' + t || has.on !== '/admin/' + t || (t !== 'overview' && !(has.head && has.art && /^Seen by: /.test(has.seen)))) lost.push(`${t}: ${miss.join(', ') || JSON.stringify(has)}`);
+        } }
       check(!found.length, `${sz} ${theme}: no stray text, no typed ✓ ✗ +, nothing wider than the screen`, found.join('; '));
+      if (sz === 'laptop' && theme === 'light') check(!lost.length, 'every section and field the old tabs had is on its new page, each page with its name, drawing and who sees it', lost.join('; '));
       check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, `${sz} ${theme}: no errors in the page`, errs.slice(0, 2).join(' | '));
+      if (sz === 'laptop') {   // the table: it fits its panel, the names are whole, the tick columns are equally wide, headers break instead of running off
+        await page.goto(site.front + '/admin/team'); await page.waitForTimeout(700);
+        const tb = await page.evaluate(() => { const t = document.querySelector('.roles-t'), box = t.parentElement.getBoundingClientRect(), tr = t.querySelector('tr'), w = e => Math.round(e.getBoundingClientRect().width);
+          const cells = [...t.querySelectorAll('th, td')];
+          return { table: getComputedStyle(tr).display !== 'none', fits: t.getBoundingClientRect().right <= box.right + 1 && t.getBoundingClientRect().left >= box.left - 1 && t.parentElement.scrollWidth <= t.parentElement.clientWidth + 1,
+            ticks: [...new Set([...tr.children].slice(1, 9).map(w))], cut: cells.filter(c => c.scrollWidth > c.clientWidth + 1 || [...c.children].some(k => k.getBoundingClientRect().left < c.getBoundingClientRect().left - 1 || k.getBoundingClientRect().right > c.getBoundingClientRect().right + 1)).length,
+            names: [...t.querySelectorAll('.role-tog b')].every(b => b.getBoundingClientRect().left >= box.left - 1 && b.getBoundingClientRect().width > 10), lines: Math.round(tr.getBoundingClientRect().height),
+            mid: [...t.querySelectorAll('tr')].slice(1).every(r => [...r.querySelectorAll('input[data-r]')].every((i, n) => Math.abs((i.getBoundingClientRect().left + i.getBoundingClientRect().right) / 2 - (tr.children[n + 1].getBoundingClientRect().left + tr.children[n + 1].getBoundingClientRect().right) / 2) < 1.5)) }; });
+        check(tb.table && tb.fits && tb.ticks.length === 1 && !tb.cut && tb.names && tb.lines > 30 && tb.mid, `${sz} ${theme}: Team roles are a table that fits its panel: whole names, tick columns of one width with each tick under its heading, headings on more than one line`, JSON.stringify(tb));
+      }
       if (sz === 'phone') {
         await page.goto(site.front + '/admin/team'); await page.waitForTimeout(700);
-        const roles = await page.evaluate(() => { const t = document.querySelector('.roles-t'), td = t?.querySelector('td[data-l]');
-          return t && { fits: t.getBoundingClientRect().right <= innerWidth, label: td && getComputedStyle(td, '::before').content, head: getComputedStyle(t.querySelector('tr')).display }; });
-        check(roles && roles.fits && /Open & stream/.test(roles.label) && roles.head === 'none', `${sz} ${theme}: Team roles are cards, each tick named, nothing off screen`, JSON.stringify(roles));
+        const roles = await page.evaluate(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));   // each tick saves by itself: give it time, or two saves cross
+          const t = document.querySelector('.roles-t'), row = t?.querySelectorAll('tr')[1], td = row?.querySelector('td[data-l]'), tog = row?.querySelector('.role-tog');
+          if (!tog) return null;
+          const shut = { ticks: getComputedStyle(td).display, sum: tog.querySelector('.role-sum').textContent, h: Math.round(row.getBoundingClientRect().height), chev: !!tog.querySelector('.role-chev svg'), exp: tog.getAttribute('aria-expanded') };
+          tog.click(); await wait(400);
+          const r = { shut, fits: t.getBoundingClientRect().right <= innerWidth, label: getComputedStyle(td, '::before').content, head: getComputedStyle(t.querySelector('tr')).display, ticks: getComputedStyle(td).display, exp: tog.getAttribute('aria-expanded'), h: Math.round(row.getBoundingClientRect().height), turn: getComputedStyle(tog.querySelector('.role-chev')).transform };
+          row.querySelector('input[data-r]').click(); await wait(700); r.sum = tog.querySelector('.role-sum').textContent; row.querySelector('input[data-r]').click(); await wait(700); tog.click(); r.again = getComputedStyle(td).display; return r; });
+        check(roles && roles.fits && /Open & stream/.test(roles.label) && roles.head === 'none' && roles.ticks === 'flex', `${sz} ${theme}: Team roles are cards, each tick named, nothing off screen`, JSON.stringify(roles));
+        check(roles && roles.shut.ticks === 'none' && roles.shut.exp === 'false' && roles.shut.chev && /^6 of 8 allowed$/.test(roles.shut.sum) && roles.shut.h < 80 && roles.exp === 'true' && roles.turn !== 'none' && roles.h > 300 && roles.sum === '5 of 8 allowed' && roles.again === 'none',
+          `${sz} ${theme}: a role is folded at first (name, people, how much it may do), opens on a tap, counts its ticks, and folds again`, JSON.stringify(roles));
       }
       await ctx.close();
+    }
+
+
+    /* ---------- the sidebar: every page, the search, the old addresses, a page that goes with its feature */
+    {
+      console.log(`\n${engine}: the sidebar`);
+      const { ctx, page, errs } = await open('laptop', 'light', '/admin');
+      const nav = await page.evaluate(() => ({ at: location.pathname, shown: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', pg: getComputedStyle(document.querySelector('.adm-pg')).display !== 'none',
+        items: [...document.querySelectorAll('.adm-item')].map(a => ({ href: a.getAttribute('href'), svg: !!a.querySelector('.adm-ic svg > *'), t: a.querySelector('span:not(.adm-ic)').textContent })),
+        groups: [...document.querySelectorAll('.adm-grp > .t-cap')].map(x => x.textContent), on: document.querySelector('.adm-item.on')?.getAttribute('href'), ov: !!document.querySelector('.adm-pg .ov'),
+        beside: document.querySelector('.adm-nav').getBoundingClientRect().right <= document.querySelector('.adm-pg').getBoundingClientRect().left, tabs: !!document.querySelector('.tabs') }));
+      check(nav.at === '/admin' && nav.shown && nav.pg && nav.beside && nav.ov && nav.on === '/admin/overview' && !nav.tabs, 'a laptop: /admin opens the Overview, beside the sidebar; the tab bar is gone', JSON.stringify({ ...nav, items: 0 }));
+      check(nav.items.map(i => i.href).join() === TABS.map(t => '/admin/' + t).join() && nav.items.every(i => i.svg && i.t), `all ${TABS.length} pages are in the sidebar, each with a drawing`, nav.items.filter(i => !i.svg).map(i => i.href).join());
+      check(nav.groups.join('|') === 'Music|Your page|People|Money|Activity|Set-up', 'the six groups, in order', nav.groups.join('|'));
+      const ov = await page.evaluate(() => ({ cards: [...document.querySelectorAll('.ov-card')].map(c => [c.getAttribute('href'), c.querySelector('b').textContent, !!c.querySelector('.adm-ic svg'), c.querySelectorAll('.ov-fact').length]),
+        factY: [...document.querySelectorAll('.ov-card')].map(c => Math.round(c.querySelector('.ov-fact').getBoundingClientRect().top)), todo: [...document.querySelectorAll('.ov-todo li')].map(l => [l.classList.contains('done'), l.querySelector('b').textContent, !!l.querySelector('.adm-ic svg')]),
+        pills: [...document.querySelectorAll('.ov-pill')].map(x => x.textContent), quests: [...document.querySelectorAll('.ov-quest')].map(q => [q.querySelector('b').textContent, !!q.querySelector('svg')]) }));
+      check(ov.cards.length === 6 && ov.cards.every(c => c[2] && c[3] === 2) && ov.cards.map(c => c[1]).join('|') === 'Music|Your page|People|Money|Activity|Set-up', 'Overview: a card for each group, with a drawing and two facts', JSON.stringify(ov.cards));
+      check(new Set(ov.factY.slice(0, 3)).size === 1 && new Set(ov.factY.slice(3)).size === 1, 'Overview: the facts line up across the cards of a row', ov.factY.join());
+      check(ov.todo.length === 5 && ov.todo.every(t => t[2] && !t[0]) && /Email isn’t set up/.test(ov.pills.join()) && /No music yet/.test(ov.pills.join()), 'Overview: an empty site has five things to do and says email isn’t set up', JSON.stringify(ov.todo) + ov.pills.join(' | '));
+      check(ov.quests.length === 3 && ov.quests.every(q => q[1]), 'Overview: three side quests, each with a drawing');
+      await page.locator('.ov-quest', { hasText: 'Add music' }).click(); await page.waitForSelector('.up-pop');
+      check(true, 'Overview: Add music opens the upload popup');
+      await closeUp(page);
+      await page.locator('.ov-card', { hasText: 'Money' }).click(); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/shop', 'Overview: a card opens its group’s first page');
+      // the search
+      await page.locator('.adm-find input').fill('paypal'); await page.waitForTimeout(200);
+      let hits = await page.evaluate(() => ({ items: [...document.querySelectorAll('.adm-item')].filter(a => a.offsetParent).map(a => a.getAttribute('href')), groups: [...document.querySelectorAll('.adm-grp > .t-cap')].filter(a => a.offsetParent).map(a => a.textContent) }));
+      check(hits.items.includes('/admin/payments') && hits.items.length < 5 && !hits.groups.includes('Music'), 'search “paypal” leaves Payments and hides the groups with no hit', JSON.stringify(hits));
+      await page.locator('.adm-find input').fill('impressum'); await page.waitForTimeout(200); await page.locator('.adm-find input').press('Enter'); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/legal' && await page.locator('.adm-item').count() === TABS.length && await page.locator('.adm-find input').inputValue() === '', 'search “impressum”, Enter: the Legal page opens and the list is whole again');
+      await page.locator('.adm-find input').fill('zzzz'); await page.waitForTimeout(200);
+      check(await page.locator('.adm-none').isVisible() && /No page matches/.test(await page.locator('.adm-none').innerText()), 'a word that finds nothing says so');
+      await page.locator('.adm-find input').fill('');
+      // a click in the sidebar, then Back
+      await page.locator('.adm-item', { hasText: 'Storage' }).click(); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/storage' && await page.locator('.adm-head h1').innerText() === 'Storage' && /Storage – /.test(await page.title()), 'a click opens the page; the window’s title names it', await page.title());
+      await page.goBack(); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/legal', 'Back goes to the page before');
+      // the addresses of the old tabs
+      const went = [];
+      for (const [old, now] of Object.entries(OLD)) { await page.goto(site.front + '/admin/' + old); await page.waitForTimeout(600);
+        const at = await page.evaluate(() => [location.pathname, document.querySelector('.adm-item.on')?.getAttribute('href'), !!document.querySelector('.adm-pg .sec, .adm-pg .ov')]);
+        if (at[0] !== '/admin/' + now || at[1] !== '/admin/' + now || !at[2]) went.push(`${old} → ${at.join(' ')}`); }
+      check(!went.length, 'the addresses of all 11 old tabs lead to their new pages', went.join('; '));
+      await page.goto(site.front + '/admin/nothing-here'); await page.waitForTimeout(600);
+      check(new URL(page.url()).pathname === '/admin/overview' && await page.locator('.ov').count() === 1, 'an address that is no page shows the Overview');
+      // cross-links between the halves of Shop and of the superfan pass
+      const see = [];
+      for (const [from, to] of [['shop', 'payments'], ['payments', 'shop'], ['pass', 'superfans'], ['superfans', 'pass'], ['payments', 'legal']]) { await page.goto(site.front + '/admin/' + from); await page.waitForTimeout(700);
+        if (!await page.locator(`.adm-pg a[href="/admin/${to}"]`).count()) see.push(`${from} → ${to}`); }
+      check(!see.length, 'Shop, Payments, Superfan pass and Superfans each point to their other half', see.join('; '));
+      // a feature switched off takes its page along
+      await site.api('POST', '/api/admin/settings', { mod_promo: 'off', mod_qr: 'off' });
+      await page.goto(site.front + '/admin/pool'); await page.waitForTimeout(700);
+      const off = await page.evaluate(() => [location.pathname, [...document.querySelectorAll('.adm-item')].map(a => a.getAttribute('href')).filter(x => /promo|qr/.test(x)).join()]);
+      check(off[0] === '/admin/overview' && off[1] === '', 'with the promo pool and QR switched off, their pages are gone and their addresses show the Overview', off.join(' '));
+      await site.api('POST', '/api/admin/settings', { mod_promo: 'on', mod_qr: 'on' });
+      check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, 'no errors in the page', errs.slice(0, 3).join(' | '));
+      await ctx.close();
+
+      // a phone: the list first, then a page with a way back
+      const ph = await open('phone', 'light', '/admin');
+      const list = await ph.page.evaluate(() => ({ nav: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', pg: getComputedStyle(document.querySelector('.adm-pg')).display !== 'none',
+        rows: [...document.querySelectorAll('.adm-item')].map(a => a.getBoundingClientRect()).map(r => [Math.round(r.height), r.right <= innerWidth]), on: getComputedStyle(document.querySelector('.adm-item.on')).backgroundColor }));
+      check(list.nav && !list.pg && list.rows.length === TABS.length && list.rows.every(r => r[0] >= 44 && r[1]), 'a phone: /admin is the list of pages, each row at least 44 px high', JSON.stringify(list.rows.slice(0, 3)));
+      await shot(ph.page, 'phone-list');
+      await ph.page.locator('.adm-item', { hasText: 'Legal page' }).click(); await ph.page.waitForTimeout(700);
+      const pg = await ph.page.evaluate(() => ({ at: location.pathname, nav: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', back: document.querySelector('.adm-back')?.offsetParent && document.querySelector('.adm-back').textContent, h: document.querySelector('.adm-head h1')?.textContent }));
+      check(pg.at === '/admin/legal' && !pg.nav && /All settings/.test(pg.back || '') && pg.h === 'Legal page', 'a tap opens the page alone, with “All settings” to go back', JSON.stringify(pg));
+      await ph.page.locator('.adm-back').click(); await ph.page.waitForTimeout(700);
+      check(new URL(ph.page.url()).pathname === '/admin' && await ph.page.locator('.adm-nav').isVisible(), '“All settings” goes back to the list');
+      await ph.page.locator('.adm-item', { hasText: 'Overview' }).click(); await ph.page.waitForTimeout(700);
+      check(await ph.page.locator('.ov-card').count() === 6 && await ph.page.locator('.ov').isVisible(), 'a phone: the Overview is a page of the list');
+      await ph.ctx.close();
     }
 
     /* ---------- the set-up lists and empty charts */
     {
       console.log(`\n${engine}: set-up lists and empty states`);
-      const { ctx, page } = await open('laptop', 'light', '/admin/shop');
+      const { ctx, page } = await open('laptop', 'light', '/admin/payments');
       const rows = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), no: l.classList.contains('no'), t: l.innerText })));
-      check(rows.length === 4 && rows.every(r => r.svg), 'Shop: four set-up rows, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
-      check(rows.some(r => r.no && /Test money is not connected to PayPal/.test(r.t) && /PAYPAL_SANDBOX_CLIENT_ID/.test(r.t)), 'Shop: missing sandbox keys say what and how');
-      check(/Workers & Pages → this site → Settings → Variables and Secrets/.test(await page.locator('.checks-w').first().innerText()), 'Shop: where in Cloudflare, said once under the list');
+      check(rows.length === 4 && rows.every(r => r.svg), 'Payments: four set-up rows, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
+      check(rows.some(r => r.no && /Test money is not connected to PayPal/.test(r.t) && /PAYPAL_SANDBOX_CLIENT_ID/.test(r.t)), 'Payments: missing sandbox keys say what and how');
+      check(/Workers & Pages → this site → Settings → Variables and Secrets/.test(await page.locator('.checks-w').first().innerText()), 'Payments: where in Cloudflare, said once under the list');
+      await page.goto(site.front + '/admin/sales'); await page.waitForTimeout(900);
       check(!await page.locator('.sales .chart').count() && /No sales in the last 30 days/.test(await page.locator('.sales').innerText()), 'Sales: no empty chart, a sentence instead');
-      await page.goto(site.front + '/admin/settings'); await page.waitForTimeout(900);
-      const set = await page.locator('main, #app').first().innerText();
-      check(/Email is off/.test(set) && /Phone push is off/.test(set) && /NTFY_TOPIC/.test(set) && !/README/.test(set), 'Settings: notifications say what is on or off and how, no README');
-      check(/No scans yet/.test(set) && !await page.locator('.qr-chart').count(), 'Settings: no empty QR chart');
-      check(/ADMIN_PASSWORD/.test(set), 'Settings: how to change the password');
-      await page.goto(site.front + '/admin/list'); await page.waitForTimeout(700);
-      check(/Sign-ups can’t be confirmed yet/.test(await page.locator('.sec').first().innerText()), 'Mailing list: says sign-ups can’t be confirmed while email is off');
+      const text = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); return page.locator('.adm-pg').innerText(); };
+      let set = await text('/admin/email');
+      check(/Email is off/.test(set) && /Phone push is off/.test(set) && /NTFY_TOPIC/.test(set) && !/README/.test(set), 'Email & alerts: say what is on or off and how, no README');
+      set = await text('/admin/qr');
+      check(/No scans yet/.test(set) && !await page.locator('.qr-chart').count(), 'QR scans: no empty QR chart');
+      check(/ADMIN_PASSWORD/.test(await text('/admin/password')), 'Password: how to change the password');
+      await text('/admin/newsletter');
+      check(/Sign-ups can’t be confirmed yet/.test(await page.locator('.sec').first().innerText()), 'Newsletter: says sign-ups can’t be confirmed while email is off');
       await ctx.close();
     }
 
@@ -142,7 +259,7 @@ try {
     /* ---------- Add music from the editor of an existing release */
     {
       console.log(`\n${engine}: Add music into an existing release`);
-      const { ctx, page, errs } = await open('laptop', 'light', '/admin/library');
+      const { ctx, page, errs } = await open('laptop', 'light', '/admin/releases');
       await page.getByRole('button', { name: 'New release' }).click(); await page.waitForURL(/\/p\//); await page.waitForTimeout(900);
       const slug = new URL(page.url()).pathname.split('/').pop();
       const empty = await page.locator('.tracks').innerText();

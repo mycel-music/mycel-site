@@ -69,7 +69,7 @@ in every change.
   seed it with `npx wrangler d1 execute DB --local --persist-to
   .wrangler/test -c wrangler.example.jsonc`. The live site can be tested with local files by serving
   `public/static/*` in place of the live ones.
-- After a change to what a page shows, scan every page (admin tabs too, signed in and out) for text nodes that read
+- After a change to what a page shows, scan every page (admin pages too, signed in and out) for text nodes that read
   `false`, `null`, `undefined` or `NaN`.
 - **Before every change to the upload engine** (`static/upload*.js`, `static/vendor/`, the `/api/admin/upload/` routes), run
   `node tools/upload_test/pcm.mjs` and `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/run.mjs`. The
@@ -83,10 +83,23 @@ in every change.
 - **Dates that people type** go through `dateField()` (`app.js`): it keeps `2025`, `2025-12` or `2025-12-01`, writes what it
   understood into the field, and asks when a date could be two days. Never save such a field as it was typed: the lists sort
   by it. After a change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/dates.mjs`.
-- **After a change to an admin page** (the tabs, the editor of a release or playlist, Add music from that editor), run
+- **After a change to an admin page** (the sidebar, a page, the editor of a release or playlist, Add music from that editor), run
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/admin.mjs`: an empty local site in WebKit and Chromium, every
-  tab at both sizes, light and dark, and the forms that were reworked (Merch, Live, the editor, the set-up lists).
-- **After a change to the storage meter or its cost** (`r2…`, `r2Shares()` for the sizes in Library and Settings, and `storageSection()` in `app.js`, the `.r2-` styles,
+  page at both sizes, light and dark, the sidebar (search, old addresses, the list on a phone), and the forms that were
+  reworked (Merch, Live, the editor, the set-up lists).
+- **Admin pages are listed once, in `ADM_GROUPS`** (`app.js`): group, address, name, one line about it, who sees it, and
+  extra words the search finds. A new page goes there and into `TABS` in `admin.mjs`. An address that is renamed goes into
+  `ADM_OLD`, so old links and bookmarks keep working. To point from one page to another, use `admSee()`.
+- **The page's look** (presets, accents, own colours, background, type, order of the home sections) is all in
+  `public/static/look.js`. The worker and the editor both import that one file, so what the editor shows is what the
+  worker writes into the page's `<head>`. The first preset, Original, with nothing changed writes nothing: the page is
+  then exactly `style.css`. Colours that people choose never reach the page unchecked: text needs 4.5 : 1 and the accent
+  3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookEditor()`), the `.look-` styles
+  or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist
+  saves (`look_themes`) and their last own mix (`look_custom`) go to the owner's browser only (`OWNER_SETTINGS` in the worker). No artist's own
+  look belongs in the presets.
+- **Two sessions testing at once** need different ports: `TEST_PORT=<number>` (the tests use that one and the next).
+- **After a change to the storage meter or its cost** (`r2…`, `r2Shares()` for the sizes in Releases & playlists and Storage, and `storageSection()` in `app.js`, the `.r2-` styles,
   `storage_bytes`), run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs`. What Cloudflare gives
   for free and what it charges are only in `R2_FREE_GB` and `R2_USD_PER_GB`, with the date of the last check. When they
   change, work out the test's expected values again by hand.
