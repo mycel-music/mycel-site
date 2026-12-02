@@ -90,6 +90,11 @@ in every change.
   `storage_bytes`), run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs`. What Cloudflare gives
   for free and what it charges are only in `R2_FREE_GB` and `R2_USD_PER_GB`, with the date of the last check. When they
   change, work out the test's expected values again by hand.
+- **Tags at download** (`tagEntries()`, `serveTagged()` and the zips in `worker/index.js`): the worker puts fresh tags in
+  front of the stored audio and never reads the audio itself (10 ms of CPU). After a change there, or to how files are
+  registered, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/tags.mjs`: browser uploads and files from
+  `mycel.py`, every tag read back with ffprobe, the audio byte for byte, range requests, every zip through Python's
+  `zipfile.testzip()`, a title edit, files from before the tags existed, and the tagged FLAC decoded in WebKit and Chromium.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
   always go with `static/vendor/`: never send those files without them. After a change to any of them, run
   `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;
