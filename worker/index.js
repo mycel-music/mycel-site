@@ -1165,17 +1165,19 @@ async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt
     return o && [n, new Uint8Array(await o.arrayBuffer())];
   }))).filter(Boolean));
   const crcs = wantCrc ? await coverCrcs(c, covers) : new Map();
-  return list.map((x, i) => {
+  const out = list.map((x, i) => {
     const { t, fmt } = x, p = parts[i], key = `audio/${t.id}.${fmt}`, stored = t[fmt + '_size'];
     const name = coverOf(x), cover = covers.get(name) || null, f = tagFields(t, albums.get(t.id), s, home);
     const id3 = withId3 && (cover ? [id3Head(f, cover), cover] : [id3Head(f, null)]);
     if (!p || (wantCrc && p.acrc == null)) return { key, from: 0, head: [], size: stored, crc: t[fmt + '_crc'] >>> 0, id3, tag: 'stored' };
     const pre = fmt === 'mp3' ? id3Head(f, cover) : flacHead(f, p.info, cover), head = cover ? [pre, cover] : [pre];
-    const hlen = pre.length + (cover ? cover.length : 0), alen = stored - p.at;
-    const e = { key, from: p.at, head, size: hlen + alen, tag: `${crc32(pre).toString(16)}-${cover ? name : ''}`, id3 };
-    if (wantCrc) e.crc = crcJoin(cover ? crcJoin(crc32(pre), crcs.get(name), cover.length) : crc32(pre), p.acrc >>> 0, alen);
+    const hlen = pre.length + (cover ? cover.length : 0), alen = stored - p.at, pcrc = crc32(pre);
+    const e = { key, from: p.at, head, size: hlen + alen, tag: `${pcrc.toString(16)}-${cover ? name : ''}`, id3 };
+    if (wantCrc) e.crc = crcJoin(cover ? crcJoin(pcrc, crcs.get(name), cover.length) : pcrc, p.acrc >>> 0, alen);
     return e;
   });
+  out.covers = covers; out.crcs = crcs;   // the zip's cover.jpg is usually one of them: no second read
+  return out;
 }
 
 /* One file with fresh tags, with range requests (resume) mapped onto tags + stored audio. ?as=retag gives the stored file
@@ -1253,13 +1255,15 @@ async function dlZip(c) {
   const tagged = await tagEntries(c, list, p, true);
   const entries = list.map(({ t, fmt: f }, i) => ({ ...tagged[i], name: safeName(`${String(i + 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) + '.' + f }));
   logDownload(c, '*', p, via, fmt);
-  return zipResponse(c, entries, p.cover, safeName(`${artist} - ${p.title}`) + '.zip');
+  return zipResponse(c, entries, p.cover, safeName(`${artist} - ${p.title}`) + '.zip', tagged);
 }
 
-async function zipResponse(c, entries, cover, filename) {
+async function zipResponse(c, entries, cover, filename, known) {
   if (cover) {
-    const obj = await c.env.BUCKET.get(`covers/${cover}.jpg`);
-    if (obj) { const bytes = new Uint8Array(await obj.arrayBuffer()); entries.push({ name: 'cover.jpg', bytes, size: bytes.length, crc: (await coverCrcs(c, new Map([[cover, bytes]]))).get(cover) }); }
+    let bytes = known?.covers.get(cover), crc = known?.crcs.get(cover);
+    if (!bytes) { const obj = await c.env.BUCKET.get(`covers/${cover}.jpg`); bytes = obj && new Uint8Array(await obj.arrayBuffer()); }
+    if (bytes && crc == null) crc = (await coverCrcs(c, new Map([[cover, bytes]]))).get(cover);
+    if (bytes) entries.push({ name: 'cover.jpg', bytes, size: bytes.length, crc });
   }
   let offset = 0;
   const central = [];
@@ -1285,18 +1289,23 @@ async function zipResponse(c, entries, cover, filename) {
   const total = offset + cdSize + 22;
   if (total > 0xffffffff) throw new Err(400, 'This release is over 4 GB — please download the tracks one by one.');
   const { readable, writable } = new FixedLengthStream(total);
-  const put = async bytes => { const w = writable.getWriter(); await w.write(bytes); w.releaseLock(); };
+  /* CPU per file counts on the free plan, not bytes: per file one writer for the bytes before the audio (written one after
+     the other, only the last one waited for), then R2's stream piped straight through; the end of the zip in one write */
+  const put = async parts => {
+    const w = writable.getWriter();
+    for (let i = 0; i < parts.length - 1; i++) w.write(parts[i]).catch(() => {});
+    await w.write(parts[parts.length - 1]);
+    w.releaseLock();
+  };
   c.ex.waitUntil((async () => {
     for (const e of entries) {
-      await put(e.header);
-      if (e.bytes) { await put(e.bytes); continue; }
-      for (const b of e.head || []) await put(b);
+      await put(e.bytes ? [e.header, e.bytes] : [e.header, ...(e.head || [])]);
+      if (e.bytes) continue;
       const o = await c.env.BUCKET.get(e.key, e.from ? { range: { offset: e.from } } : {});
       if (!o) throw new Error('stored file missing');
       await o.body.pipeTo(writable, { preventClose: true });
     }
-    for (const b of central) await put(b);
-    const w = writable.getWriter(); await w.write(end); await w.close();
+    const w = writable.getWriter(); await w.write(cat([...central, end])); await w.close();
   })().catch(err => writable.abort(err).catch(() => {})));
   return new Response(readable, { headers: { 'content-type': 'application/zip', 'cache-control': 'no-store',
     'content-disposition': disposition(filename) } });
@@ -1660,7 +1669,7 @@ async function dlOrderZip(c, token) {
   }
   const tagged = await tagEntries(c, list, p, true), entries = list.map((x, i) => ({ ...tagged[i], name: x.name }));
   await countDl(c, o, 'zip:' + fmt);
-  return zipResponse(c, entries, p.cover, safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${fmt === 'flac' ? ' (FLAC + MP3)' : ' (MP3)'}`) + '.zip');
+  return zipResponse(c, entries, p.cover, safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${fmt === 'flac' ? ' (FLAC + MP3)' : ' (MP3)'}`) + '.zip', tagged);
 }
 
 async function admShop(c) {
