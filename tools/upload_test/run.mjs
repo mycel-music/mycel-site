@@ -101,7 +101,7 @@ async function checkFiles(site, src, r, row) {
 }
 
 /* the two files' sizes and checksums can't match: mycel.py uses another encoder and writes tags into them */
-const OWN = new Set(['id', 'created', 'updated', 'audio_at', 'cover', 'flac_size', 'flac_crc', 'mp3_size', 'mp3_crc']);
+const OWN = new Set(['id', 'created', 'updated', 'audio_at', 'cover', 'flac_size', 'flac_crc', 'mp3_size', 'mp3_crc', 'mp3_at', 'mp3_acrc', 'flac_at', 'flac_acrc', 'flac_info']);   // the last five: where the audio starts (A5), so they differ too
 function compare(tool, mine) {
   const diff = Object.keys(tool).filter(k => !OWN.has(k) && k !== 'peaks' && tool[k] !== mine[k]).map(k => `${k}: ${JSON.stringify(tool[k])} (mycel.py), ${JSON.stringify(mine[k])} (browser)`);
   if (!tool.cover !== !mine.cover) diff.push('only one has a cover');
