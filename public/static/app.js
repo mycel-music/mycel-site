@@ -651,7 +651,8 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('a[href^="/dl/"]');
   if (!a || e.defaultPrevented) return;
   const u = new URL(a.href), fmt = u.searchParams.get('fmt');
-  if (/\/zip$/.test(u.pathname) || !['wav', 'aiff'].includes(fmt)) return toast('Starting download…');  // the browser downloads it directly
+  if (/\/zip$/.test(u.pathname)) { e.preventDefault(); return zipInPage(u); }
+  if (!['wav', 'aiff'].includes(fmt)) return toast('Starting download…');  // the browser downloads it directly
   e.preventDefault();
   const t = [...(S.pl?.tracks || []), ...(S.order?.tracks || [])].find(x => x.id === u.pathname.split('/').pop());
   try { await convertDownload(u, t, fmt); } catch (er) { toast(er.message || 'Could not make the file — try FLAC'); }
@@ -687,22 +688,76 @@ function saveBlob(blob, file, title) {
   document.body.append(a); a.click(); a.remove();
   toast('Saved');
 }
-/* A zip of files made in the browser, stored without compression (sticker files, already compressed) */
+/* A release or order as one zip, made here from its single downloads, which get fresh tags each (the site's CPU then stays
+   per file; zipList() in the worker). Asks first what is in it (counts nothing); too big for this device, or a site from
+   before: the site's own zip, as before. Then the site counts the download once and gives each file's address with a pass,
+   so the files are not counted again. The zip is a Blob of the downloaded files (not copied again); a phone keeps it in
+   memory, so it gets less. */
+const ZIP_PAGE_MAX = IOS || /Android/.test(navigator.userAgent) ? 600e6 : 2e9, ZIP_AT_ONCE = 3;
+let zipBusy = false;
+async function zipInPage(u) {
+  if (zipBusy) return toast('The zip is still being made…');
+  const bySite = () => { toast('Starting download…'); location.href = u.href; };
+  const ask = async step => {
+    const v = new URL(u); v.searchParams.set('list', step);
+    const r = await fetch(v);
+    if (!/json/.test(r.headers.get('content-type') || '')) { r.body?.cancel(); if (r.ok) return null; throw new Error('Download failed'); }   // a site from before sends its zip
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Download failed');
+    return j;
+  };
+  let plan;
+  try { plan = await ask(1); } catch (er) { return toast(er.message); }
+  if (!plan?.files?.length || plan.files.reduce((n, f) => n + f.size, 0) > ZIP_PAGE_MAX) return bySite();
+  zipBusy = true;
+  try {
+    plan = await ask(2);
+    const n = plan.files.length, files = new Array(n);
+    let done = 0, next = 0;
+    toast(`Making the zip… 0 of ${n}`);
+    const one = async (url, tries = 3) => {
+      for (let i = 1; ; i++) {
+        try {
+          const r = await fetch(url);
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Download failed');
+          return new Uint8Array(await r.arrayBuffer());
+        } catch (er) { if (i >= tries) throw er; await new Promise(ok => setTimeout(ok, 1500 * i)); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(ZIP_AT_ONCE, n) }, async () => {
+      while (next < n) {
+        const i = next++, f = plan.files[i], b = await one(f.url);
+        files[i] = { name: f.name, crc: crc32(b), size: b.length, data: new Blob([b]) };
+        toast(`Making the zip… ${++done} of ${n}`);
+      }
+    }));
+    if (plan.cover) { const r = await fetch(plan.cover); if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); files.push({ name: 'cover.jpg', bytes: b }); } }
+    saveBlob(zipBlob(files), plan.file, 'Zip ready');
+  } catch (er) {
+    toast(`The zip stopped: ${er.message || 'download failed'}`, { label: 'Try the site’s zip', run: bySite });
+  } finally { zipBusy = false; }
+}
+
+/* A zip of files made in the browser, stored without compression (audio and pictures are already compressed) */
 let CRC_T;
-function zipBlob(files) {   // [{ name, bytes: Uint8Array }]
-  CRC_T ||= Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-  const crc = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function crc32(b) {
+  CRC_T ||= Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  let c = 0xffffffff;
+  for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function zipBlob(files) {   // [{ name, bytes: Uint8Array }] or [{ name, data: Blob, crc, size }]
   const te = new TextEncoder(), parts = [], central = [];
   let off = 0;
   for (const f of files) {
-    const name = te.encode(f.name), cs = crc(f.bytes), n = f.bytes.length;
+    const name = te.encode(f.name), cs = f.crc ?? crc32(f.bytes), n = f.size ?? f.bytes.length;
     const lh = new Uint8Array(30 + name.length), lv = new DataView(lh.buffer);
     lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(12, 0x21, true);
     lv.setUint32(14, cs, true); lv.setUint32(18, n, true); lv.setUint32(22, n, true); lv.setUint16(26, name.length, true); lh.set(name, 30);
     const cd = new Uint8Array(46 + name.length), cv = new DataView(cd.buffer);
     cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(14, 0x21, true);
     cv.setUint32(16, cs, true); cv.setUint32(20, n, true); cv.setUint32(24, n, true); cv.setUint16(28, name.length, true); cv.setUint32(42, off, true); cd.set(name, 46);
-    parts.push(lh, f.bytes); central.push(cd); off += lh.length + n;
+    parts.push(lh, f.data || f.bytes); central.push(cd); off += lh.length + n;
   }
   const size = central.reduce((a, b) => a + b.length, 0), end = new Uint8Array(22), ev = new DataView(end.buffer);
   ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true); ev.setUint32(12, size, true); ev.setUint32(16, off, true);
