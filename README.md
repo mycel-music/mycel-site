@@ -19,13 +19,14 @@ Rules for changing the code are in [CONTRIBUTING.md](CONTRIBUTING.md).
 |---|---|---|
 | Site + API | **Cloudflare Worker** (`worker/index.js`) | pages, player, access gate, private links, team, shop, superfan pass, stats, admin |
 | Data | **Cloudflare D1** (SQLite) | releases, tracks, links, team, roles, orders, listens, chat, settings |
-| Audio, covers, brand | **Cloudflare R2** | one FLAC + one MP3 320 per track, covers, the artist's icons (`brand/`) |
+| Audio, covers, brand | **Cloudflare R2** | one FLAC + one MP3 320 per track (and the uploaded WAV or AIFF with *Keep my originals*), covers, the artist's icons (`brand/`) |
 | Page files | `public/static/`, `templates/` | the single-page app; `public/` also holds the neutral icons used until the artist uploads theirs |
 | Adding music | **the artist's laptop** (`tools/mycel.py`) | reads synced folders, converts with ffmpeg, uploads |
 | Config | `wrangler.jsonc` | this site's Worker name, database, bucket, domain and a few vars |
 
-**WAV and AIFF downloads are made in the visitor's browser from the FLAC.** The site never converts audio itself, so
-it stays inside the free plan's 10 ms of CPU per request. R2 charges nothing for streams or downloads; 10 GB (about 150
+**WAV and AIFF downloads are made in the visitor's browser from the FLAC**, unless the artist chose *Keep my originals*
+(Admin → Storage): then their own WAV or AIFF goes out as it was uploaded, with fresh tags. The site never converts audio
+itself, so it stays inside the free plan's 10 ms of CPU per request. R2 charges nothing for streams or downloads; 10 GB (about 150
 tracks of 7 minutes) is free.
 
 ## What belongs to the artist, and where it lives

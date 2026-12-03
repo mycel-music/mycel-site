@@ -652,9 +652,10 @@ document.addEventListener('click', async e => {
   if (!a || e.defaultPrevented) return;
   const u = new URL(a.href), fmt = u.searchParams.get('fmt');
   if (/\/zip$/.test(u.pathname)) { e.preventDefault(); return zipInPage(u); }
-  if (!['wav', 'aiff'].includes(fmt)) return toast('Starting download…');  // the browser downloads it directly
-  e.preventDefault();
   const t = [...(S.pl?.tracks || []), ...(S.order?.tracks || [])].find(x => x.id === u.pathname.split('/').pop());
+  // the browser downloads it directly: FLAC, MP3, and a WAV or AIFF the artist kept as the original (with fresh tags from the site)
+  if (!['wav', 'aiff'].includes(fmt) || t?.orig === fmt) return toast('Starting download…');
+  e.preventDefault();
   try { await convertDownload(u, t, fmt); } catch (er) { toast(er.message || 'Could not make the file — try FLAC'); }
 });
 
@@ -1512,7 +1513,17 @@ const devId = () => { let d = store.get('dev', ''); if (!d) { d = Array.from(cry
 const curFmt = () => store.get('fmt', 'flac');
 function dlUrl(p, t) { const q = qsOf(p.slug), f = curFmt(); q.set('p', p.slug); q.set('fmt', t ? (t.formats.includes(f) ? f : 'mp3') : (f === 'mp3' ? 'mp3' : 'flac')); return (t ? '/dl/' + t.id : '/dl/zip') + '?' + q; }
 const FMT = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3 320' };
-const isOrig = (t, f) => ({ aif: 'aiff', wave: 'wav' }[t.ext] || t.ext) === f;
+/* the format the artist uploaded, sent as that file: a kept original (A8), or an uploaded FLAC or MP3 */
+const isOrig = (t, f) => (t.orig ? t.orig === f : ['flac', 'mp3'].includes(t.ext) && t.ext === f);
+/* the release as a zip of originals: only when every track with lossless audio has its original in the same format → 'wav', 'aiff' or null */
+const origZip = tracks => { const ll = tracks.filter(t => t.formats.includes('flac')), o = ll[0]?.orig; return o && ll.every(t => t.orig === o) ? o : null; };
+/* what the WAV or AIFF of these tracks is: the artist's own files, made here from the FLAC, or some of each */
+function pcmNote(tracks, f) {
+  const ll = tracks.filter(t => t.formats.includes('flac')), n = ll.filter(t => t.orig === f).length;
+  return !['wav', 'aiff'].includes(f) ? '' : n && n === ll.length ? `${FMT[f]} comes as the original file, straight from the site.`
+    : n ? `${FMT[f]} comes as the original file where there is one, else it is made in your browser from the FLAC — the same audio, bit for bit.`
+    : `${FMT[f]} is made in your browser from the FLAC — the same audio, bit for bit.`;
+}
 
 /* a replaced track is flagged for three weeks, so listeners see what changed (not on the first upload) */
 const isNew = t => t.audio_at && t.audio_at - (t.created || t.audio_at) > 3600 && Date.now() / 1000 - t.audio_at < 21 * 86400;
@@ -2649,21 +2660,22 @@ function gate(p) {
   const me = store.get('me', {});
   const unlock = g => { const gs = store.get('grants', {}); gs[p.slug] = g; store.set('grants', gs); toast('Downloads unlocked'); route(); };
 
-  /* Two separate things: the whole release as one zip (FLAC or MP3 only — WAV/AIFF are made in the browser, one track
-     at a time), and the format the ↓ next to each track gives. */
+  /* Two separate things: the whole release as one zip (FLAC or MP3, and WAV or AIFF when every track has its original —
+     else WAV/AIFF are made in the browser, one track at a time), and the format the ↓ next to each track gives. */
   function downloads() {
-    const all = [...new Set(p.tracks.flatMap(t => t.formats))], lossless = all.includes('flac');
+    const all = [...new Set(p.tracks.flatMap(t => t.formats))], lossless = all.includes('flac'), oz = lossless && origZip(p.tracks);
     const zipUrl = f => { const q = qsOf(p.slug); q.set('p', p.slug); q.set('fmt', f); return '/dl/zip?' + q; };
     const sel = select({ 'aria-label': 'Format for single tracks', value: all.includes(curFmt()) ? curFmt() : 'mp3', onchange: () => { store.set('fmt', sel.value); note(); } },
       ['flac', 'wav', 'aiff', 'mp3'].filter(f => all.includes(f)).map(f => [f, FMT[f]]));
     store.set('fmt', sel.value);
     const hint = h('p.msg.dl-note');
-    const note = () => { hint.textContent = ['wav', 'aiff'].includes(sel.value) ? `${FMT[sel.value]} is made in your browser from the FLAC — the same audio, bit for bit.` : ''; hint.hidden = !hint.textContent; };
+    const note = () => { hint.textContent = pcmNote(p.tracks, sel.value); hint.hidden = !hint.textContent; };
     note();
     return h('div.panel.dl-panel', h('h4', 'Download'),
       h('h5', 'Whole release'),
-      h('div.inline', lossless && h('a.btn.solid', { href: zipUrl('flac') }, 'FLAC .zip'), h('a.btn' + (lossless ? '' : '.solid'), { href: zipUrl('mp3') }, 'MP3 .zip')),
-      h('p.msg', lossless ? 'The whole release comes as FLAC or MP3 only. For WAV or AIFF, download the tracks one by one below.' : 'All tracks as MP3 320 in one zip.'),
+      h('div.inline', oz && h('a.btn.solid', { href: zipUrl(oz) }, `${FMT[oz]} .zip`), lossless && h('a.btn' + (oz ? '' : '.solid'), { href: zipUrl('flac') }, 'FLAC .zip'), h('a.btn' + (lossless ? '' : '.solid'), { href: zipUrl('mp3') }, 'MP3 .zip')),
+      h('p.msg', oz ? `The ${FMT[oz]} .zip holds the artist’s original files. For ${oz === 'wav' ? 'AIFF' : 'WAV'}, download the tracks one by one below.`
+        : lossless ? 'The whole release comes as FLAC or MP3 only. For WAV or AIFF, download the tracks one by one below.' : 'All tracks as MP3 320 in one zip.'),
       h('h5', 'Single tracks'),
       lossless ? h('div.inline', h('span', 'Use ', I('down'), ' next to a track to get it as'), sel) : h('p.msg', 'Use ', I('down'), ' next to a track to get its MP3.'),
       hint);
@@ -2965,14 +2977,16 @@ async function viewOrder(token) {
   const lossless = d.tier === 'lossless';
   const fmts = lossless ? ['flac', 'wav', 'aiff', 'mp3'].filter(f => d.tracks.some(t => t.formats.includes(f))) : ['mp3'];
   let fmt = fmts.includes(curFmt()) ? curFmt() : fmts[0];
-  const list = h('div.list.order-tracks'), zip = h('a.btn.solid'), hint = h('p.msg');
+  const list = h('div.list.order-tracks'), zip = h('a.btn.solid'), hint = h('p.msg'), zipNote = h('p.msg');
   const sel = select({ 'aria-label': 'Format', onchange: () => { fmt = sel.value; store.set('fmt', fmt); draw(); } }, fmts.map(f => [f, FMT[f]]));
   sel.value = fmt;
+  const oz = lossless && origZip(d.tracks);
   const draw = () => {
-    const z = fmt === 'mp3' || !lossless ? 'mp3' : 'flac';
+    const z = fmt === 'mp3' || !lossless ? 'mp3' : fmt === oz ? oz : 'flac';
     zip.href = `/dl/order/${token}/zip?fmt=${z}`;
-    zip.textContent = z === 'flac' ? 'Download all — FLAC + MP3 + cover (.zip)' : 'Download all — MP3 + cover (.zip)';
-    hint.textContent = ['wav', 'aiff'].includes(fmt) ? `${FMT[fmt]} is made in your browser from the FLAC — the same audio, bit for bit.` : ''; hint.hidden = !hint.textContent;
+    zip.textContent = z === 'mp3' ? 'Download all — MP3 + cover (.zip)' : `Download all — ${FMT[z]} + MP3 + cover (.zip)`;
+    zipNote.textContent = oz ? `The zip follows the format chosen below: ${FMT[oz]} (the artist’s original files) or FLAC, each with the MP3s and the cover.` : 'The zip comes as FLAC + MP3 + cover only. For WAV or AIFF, download the tracks one by one below.';
+    hint.textContent = pcmNote(d.tracks, fmt); hint.hidden = !hint.textContent;
     list.replaceChildren(...d.tracks.map(t => { const f = t.formats.includes(fmt) ? fmt : 'mp3';
       return h('div', h('span.g', h('b', t.title), h('small', [t.artist, fmtTime(t.duration)].filter(Boolean).join(' · '))),
         h('a.btn.sm', { href: `/dl/order/${token}/t/${t.id}?fmt=${f}` }, FMT[f])); }));
@@ -2982,7 +2996,7 @@ async function viewOrder(token) {
   app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', 'Thank you'),
     h('p', h('b', d.title), ` — ${lossless ? 'lossless + MP3' : 'MP3 320'} · ${eur(d.cents)}`),
     h('h5', 'Whole release'), h('div.inline', zip),
-    lossless && h('p.msg', 'The zip comes as FLAC + MP3 + cover only. For WAV or AIFF, download the tracks one by one below.'),
+    lossless && zipNote,
     h('h5', 'Single tracks'), lossless && h('div.inline', h('span', 'Get each track as'), sel), hint, list,
     h('p.msg', `This page is your download: keep the link. It works until ${fmtDate(until)}, up to ${d.max} downloads per file and format.`, d.email ? ` A receipt with this link went to ${d.email}.` : ''),
     help, d.playlist?.slug && (store.set('owned', { ...store.get('owned', {}), [d.playlist.slug]: token }), h('p', h('a', { href: '/p/' + d.playlist.slug }, '← Back to the release'), ' · ', h('a', { href: '/p/' + d.playlist.slug + '#supporters' }, 'Add yourself to its supporters'))))));
@@ -3441,6 +3455,14 @@ function r2Meter(...notes) {
 }
 /* the grey line under a title in a list, as columns: in a .list.cols each part sits under the same part of the other rows */
 const metaCols = parts => h('small.cols-m', parts.filter(Boolean).map((x, i) => h('span', i ? '· ' + x : x)));
+/* Keep my originals (keep_originals): taken at once, saved in the order chosen, so a quick change back is never lost */
+function saveKeep(v) {
+  const st = S.site.settings, was = st.keep_originals;
+  if (was === v) return S.keepSave || Promise.resolve();
+  st.keep_originals = v;
+  return S.keepSave = (S.keepSave || Promise.resolve()).catch(() => {}).then(() => api('admin/settings', { keep_originals: v }))
+    .catch(e => { if (st.keep_originals === v) st.keep_originals = was; throw e; });
+}
 function storageSection(d) {   // Admin → Settings → Storage
   const used = d.storage_bytes || 0, over = r2Over(used), { by, nowhere } = r2Shares(d.tracks, S.site.playlists);
   const rows = [...S.site.playlists.filter(p => by.get(p.slug)?.n).map(p => ({ p, ...by.get(p.slug) })), nowhere.n && { p: null, ...nowhere }].filter(Boolean)
@@ -3450,12 +3472,20 @@ function storageSection(d) {   // Admin → Settings → Storage
       : h('div.g', h('b', 'Not in any release or playlist'), metaCols([nn(n)])), h('span.r2-t', h('b', r2GB(size))));
   const list = h('div.list.cols.cols-r2', rows.slice(0, 10).map(row)), more = rows.length > 10 && h('button.btn.sm', { type: 'button', onclick: () => { list.append(...rows.slice(10).map(row)); more.hidden = true; } }, `Show all ${rows.length}`);
   const meter = r2Meter(h('p.r2-cost', over ? `That is ${over}` : `The music counted here is within Cloudflare’s free ${R2_FREE_GB} GB.`),
-    h('p.msg', 'Not counted yet: originals you kept, pictures, and anything else in your Cloudflare account. The real use and cost can be higher.'));
+    h('p.msg', 'Not counted: pictures, and anything else in your Cloudflare account. The real use and cost can be higher.'));
   meter.set(used, [used]);
-  return section('Storage', { about: `The FLAC and MP3 of every track. Cloudflare stores ${R2_FREE_GB} GB for free, then it costs about $${R2_USD_PER_GB} per GB a month (checked ${R2_CHECKED}).` },
+  /* what an upload keeps of a WAV or AIFF: the same switch as in the upload popup (keep_originals, one setting for both) */
+  const keepCard = (v, title, text) => upCard('st-keep', v, S.site.settings.keep_originals === 'on' ? 'on' : 'off', title, text, null, x =>
+    saveKeep(x).then(() => toast('Saved'), e => { toast(`Not saved: ${e.message}`); route(); }));
+  const kept = d.tracks.filter(t => t.orig_size > 0);
+  return section('Storage', { about: `The FLAC and MP3 of every track, and the originals you kept. Cloudflare stores ${R2_FREE_GB} GB for free, then it costs about $${R2_USD_PER_GB} per GB a month (checked ${R2_CHECKED}).` },
     h('div.measure-m', meter),
+    subSection('What an upload keeps', h('div.up-opts', { role: 'radiogroup', 'aria-label': 'What an upload keeps' },
+        keepCard('off', 'Compact', 'FLAC + MP3 320. FLAC is lossless: nothing you can hear or measure is lost. WAV and AIFF downloads are made in the listener’s browser from it.'),
+        keepCard('on', 'Keep my originals', 'Your WAV or AIFF files exactly as they are, plus FLAC + MP3 320. Listeners get your own files and WAV or AIFF zips. Takes about 2.2 times the space.')),
+      h('p.msg', 'For WAV and AIFF uploads from now on; the upload popup shows it too and can change it. ' + (kept.length ? `${kept.length === 1 ? 'One track has its' : `${kept.length} tracks have their`} original stored, ${r2GB(kept.reduce((n, t) => n + t.orig_size, 0))}.` : 'No originals stored yet.'))),
     subSection('Where your storage goes', rows.length ? [list, more] : h('p.empty', 'No music yet.'),
-      rows.length > 0 && h('p.msg', 'FLAC and MP3 only. Each track is counted once: on the first release it came out on, or else on a playlist it is in. Together they make the total above. A playlist whose tracks are all in releases takes no extra storage.')));
+      rows.length > 0 && h('p.msg', 'FLAC, MP3 and kept originals. Each track is counted once: on the first release it came out on, or else on a playlist it is in. Together they make the total above. A playlist whose tracks are all in releases takes no extra storage.')));
 }
 
 /* Admin: the sidebar, like System Settings on a Mac; on a phone a list like Settings on an iPhone. Groups and pages are in
@@ -4513,7 +4543,8 @@ function upAccess(U) {   // only once every file is there: nobody is shown half 
 }
 const upFresh = U => { if (!U.min && (/^\/admin(\/(overview|releases))?\/?$/.test(location.pathname) || (U.into && location.pathname === '/p/' + U.pl.slug)) && $('#modal').hidden) route(); };   // the library behind the popup shows what is new
 function upKeep(U, keep) {   // counts for files that are not finished: one that is on its way starts again
-  U.keep = keep; store.set('up-keep', keep);
+  U.keep = keep;
+  saveKeep(keep ? 'on' : 'off').catch(e => toast(`Not saved for next time: ${e.message}`));   // one setting with Admin → Storage: the next upload, anywhere, starts the same
   for (const f of U.files) {
     if (!upPcm(f) || !f.job) continue;
     if (f.job.state === 'waiting') { f.keep = keep; f.job.opts.original = keep; }
@@ -4654,7 +4685,7 @@ function upPaneFiles(U) {
   el.list = h('div.up-list', U.files.map((f, i) => upRow(U, f, i)));
   el.sumC = h('span.up-opt-n'); el.sumK = h('span.up-opt-n');
   el.costLine = h('p.r2-cost', { hidden: true });
-  el.meter = r2Meter(el.costLine, h('p.msg', `Cloudflare stores ${R2_FREE_GB} GB for free. The lighter part is this upload. Not counted yet: originals you kept in earlier uploads, pictures, and anything else in your Cloudflare account. The real use and cost can be higher.`));
+  el.meter = r2Meter(el.costLine, h('p.msg', `Cloudflare stores ${R2_FREE_GB} GB for free. The lighter part is this upload. Not counted: pictures, and anything else in your Cloudflare account. The real use and cost can be higher.`));
   el.meter.hidden = true;
   const guess = { mix: 'One long file: this looks like a mix or a live set.', release: n === 1 ? 'One file: this looks like a single.' : `${n} files that belong together: this looks like a release.`, loose: `${n} files with nothing in common: they go into a private playlist.` }[U.kind];
   const keep = (v, title, text, side) => { const c = upCard('up-keep', v, U.keep ? 'yes' : 'no', title, text, null, x => upKeep(U, x === 'yes')); c.querySelector('small').before(side); return c; };
@@ -4978,7 +5009,7 @@ function upOpen(files, into) {
   if (!S.site?.admin) return;
   if (UP && into && UP.pl?.id !== into.id) { if (UP.min) upRestore(); return toast('Another upload is still open. Finish or close it first, then add music here.'); }
   if (UP) { if (UP.min) upRestore(); if (files?.length) upAdd(files); return; }
-  const U = UP = { kind: 'release', chosen: false, guessed: false, files: [], step: files?.length ? 2 : 1, finished: false, min: false, adding: 0, n: 0, gen: 0, keep: !!store.get('up-keep', false),
+  const U = UP = { kind: 'release', chosen: false, guessed: false, files: [], step: files?.length ? 2 : 1, finished: false, min: false, adding: 0, n: 0, gen: 0, keep: S.site.settings.keep_originals === 'on',
     vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', pl: null, cover: null, dateBad: null, el: {}, myc: null, q: null, test: null, used: null, sizes: null, costOk: (x => x === true ? 0 : typeof x === 'number' ? x : null)(store.get('r2-ok', null)), costTenths: 0, costNew: false, costLater: false, asking: false, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0, shown: 0, speed: 0, raf: 0 };
   /* the self-test, before anyone picks a file: this browser must make exactly the right bytes. Both FLAC and
      MP3 must pass (ok), or it can't upload. (A site's own build of LAME counts if it works: ok says so, own doesn't decide.) */
@@ -5001,7 +5032,7 @@ async function upCostAsk(U) {
   if (UP !== U || !U.costNew || (U.costOk != null && U.costTenths < U.costOk + R2_ASK_AGAIN) || U.costLater || U.asking || U.min || !el.stop.hidden || !$('#modal').hidden || DD || $('.up-drop')
     || (el.pop.contains(at) && at.matches('textarea, input:not([type=radio], [type=checkbox])')) || el.pop.querySelector('.dragging')) return;
   U.asking = true; el.pop.inert = true;
-  const ok = await ask({ title: 'More than the free storage', lead: el.costT, body: h('p.msg', `The upload carries on. Originals you kept in earlier uploads are not counted yet. After OK this browser asks again only when the cost has grown by another $${R2_ASK_AGAIN / 1000} a month.`),
+  const ok = await ask({ title: 'More than the free storage', lead: el.costT, body: h('p.msg', `The upload carries on. After OK this browser asks again only when the cost has grown by another $${R2_ASK_AGAIN / 1000} a month.`),
     cancel: 'Ask me later', buttons: [{ label: 'OK, I understand', value: true, solid: true }] });
   el.pop.inert = false;
   if (ok) { U.costOk = U.costTenths; store.set('r2-ok', U.costTenths); } else if (U.asking) U.costLater = true;   // not if it closed by itself, because it fits after all

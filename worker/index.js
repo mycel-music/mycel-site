@@ -36,11 +36,12 @@ const DEFAULTS = { artist: 'Artist', tagline: '', aliases: '', genres: '', credi
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
+  keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
   intro: '', why: 'on', mycel_invite: 'off',   // the text under the tagline (empty = the standard one), the /why page, the Mycel form on it
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
 let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
 const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
-const OWNER_SETTINGS = ['look_custom', 'look_themes'];   // saved with the others, sent to the owner's browser only
+const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals'];   // saved with the others, sent to the owner's browser only
 const COOKIE = 'site_s';   // the session cookie
 const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit'];
 const T_FIELDS = ['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'notes', 'lyrics', 'links', 'stage'];
@@ -254,6 +255,14 @@ const MIGRATIONS = [
     if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE tracks ADD COLUMN ${n} ${t}`)));
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS cover_crc(name TEXT PRIMARY KEY, crc INT)').run();
   },
+  /* 6: Keep my originals (A8): the uploaded WAV or AIFF, stored as it is in originals/<id>.<ext>. Its format, size and CRC-32,
+     and as for the other files: where the part after the container's first 8 bytes starts (8, or -1: goes out as stored),
+     the places of tag chunks it came with (renamed on the way out), and the CRC of that part as it goes out (see origPart()). */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(tracks)').all()).results.map(r => r.name);
+    const add = [['orig_ext', 'TEXT'], ['orig_size', 'INT'], ['orig_crc', 'INT'], ['orig_at', 'INT'], ['orig_acrc', 'INT'], ['orig_old', 'TEXT']].filter(([n]) => !have.includes(n));
+    if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE tracks ADD COLUMN ${n} ${t}`)));
+  },
 ];
 let ready = null;
 function init(env) {
@@ -310,13 +319,17 @@ const teaserOf = p => ({ ...plBrief(p), notes: p.blurb || '', count: 0, playable
   mood: String(p.mood || '').split(',').filter(Boolean), tracklist: p.tracklist || '', teaser: 1, tracks: [], can_download: false });
 
 /* a stored file whose audio start could not be found goes out with the tags it was uploaded with (audioPart) */
-const noTags = t => (t.mp3_size > 0 && t.mp3_at === -1) || (t.flac_size > 0 && t.flac_at === -1);
+const noTags = t => (t.mp3_size > 0 && t.mp3_at === -1) || (t.flac_size > 0 && t.flac_at === -1) || (t.orig_size > 0 && t.orig_at === -1);
+/* the original (Keep my originals, A8): 'wav' or 'aiff' when one is stored and known, else null */
+const origOf = t => (t.orig_size > 0 && ORIG_EXTS.includes(t.orig_ext) ? t.orig_ext : null);
+const ORIG_EXTS = ['wav', 'aiff'];
+const sizeOf = (t, fmt) => (ORIG_EXTS.includes(fmt) ? (origOf(t) === fmt ? t.orig_size : 0) : t[fmt + '_size']) || 0;
 function trackJson(t, admin) {
   const d = { id: t.id, title: t.title, artist: t.artist, remixer: t.remixer, bpm: t.bpm, key: t.key, isrc: t.isrc, year: t.year, genre: t.genre, notes: t.notes,
     lyrics: t.lyrics, duration: t.duration, cover: t.cover, status: t.mp3_size ? 'ready' : 'processing', ext: t.src_ext, lossless: t.lossless,
-    bits: t.bits, rate: t.rate, links: JSON.parse(t.links || '[]'), formats: formatsFor(t), stage: t.stage || null, audio_at: t.audio_at || t.created || null, created: t.created || null };
+    bits: t.bits, rate: t.rate, links: JSON.parse(t.links || '[]'), formats: formatsFor(t), orig: origOf(t), stage: t.stage || null, audio_at: t.audio_at || t.created || null, created: t.created || null };
   if (t.peaks !== undefined) d.peaks = JSON.parse(t.peaks || '[]');
-  if (admin) Object.assign(d, { size: (t.flac_size || 0) + (t.mp3_size || 0), codec: t.codec, name: t.path, plays: t.plays, notag: noTags(t) });
+  if (admin) Object.assign(d, { size: (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), orig_size: t.orig_size || 0, codec: t.codec, name: t.path, plays: t.plays, notag: noTags(t) });
   return d;
 }
 
@@ -1052,14 +1065,82 @@ async function audioPart(c, t, fmt, budget, wantCrc) {
     at, acrc, ...(fmt === 'flac' ? [info] : []), t.id, size, t[fmt + '_crc']).catch(() => {}));
   return at < 0 ? null : { at, acrc, info };
 }
+/* An original WAV or AIFF goes out as it was uploaded, with fresh tags as chunks at its end (origTail()). The size in bytes 4–7
+   changes, so the worker sends 8 new bytes, then the stored file from byte 8, then the tags. Tag chunks the file came with
+   (WAV: LIST/INFO, id3; AIFF: ID3, NAME, AUTH, ANNO, (c)) would be read before the fresh ones, so each goes out renamed to
+   "JUNK", which players skip: its own bytes stay as they are. That needs a file whose container says its own size truly
+   ("RIFF" … "WAVE" or "FORM" … "AIFF"/"AIFC") and whose chunks end where the file ends; anything else (RF64 above 4 GB, a
+   wrong size, more data after the end) goes out as stored: orig_at -1. Found once, saved on the track: orig_old (the places
+   of the old tag chunks) and orig_acrc (the CRC of the file from byte 8 as it goes out, with the renames). */
+const JUNK = enc.encode('JUNK'), OLD_TAGS = { wav: ['id3 ', 'ID3 ', 'LIST:INFO'], aiff: ['ID3 ', 'id3 ', 'NAME', 'AUTH', 'ANNO', '(c) '] };
+async function origPart(c, t, budget) {
+  const ext = origOf(t), size = t.orig_size, key = `originals/${t.id}.${ext}`;
+  if (!ext || t.orig_at === -1) return null;
+  if (t.orig_at != null && t.orig_acrc != null) return { at: t.orig_at, acrc: t.orig_acrc, old: JSON.parse(t.orig_old || '[]') };
+  const read = async (offset, length) => {
+    if (budget.reads-- < 1) return null;
+    const o = await c.env.BUCKET.get(key, { range: { offset, length } });
+    return o ? new Uint8Array(await o.arrayBuffer()) : null;
+  };
+  const head = await read(0, Math.min(HEAD_READ, size));
+  if (!head) return null;
+  const aiff = ext === 'aiff', str = (b, i) => String.fromCharCode(...b.subarray(i, i + 4));
+  const u32 = (b, i) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(i, !aiff);
+  let ok = t.orig_crc != null && head.length >= 12 && (aiff ? str(head, 0) === 'FORM' && ['AIFF', 'AIFC'].includes(str(head, 8)) : str(head, 0) === 'RIFF' && str(head, 8) === 'WAVE') && u32(head, 4) === size - 8;
+  const old = [];
+  let o = 12;
+  for (let i = 0; ok && o + 8 <= size; i++) {   // the chunks, one after the other: a header is 4 letters and a size
+    const b = o + 12 <= head.length ? head.subarray(o, o + 12) : await read(o, Math.min(12, size - o));
+    if (!b || b.length < 8 || i > 200) { ok = false; break; }
+    const id = str(b, 0), n = u32(b, 4), what = id === 'LIST' && b.length >= 12 ? 'LIST:' + str(b, 8) : id;
+    if (OLD_TAGS[ext].includes(what)) old.push(o);
+    o += 8 + n + (n % 2);
+  }
+  ok = ok && (o === size || o === size + 1);   // the last chunk may lack its pad byte
+  let acrc = null;
+  if (ok) {
+    acrc = crcTail(t.orig_crc >>> 0, crc32(head.subarray(0, 8)), size - 8);
+    for (const at of old) {   // CRC-32 is linear: renaming 4 bytes changes it by the CRC of the difference, moved to its place
+      const was = at + 4 <= head.length ? head.subarray(at, at + 4) : await read(at, 4);
+      if (!was) { ok = false; break; }
+      const diff = was.map((x, i) => x ^ JUNK[i]);
+      acrc = (acrc ^ crcMul(crcShift(size - at - 4), (crc32(diff) ^ crc32(new Uint8Array(4))) >>> 0)) >>> 0;
+    }
+  }
+  if (!ok && budget.reads < 0) return null;   // not enough reads in this request: try again another time
+  const at = ok ? 8 : -1, olds = ok && old.length ? JSON.stringify(old) : null;
+  if (!ok) acrc = null;
+  Object.assign(t, { orig_at: at, orig_acrc: acrc, orig_old: olds });
+  c.ex.waitUntil(c.run('UPDATE tracks SET orig_at=?, orig_acrc=?, orig_old=? WHERE id=? AND orig_size=? AND orig_crc=?', at, acrc, olds, t.id, size, t.orig_crc).catch(() => {}));
+  return ok ? { at, acrc, old } : null;
+}
+/* The tags at the end of an original: for a WAV a LIST/INFO chunk (what Windows Explorer shows; UTF-8, as ffmpeg writes it)
+   and an "id3 " chunk (iTunes, Traktor, Rekordbox, Serato), for an AIFF an "ID3 " chunk: the same as a WAV or AIFF made in the
+   browser (tagChunks() in app.js). A pad byte first if the stored file ends on an odd byte. → [bytes before the cover, the
+   cover's place, bytes after it]: the cover's own bytes are not copied */
+function origTail(f, cover, aiff, odd) {
+  const parts = odd ? [new Uint8Array(1)] : [];
+  const chunk = (id, len) => { const hd = new Uint8Array(8), v = new DataView(hd.buffer); hd.set(enc.encode(id)); v.setUint32(4, len, !aiff); return hd; };
+  if (!aiff) {
+    const info = [['INAM', f.title], ['IART', f.artist], ['IPRD', f.album], ['ITRK', f.n ? (f.total ? `${f.n}/${f.total}` : String(f.n)) : ''],
+      ['ICRD', (/^\d{4}/.exec(clean(f.date)) || [''])[0]], ['IGNR', f.genre], ['ICMT', f.comment]].map(([k, v]) => [k, clean(v)]).filter(([, v]) => v)
+      .flatMap(([k, v]) => { const t = enc.encode(v + '\0'); return [chunk(k, t.length), t, ...(t.length % 2 ? [new Uint8Array(1)] : [])]; });
+    if (info.length) { const body = cat([enc.encode('INFO'), ...info]); parts.push(chunk('LIST', body.length), body); }
+  }
+  const id3 = id3Head(f, cover), n = id3.length + (cover ? cover.length : 0);
+  parts.push(chunk(aiff ? 'ID3 ' : 'id3 ', n), id3);
+  return [cat(parts), cover, n % 2 ? new Uint8Array(1) : null];
+}
+
 /* a new file was registered: find its layout now, while nothing else is going on in this request */
 async function prepTrack(c, id) {
   try {
     const t = await c.first('SELECT * FROM tracks WHERE id=?', id), budget = { reads: 8, bytes: 2e6 };
     if (t) for (const fmt of ['mp3', 'flac']) if (t[fmt + '_size']) await audioPart(c, t, fmt, budget, true);
+    if (t && origOf(t)) await origPart(c, t, budget);
   } catch {}
 }
-const FRESH_LAYOUT = { mp3_at: null, mp3_acrc: null, flac_at: null, flac_acrc: null, flac_info: null };
+const FRESH_LAYOUT = { mp3_at: null, mp3_acrc: null, flac_at: null, flac_acrc: null, flac_info: null, orig_at: null, orig_acrc: null, orig_old: null };
 
 /* The album each track is tagged with: the release being downloaded; from a playlist, the release the track first came out
    on (as "Where your storage goes" counts it: the earliest date, without dates the one made first), else the playlist.
@@ -1157,7 +1238,7 @@ async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt
   const s = await c.settings(), home = canonBase(c) + '/';
   const albums = await albumsFor(c, [...new Set(list.map(x => x.t.id))], ctx);
   const budget = { reads: wantCrc ? 8 : 6, bytes: 1e6 };
-  const parts = await Promise.all(list.map(x => audioPart(c, x.t, x.fmt, budget, wantCrc).catch(() => null)));
+  const parts = await Promise.all(list.map(x => (ORIG_EXTS.includes(x.fmt) ? origPart(c, x.t, budget) : audioPart(c, x.t, x.fmt, budget, wantCrc)).catch(() => null)));
   const coverOf = x => { const a = albums.get(x.t.id); return a && a.kind === 'release' ? a.cover || x.t.cover : x.t.cover || a?.cover || ctx?.cover; };
   const names = [...new Set(list.filter((x, i) => withId3 || parts[i] && (!wantCrc || parts[i].acrc != null)).map(coverOf).filter(Boolean))].slice(0, COVER_MAX);
   const covers = new Map((await Promise.all(names.map(async n => {
@@ -1166,13 +1247,33 @@ async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt
   }))).filter(Boolean));
   const crcs = wantCrc ? await coverCrcs(c, covers) : new Map();
   const out = list.map((x, i) => {
-    const { t, fmt } = x, p = parts[i], key = `audio/${t.id}.${fmt}`, stored = t[fmt + '_size'];
+    const { t, fmt } = x, p = parts[i], stored = sizeOf(t, fmt);
     const name = coverOf(x), cover = covers.get(name) || null, f = tagFields(t, albums.get(t.id), s, home);
+    if (ORIG_EXTS.includes(fmt)) {   // the original: 8 new bytes (its size), the stored file from byte 8 with old tag chunks renamed, the tags (origPart())
+      const key = `originals/${t.id}.${fmt}`, crc = t.orig_crc == null ? null : t.orig_crc >>> 0;
+      if (!p) return { key, segs: [{ offset: 0, length: stored }], size: stored, crc, tag: 'stored' };
+      const [t1, cv, t2] = origTail(f, cover, fmt === 'aiff', stored % 2), tail = [t1, cv, t2].filter(Boolean);
+      const tlen = tail.reduce((n, b) => n + b.length, 0), size = stored + tlen, top = cat([enc.encode(fmt === 'wav' ? 'RIFF' : 'FORM'), new Uint8Array(4)]);
+      new DataView(top.buffer).setUint32(4, size - 8, fmt === 'wav');
+      const segs = [top];
+      let at = 8;
+      for (const o of p.old) { if (o > at) segs.push({ offset: at, length: o - at }); segs.push(JUNK); at = o + 4; }
+      segs.push({ offset: at, length: stored - at }, ...tail);
+      const e = { key, segs, size, tag: `o${crc32(t1).toString(16)}${p.old.length ? 'j' + p.old.length : ''}-${cover ? name : ''}` };
+      if (wantCrc) {
+        let tc = crc32(t1);
+        if (cv) tc = crcJoin(tc, crcs.get(name), cv.length);
+        if (t2) tc = crcJoin(tc, crc32(t2), t2.length);
+        e.crc = crcJoin(crcJoin(crc32(top), p.acrc >>> 0, stored - 8), tc, tlen);
+      }
+      return e;
+    }
+    const key = `audio/${t.id}.${fmt}`;
     const id3 = withId3 && (cover ? [id3Head(f, cover), cover] : [id3Head(f, null)]);
-    if (!p || (wantCrc && p.acrc == null)) return { key, from: 0, head: [], size: stored, crc: t[fmt + '_crc'] >>> 0, id3, tag: 'stored' };
+    if (!p || (wantCrc && p.acrc == null)) return { key, segs: [{ offset: 0, length: stored }], size: stored, crc: t[fmt + '_crc'] >>> 0, id3, tag: 'stored' };
     const pre = fmt === 'mp3' ? id3Head(f, cover) : flacHead(f, p.info, cover), head = cover ? [pre, cover] : [pre];
     const hlen = pre.length + (cover ? cover.length : 0), alen = stored - p.at, pcrc = crc32(pre);
-    const e = { key, from: p.at, head, size: hlen + alen, tag: `${pcrc.toString(16)}-${cover ? name : ''}`, id3 };
+    const e = { key, segs: [...head, { offset: p.at, length: alen }], size: hlen + alen, tag: `${pcrc.toString(16)}-${cover ? name : ''}`, id3 };
     if (wantCrc) e.crc = crcJoin(cover ? crcJoin(pcrc, crcs.get(name), cover.length) : pcrc, p.acrc >>> 0, alen);
     return e;
   });
@@ -1184,15 +1285,17 @@ async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt
    as it is (for `mycel.py tag`). ?tags=id3 (with a FLAC, for a WAV or AIFF made in the browser) puts the ID3 block the
    page writes into that file in front of the FLAC; the page takes it off again before it decodes the FLAC. */
 async function serveTagged(c, t, fmt, ctx, name) {
-  const raw = () => serveObject(c, `audio/${t.id}.${fmt}`, { name, cache: 'no-store' });
+  const orig = ORIG_EXTS.includes(fmt), key = orig ? `originals/${t.id}.${fmt}` : `audio/${t.id}.${fmt}`;
+  const raw = () => serveObject(c, key, { name, cache: 'no-store' });
   if (c.q.get('as') === 'retag') return raw();
   const withId3 = fmt === 'flac' && c.q.get('tags') === 'id3';
   const [e] = await tagEntries(c, [{ t, fmt }], ctx, false, withId3);
-  if (withId3) { e.size += e.id3.reduce((n, b) => n + b.length, 0); e.head = [...e.id3, ...e.head]; e.tag = 'id3-' + e.tag; }
-  if (!e.head.length) return raw();
-  const H = e.head.reduce((n, b) => n + b.length, 0), total = e.size;
-  const h = new Headers({ 'content-type': withId3 ? 'application/octet-stream' : fmt === 'flac' ? 'audio/flac' : 'audio/mpeg', 'accept-ranges': 'bytes', 'cache-control': 'no-store',
-    'content-disposition': disposition(name), etag: `"${e.tag}-${(t[fmt + '_crc'] >>> 0).toString(16)}"` });
+  if (withId3) { e.size += e.id3.reduce((n, b) => n + b.length, 0); e.segs = [...e.id3, ...e.segs]; e.tag = 'id3-' + e.tag; }
+  if (e.tag === 'stored') return raw();   // nothing in front: R2's own answer
+  const total = e.size;
+  const type = withId3 ? 'application/octet-stream' : { flac: 'audio/flac', mp3: 'audio/mpeg', wav: 'audio/wav', aiff: 'audio/aiff' }[fmt];
+  const h = new Headers({ 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-store',
+    'content-disposition': disposition(name), etag: `"${e.tag}-${((orig ? t.orig_crc : t[fmt + '_crc']) >>> 0).toString(16)}"` });
   if (c.req.method === 'HEAD') { h.set('content-length', String(total)); return new Response(null, { headers: h }); }
   let start = 0, end = total - 1, status = 200;
   const m = /^bytes=(\d*)-(\d*)$/.exec((c.req.headers.get('range') || '').trim());
@@ -1201,27 +1304,31 @@ async function serveTagged(c, t, fmt, ctx, name) {
     if (start >= total || end < start) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${total}` } });
     status = 206; h.set('content-range', `bytes ${start}-${end}/${total}`);
   }
+  /* the pieces of the asked range, in order: bytes made here, and ranges of the stored file */
   const len = end - start + 1, pieces = [];
-  for (let o = 0, i = 0; i < e.head.length; o += e.head[i++].length) {
-    const b = e.head[i], a = Math.max(start, o), z = Math.min(end + 1, o + b.length);
-    if (z > a) pieces.push(b.subarray(a - o, z - o));
+  for (let o = 0, i = 0; i < e.segs.length && o <= end; i++) {
+    const g = e.segs[i], n = g.length, a = Math.max(start, o), z = Math.min(end + 1, o + n);
+    if (z > a) pieces.push(g instanceof Uint8Array ? g.subarray(a - o, z - o) : { offset: g.offset + a - o, length: z - a });
+    o += n;
   }
   h.set('content-length', String(len));
-  const audio = end >= H ? { offset: e.from + Math.max(start, H) - H, length: end + 1 - Math.max(start, H) } : null;
-  if (!pieces.length) {   // only audio: R2's own stream, untouched
-    const o = await c.env.BUCKET.get(e.key, { range: audio });
+  if (pieces.length === 1 && !(pieces[0] instanceof Uint8Array)) {   // only audio: R2's own stream, untouched
+    const o = await c.env.BUCKET.get(e.key, { range: pieces[0] });
     if (!o) throw new Err(404, 'not found');
     return new Response(o.body, { status, headers: h });
   }
   const { readable, writable } = new FixedLengthStream(len);
   c.ex.waitUntil((async () => {
-    const w = writable.getWriter();
-    for (const b of pieces) await w.write(b);
-    w.releaseLock();
-    if (!audio) return writable.close();
-    const o = await c.env.BUCKET.get(e.key, { range: audio });
-    if (!o) throw new Error('stored file missing');
-    await o.body.pipeTo(writable);
+    let w = writable.getWriter();
+    for (const p of pieces) {
+      if (p instanceof Uint8Array) { await w.write(p); continue; }
+      w.releaseLock();
+      const o = await c.env.BUCKET.get(e.key, { range: p });
+      if (!o) throw new Error('stored file missing');
+      await o.body.pipeTo(writable, { preventClose: true });
+      w = writable.getWriter();
+    }
+    await w.close();
   })().catch(err => writable.abort(err).catch(() => {})));
   return new Response(readable, { status, headers: h });
 }
@@ -1233,6 +1340,11 @@ async function dlContext(c) {
   const tracks = (await c.all('SELECT t.* FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? AND t.mp3_size>0 ORDER BY pt.pos', p.id)).filter(t => !p._only || p._only.includes(t.id));
   return { p, via, tracks, artist: p.artist || (await c.settings()).artist };
 }
+/* the format a download asks for, if this track has it: WAV or AIFF only as its stored original (else the page makes them
+   from the FLAC, see convertDownload() in app.js), FLAC where there is one, else MP3 */
+const pickFmt = (t, want) => (ORIG_EXTS.includes(want) && origOf(t) === want ? want : (want === 'flac' || ORIG_EXTS.includes(want)) && t.flac_size ? 'flac' : 'mp3');
+/* a zip in the originals' format: each track's original where it has one in that format (and its CRC is known), else its FLAC */
+const zipFmt = (t, want) => (ORIG_EXTS.includes(want) && origOf(t) === want && t.orig_crc != null ? want : pickFmt(t, want === 'mp3' ? 'mp3' : 'flac'));
 const logDownload = (c, track, p, via, fmt) => c.ex.waitUntil(c.run('INSERT INTO downloads(track_id, playlist_id, email, fmt, via, created) VALUES(?,?,?,?,?,?)',
   track, p.id, via.email, fmt, via.via, now()));
 
@@ -1240,7 +1352,7 @@ async function dlTrack(c, tid) {
   const { p, via, tracks, artist } = await dlContext(c);
   const t = tracks.find(t => t.id === tid);
   if (!t) throw new Err(404, 'not found');
-  const fmt = c.q.get('fmt') === 'flac' && t.flac_size ? 'flac' : 'mp3';
+  const fmt = pickFmt(t, c.q.get('fmt'));
   if (!c.req.headers.get('range') && c.q.get('as') !== 'retag' && !await zipPassOk(c, 'p:' + p.id)) logDownload(c, tid, p, via, c.q.get('as') || fmt);
   return serveTagged(c, t, fmt, p, safeName(`${t.artist || artist} - ${t.title}`) + '.' + fmt);
 }
@@ -1250,8 +1362,8 @@ async function dlTrack(c, tid) {
 async function dlZip(c) {
   const { p, via, tracks, artist } = await dlContext(c);
   if (!tracks.length) throw new Err(404, 'Nothing to download yet.');
-  const fmt = c.q.get('fmt') === 'flac' ? 'flac' : 'mp3';  // FLAC where the source was lossless, MP3 otherwise
-  const list = tracks.map((t, i) => ({ t, fmt: fmt === 'flac' && t.flac_size ? 'flac' : 'mp3', name: safeName(`${String(i + 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) }));
+  const fmt = ['flac', ...ORIG_EXTS].includes(c.q.get('fmt')) ? c.q.get('fmt') : 'mp3';  // FLAC (or the original) where the source was lossless, MP3 otherwise
+  const list = tracks.map((t, i) => ({ t, fmt: zipFmt(t, fmt), name: safeName(`${String(i + 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) }));
   const filename = safeName(`${artist} - ${p.title}`) + '.zip';
   if (c.q.has('list')) return zipList(c, 'p:' + p.id, list, p.cover, filename, () => logDownload(c, '*', p, via, fmt), (x, z) => {
     const q = new URLSearchParams(c.q); q.delete('list'); q.set('fmt', x.fmt); q.set('z', z);
@@ -1281,7 +1393,7 @@ async function zipList(c, scope, list, cover, filename, count, url) {   // list:
     z = exp + '.' + await sign(c.env, 'zip', scope, exp);
   }
   return json({ file: filename, cover: cover ? `/media/c/${cover}.jpg` : null,
-    files: list.map(x => ({ name: x.name + '.' + x.fmt, size: x.t[x.fmt + '_size'], ...(z && { url: url(x, z) }) })) });
+    files: list.map(x => ({ name: x.name + '.' + x.fmt, size: sizeOf(x.t, x.fmt), ...(z && { url: url(x, z) }) })) });
 }
 
 async function zipResponse(c, entries, cover, filename, known) {
@@ -1291,32 +1403,49 @@ async function zipResponse(c, entries, cover, filename, known) {
     if (bytes && crc == null) crc = (await coverCrcs(c, new Map([[cover, bytes]]))).get(cover);
     if (bytes) entries.push({ name: 'cover.jpg', bytes, size: bytes.length, crc });
   }
+  /* Zip64 when the zip passes 4 GB (a release of originals can): then every entry carries its sizes and place as 64-bit
+     numbers in an extra field, and a zip64 end record comes before the usual one. Below 4 GB the bytes are as before. */
+  const total0 = entries.reduce((n, e) => n + 30 + 46 + 2 * enc.encode(e.name).length + e.size, 22);
+  const z64 = total0 > 0xfffffffe, M = 0xffffffff;
+  const u64 = (v, o, n) => { v.setUint32(o, n % 2 ** 32, true); v.setUint32(o + 4, Math.floor(n / 2 ** 32), true); };
   let offset = 0;
   const central = [];
   for (const e of entries) {
-    const name = enc.encode(e.name);
-    e.header = new Uint8Array(30 + name.length);
+    const name = enc.encode(e.name), lx = z64 ? 20 : 0, cx = z64 ? 28 : 0;
+    e.header = new Uint8Array(30 + name.length + lx);
     const v = new DataView(e.header.buffer);
-    v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, 0x0800, true); v.setUint16(12, 0x21, true);
-    v.setUint32(14, e.crc, true); v.setUint32(18, e.size, true); v.setUint32(22, e.size, true); v.setUint16(26, name.length, true);
+    v.setUint32(0, 0x04034b50, true); v.setUint16(4, z64 ? 45 : 20, true); v.setUint16(6, 0x0800, true); v.setUint16(12, 0x21, true);
+    v.setUint32(14, e.crc, true); v.setUint32(18, z64 ? M : e.size, true); v.setUint32(22, z64 ? M : e.size, true); v.setUint16(26, name.length, true);
+    v.setUint16(28, lx, true);
     e.header.set(name, 30);
-    const cd = new Uint8Array(46 + name.length), w = new DataView(cd.buffer);
-    w.setUint32(0, 0x02014b50, true); w.setUint16(4, 20, true); w.setUint16(6, 20, true); w.setUint16(8, 0x0800, true); w.setUint16(14, 0x21, true);
-    w.setUint32(16, e.crc, true); w.setUint32(20, e.size, true); w.setUint32(24, e.size, true); w.setUint16(28, name.length, true);
-    w.setUint32(42, offset, true);
+    if (z64) { const o = 30 + name.length; v.setUint16(o, 1, true); v.setUint16(o + 2, 16, true); u64(v, o + 4, e.size); u64(v, o + 12, e.size); }
+    const cd = new Uint8Array(46 + name.length + cx), w = new DataView(cd.buffer);
+    w.setUint32(0, 0x02014b50, true); w.setUint16(4, z64 ? 45 : 20, true); w.setUint16(6, z64 ? 45 : 20, true); w.setUint16(8, 0x0800, true); w.setUint16(14, 0x21, true);
+    w.setUint32(16, e.crc, true); w.setUint32(20, z64 ? M : e.size, true); w.setUint32(24, z64 ? M : e.size, true); w.setUint16(28, name.length, true);
+    w.setUint16(30, cx, true);
+    w.setUint32(42, z64 ? M : offset, true);
     cd.set(name, 46);
+    if (z64) { const o = 46 + name.length; w.setUint16(o, 1, true); w.setUint16(o + 2, 24, true); u64(w, o + 4, e.size); u64(w, o + 12, e.size); u64(w, o + 20, offset); }
     central.push(cd);
     offset += e.header.length + e.size;
   }
-  const cdSize = central.reduce((n, b) => n + b.length, 0);
+  const cdSize = central.reduce((n, b) => n + b.length, 0), ends = [];
+  if (z64) {
+    const r = new Uint8Array(56 + 20), rv = new DataView(r.buffer);
+    rv.setUint32(0, 0x06064b50, true); u64(rv, 4, 44); rv.setUint16(12, 45, true); rv.setUint16(14, 45, true);
+    u64(rv, 24, entries.length); u64(rv, 32, entries.length); u64(rv, 40, cdSize); u64(rv, 48, offset);
+    rv.setUint32(56, 0x07064b50, true); u64(rv, 64, offset + cdSize); rv.setUint32(72, 1, true);
+    ends.push(r);
+  }
   const end = new Uint8Array(22), ev = new DataView(end.buffer);
-  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
-  ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
-  const total = offset + cdSize + 22;
-  if (total > 0xffffffff) throw new Err(400, 'This release is over 4 GB — please download the tracks one by one.');
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, z64 ? 0xffff : entries.length, true); ev.setUint16(10, z64 ? 0xffff : entries.length, true);
+  ev.setUint32(12, z64 ? M : cdSize, true); ev.setUint32(16, z64 ? M : offset, true);
+  ends.push(end);
+  const total = offset + cdSize + ends.reduce((n, b) => n + b.length, 0);
   const { readable, writable } = new FixedLengthStream(total);
   /* CPU per file counts on the free plan, not bytes: per file one writer for the bytes before the audio (written one after
-     the other, only the last one waited for), then R2's stream piped straight through; the end of the zip in one write */
+     the other, only the last one waited for), then R2's stream piped straight through (an original: a few ranges, with
+     bytes between them and its tags after them); the end of the zip in one write */
   const put = async parts => {
     const w = writable.getWriter();
     for (let i = 0; i < parts.length - 1; i++) w.write(parts[i]).catch(() => {});
@@ -1325,13 +1454,17 @@ async function zipResponse(c, entries, cover, filename, known) {
   };
   c.ex.waitUntil((async () => {
     for (const e of entries) {
-      await put(e.bytes ? [e.header, e.bytes] : [e.header, ...(e.head || [])]);
-      if (e.bytes) continue;
-      const o = await c.env.BUCKET.get(e.key, e.from ? { range: { offset: e.from } } : {});
-      if (!o) throw new Error('stored file missing');
-      await o.body.pipeTo(writable, { preventClose: true });
+      let bytes = [e.header];
+      for (const g of e.bytes ? [e.bytes] : e.segs) {
+        if (g instanceof Uint8Array) { bytes.push(g); continue; }
+        await put(bytes); bytes = [];
+        const o = await c.env.BUCKET.get(e.key, g.offset ? { range: g } : {});
+        if (!o) throw new Error('stored file missing');
+        await o.body.pipeTo(writable, { preventClose: true });
+      }
+      if (bytes.length) await put(bytes);
     }
-    const w = writable.getWriter(); await w.write(cat([...central, end])); await w.close();
+    const w = writable.getWriter(); await w.write(cat([...central, ...ends])); await w.close();
   })().catch(err => writable.abort(err).catch(() => {})));
   return new Response(readable, { headers: { 'content-type': 'application/zip', 'cache-control': 'no-store',
     'content-disposition': disposition(filename) } });
@@ -1359,6 +1492,7 @@ function autoSale(t, p, s) {   // yours: your track, or the release artist's own
 const forSale = (t, p) => t.mp3_size > 0 && (t.sale == null ? autoSale(t, p, SITE) : !!t.sale);
 const softEmail = e => { try { return e ? normEmail(e) : ''; } catch { return ''; } };
 const hasLossless = t => !!(t.lossless && t.flac_size);
+const FMT_NAME = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3' };
 const euro = cents => (cents / 100).toFixed(2).replace('.', ',') + ' €';
 const orderNo = o => `${new Date(o.created * 1000).getUTCFullYear()}-${String(o.id).padStart(4, '0')}`;
 async function shopOpen(c) { const s = await c.settings(); return s.shop === 'on' || (s.shop === 'admin' && await c.admin()); }
@@ -1672,7 +1806,8 @@ async function countDl(c, o, key) {
   dl[key] = (dl[key] || 0) + 1;
   await c.run('UPDATE orders SET dl=? WHERE id=?', JSON.stringify(dl), o.id);
 }
-const orderFmt = (c, o, t) => c.q.get('fmt') === 'flac' && o.tier === 'lossless' && (!t || hasLossless(t)) ? 'flac' : 'mp3';
+const orderFmt = (c, o, t) => o.tier !== 'lossless' ? 'mp3' : !t ? (['flac', ...ORIG_EXTS].includes(c.q.get('fmt')) ? c.q.get('fmt') : 'mp3')
+  : ORIG_EXTS.includes(c.q.get('fmt')) || c.q.get('fmt') === 'flac' ? pickFmt(t, c.q.get('fmt')) : 'mp3';
 async function dlOrderTrack(c, token, tid) {
   const o = await orderOf(c, token), { p, tracks } = await orderTracks(c, o);
   const t = tracks.find(t => t.id === tid);
@@ -1687,13 +1822,14 @@ async function dlOrderZip(c, token) {
   if (!tracks.length) throw new Err(404, 'Nothing to download.');
   const fmt = orderFmt(c, o), artist = p.artist || (await c.settings()).artist;
   const entry = (t, f, dir) => ({ t, fmt: f, name: dir + safeName(`${String(pos[t.id] || 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) });
-  let list = tracks.map(t => entry(t, 'mp3', fmt === 'flac' ? 'MP3/' : ''));
-  if (fmt === 'flac') {
-    const flac = tracks.map(t => hasLossless(t) ? entry(t, 'flac', 'FLAC/') : entry(t, 'mp3', 'FLAC/'));
+  const lossless = fmt !== 'mp3', LL = FMT_NAME[fmt];
+  let list = tracks.map(t => entry(t, 'mp3', lossless ? 'MP3/' : ''));
+  if (lossless) {   // FLAC, or the originals (each track's FLAC where it has none)
+    const flac = tracks.map(t => entry(t, hasLossless(t) ? zipFmt(t, fmt) : 'mp3', LL + '/'));
     const both = [...flac, ...list];   // a Worker may open about 50 files per request, and a zip holds 4 GB
-    list = both.length <= 44 && both.reduce((n, e) => n + e.t[e.fmt + '_size'], 0) < 3.9e9 ? both : flac;
+    list = both.length <= 44 && both.reduce((n, e) => n + sizeOf(e.t, e.fmt), 0) < 3.9e9 ? both : flac;
   }
-  const filename = safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${fmt === 'flac' ? ' (FLAC + MP3)' : ' (MP3)'}`) + '.zip';
+  const filename = safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${lossless ? ` (${LL} + MP3)` : ' (MP3)'}`) + '.zip';
   if (c.q.has('list')) return zipList(c, 'o:' + o.token, list, p.cover, filename, () => countDl(c, o, 'zip:' + fmt), (x, z) => `/dl/order/${token}/t/${x.t.id}?fmt=${x.fmt}&z=${z}`);
   const tagged = await tagEntries(c, list, p, true), entries = list.map((x, i) => ({ ...tagged[i], name: x.name + '.' + x.fmt }));
   await countDl(c, o, 'zip:' + fmt);
@@ -1948,7 +2084,7 @@ async function apiSentEdit(c, id) {
 async function admAll(c) {
   const [tracks, member, contacts, feedback, shows, merch, downloads] = await c.batch([
     c.st(`SELECT id, title, artist, remixer, bpm, key, isrc, year, genre, notes, lyrics, links, duration, src_ext, codec, lossless, bits, rate, cover, path,
-          flac_size, mp3_size, plays, stage, audio_at, created FROM tracks ORDER BY created DESC`),
+          flac_size, mp3_size, orig_ext, orig_size, plays, stage, audio_at, created FROM tracks ORDER BY created DESC`),
     c.st('SELECT pt.track_id, p.slug, p.title FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id'),
     c.st("SELECT * FROM contacts ORDER BY status='requested' DESC, created DESC"),
     c.st(`SELECT f.*, p.title AS playlist, p.slug, ct.status, tr.title AS track FROM feedback f LEFT JOIN playlists p ON p.id=f.playlist_id
@@ -1961,7 +2097,7 @@ async function admAll(c) {
   settings.socials = JSON.parse(settings.socials || '[]');
   /* real sales this month (UTC, like Money → Sales), for the Overview: from the site's own orders, PayPal is not asked */
   const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0 AND COALESCE(paid, created) >= ?", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
-  const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0), 0);
+  const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), 0);
   return json({
     tracks: tracks.map(t => ({ ...trackJson(t, true), appears: member.filter(m => m.track_id === t.id).map(({ slug, title }) => ({ slug, title })) })),
     settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
@@ -2547,8 +2683,11 @@ async function toolTrack(c) {
   const t = now();
   const audio = { duration: +b.duration || 0, src_ext: String(b.src_ext || ''), codec: String(b.codec || ''), lossless: flac ? 1 : 0, bits: +b.bits || 0,
     rate: +b.rate || 0, peaks: JSON.stringify((b.peaks || []).slice(0, 1000)), path: String(b.path || ''), fingerprint: String(b.fingerprint || ''),
-    flac_size: flac ? flac.size : 0, flac_crc: flac ? (b.flac_crc >>> 0) : 0, mp3_size: mp3.size, mp3_crc: b.mp3_crc >>> 0, updated: t, audio_at: t, ...FRESH_LAYOUT };
-  const old = await c.first('SELECT id, cover FROM tracks WHERE id=?', id);
+    flac_size: flac ? flac.size : 0, flac_crc: flac ? (b.flac_crc >>> 0) : 0, mp3_size: mp3.size, mp3_crc: b.mp3_crc >>> 0, updated: t, audio_at: t, ...FRESH_LAYOUT,
+    // the original, checked by upTrack(); new audio from anywhere else (the sync tool) no longer matches an earlier one
+    orig_ext: c.orig?.ext || null, orig_size: c.orig?.size || null, orig_crc: c.orig ? c.orig.crc : null };
+  const old = await c.first('SELECT id, cover, orig_ext FROM tracks WHERE id=?', id);
+  if (old?.orig_ext && !c.orig) await c.env.BUCKET.delete(originalKeys(id));
   if (old) {  // new bounce of a known file: swap the audio, keep the title, notes and everything you edited on the site
     if (b.cover && !old.cover) audio.cover = b.cover;
     await c.run(`UPDATE tracks SET ${Object.keys(audio).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(audio), id);
@@ -2628,6 +2767,8 @@ async function upTrack(c) {
   if (!id) throw new Err(400, 'bad id');
   const orig = b.original && originalKeys(id).find(k => k.endsWith('.' + b.original.ext));
   if (b.original && !orig) throw new Err(400, 'bad original');
+  // its CRC-32 comes from the browser, like the FLAC's and the MP3's (a page from before A8 sends none: then it goes out as stored)
+  if (orig) c.orig = { ext: b.original.ext, size: +b.original.size, crc: Number.isInteger(b.original.crc) ? b.original.crc >>> 0 : null };
   const want = [[`audio/${id}.mp3`, b.mp3_size], ...(b.flac_size ? [[`audio/${id}.flac`, b.flac_size]] : []), ...(orig ? [[orig, b.original.size]] : [])];
   const have = await Promise.all(want.map(([k]) => c.env.BUCKET.head(k)));
   if (want.some(([, size], i) => !have[i] || have[i].size !== size)) throw new Err(409, 'A file is missing or not complete.');

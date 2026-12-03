@@ -176,7 +176,7 @@ try {
         'Library: each item with the same size as in Settings', lib);
       await shot(page, `${tag}-2b-library`, page.locator('.sec').first());
       await page.goto(site.front + '/admin/storage'); await page.waitForSelector('.sec');
-      check(/Not counted yet: originals you kept/.test(await sec(page).innerText()), 'Settings says what is not counted');
+      check(/Not counted: pictures/.test(await sec(page).innerText()) && /and the originals you kept/.test(await sec(page).innerText()), 'Settings says what is not counted (originals are counted since A8)');
       const gap = await page.evaluate(() => document.querySelector('.r2-cost').getBoundingClientRect().top - document.querySelector('.r2-bar').getBoundingClientRect().bottom);
       const gap2 = await page.evaluate(() => document.querySelector('.r2-meter .msg').getBoundingClientRect().top - document.querySelector('.r2-cost').getBoundingClientRect().bottom);
       check(gap >= 11 && gap2 >= 7, 'the sentences keep their distance from the bar and each other', `${gap} and ${gap2} px`);
@@ -196,7 +196,7 @@ try {
       await stop(page);
       await choose(page, [big]);
       same(await askText(page), OVER_BIG, 'the next upload asks again; popup, 12.07 GB: 3.1 cents');
-      check(/Originals you kept in earlier uploads are not counted yet\./.test(await ask(page).innerText()), 'the question says what is not counted');
+      check(/The upload carries on\./.test(await ask(page).innerText()) && !/not counted yet/.test(await ask(page).innerText()), 'the question no longer says originals are not counted (A8 counts them)');
       check(near(await bars(page, '.up-pane:not([hidden]) .r2-meter'), [81.18, 0, 18.82]), 'past the limit the whole bar is what it will be');
       const over = await page.evaluate(() => { const d = document.querySelector('#modal .sheet-dlg'), r = d.getBoundingClientRect(); return { top: d.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), inert: document.querySelector('.up-pop').inert, left: r.left, right: innerWidth - r.right, bottom: innerHeight - r.bottom, body: UP.el.body.getBoundingClientRect().top, head: UP.el.top.getBoundingClientRect().bottom }; });
       check(over.top && over.inert && over.left >= 0 && over.right >= 0, 'it is a window over the popup, which can’t be used behind it', JSON.stringify(over));

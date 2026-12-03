@@ -119,6 +119,13 @@ in every change.
   0.6 ms per file, too much for big releases on the free plan. The worker's zip stays for old pages, links without the page and
   zips too big for the device (`ZIP_PAGE_MAX`). A zip counts once (`?list=2`); its files carry a pass (`z`) so they are not
   counted again. After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/zippage.mjs`.
+- **Keep my originals** (one site setting, `keep_originals`, shown in Admin → Storage and in the upload popup): the uploaded WAV
+  or AIFF is stored untouched in `originals/<id>.<ext>`, and the track knows its format, size and CRC-32 (`orig_*`). It goes out
+  as it was uploaded with only three changes: the size in bytes 4–7, tag chunks it came with renamed to `JUNK` (players skip
+  them, so only the fresh tags count), and fresh tags as chunks after its end (`origPart()`, `origTail()`). The worker still
+  never reads the audio. A WAV or AIFF zip is offered only when every track of the release has its original in that format.
+  Originals count in `storage_bytes`. After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/originals.mjs`.
+  The site's zip switches to zip64 above 4 GB; `originals.mjs` checks that code with its limit set to 0.
 - **Before a release becomes downloadable or goes on sale**, the page lists what is missing or looks unfinished
   (`offerIssues()` and `offerCheck()` in `app.js`): from the release editor's Downloads field, Shop (a price or a ticked
   track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field

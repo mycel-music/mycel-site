@@ -449,7 +449,7 @@ async function register(job, r) {
   }
   return job.request('POST', 'track', JSON.stringify({ ...m, id: job.st.id, duration: r.duration, peaks: r.peaks, codec: r.codec, bits: r.bits, rate: r.rate,
     mp3_size: r.files.mp3.size, mp3_crc: r.files.mp3.crc, ...(r.files.flac && { flac_size: r.files.flac.size, flac_crc: r.files.flac.crc }),
-    ...(r.original && { original: { ext: r.original, size: r.files[r.original].size } }), ...(name && { cover: name }) }));
+    ...(r.original && { original: { ext: r.original, size: r.files[r.original].size, crc: r.files[r.original].crc } }), ...(name && { cover: name }) }));
 }
 
 /* cancelled: the site drops the parts it has, and this browser forgets about the file */
