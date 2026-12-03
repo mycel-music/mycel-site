@@ -115,9 +115,13 @@ in every change.
   LIST/INFO in WAV, `ID3 ` in AIFF). `pcm-worker.js` decodes the FLAC block by block with libFLAC (whole numbers, so the master's
   exact samples) and writes each block as it comes into the browser's storage on disk (the origin private file system), so
   a 90-minute mix never sits in memory; a private window has no such storage, so there it is a Blob, refused on a phone
-  above 600 MB. Never go back to `decodeAudioData()` for this: it needs the whole file plus four bytes per sample in memory.
+  above 600 MB. It asks for the FLAC in 16 MB pieces (range requests; the first, whole answer counts the download and is
+  stopped after its first piece): Safari takes in a whole answer as fast as the line brings it, however slowly the page
+  reads (600 MB for 90 minutes on a 65 MB/s line). Never go back to `decodeAudioData()` for this: it needs the whole file
+  plus four bytes per sample in memory.
   `tags.mjs` checks tags and samples in WebKit, Chromium and Firefox; after a change to `pcm-worker.js` also run
-  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/longpcm.mjs` (a 90-minute file, the browsers' memory).
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/longpcm.mjs` (a 90-minute file, the browsers' memory), and once
+  with `RATE=80e6` (a fast line).
 - **Zips are made in the visitor's browser** (`zipInPage()` in `app.js`, `zipList()` in the worker): the page asks for the list,
   fetches each file as a single download and zips them. The worker's CPU stays per file; a zip made by the worker costs about
   0.6 ms per file, too much for big releases on the free plan. The worker's zip stays for old pages, links without the page and

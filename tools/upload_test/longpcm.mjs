@@ -9,7 +9,8 @@
      into the browser's storage on disk, not built in memory;
    - the file: its size, chunk sizes that add up, the tags, and exactly the samples of the stored FLAC;
    - the file is in the browser's storage (removed again later: after 15 minutes, or by the next download after an hour).
-   The browsers go through a small relay that passes the site's answers on at 12 MB/s (a fast home connection, ~100 Mbit/s):
+   The browsers go through a small relay that passes the site's answers on at 12 MB/s (a fast home connection, ~100 Mbit/s;
+   RATE=80e6 for a faster line, where asking for the FLAC in pieces has to keep the memory down; DETAIL=1 shows each process):
    straight from the local site (~500 MB/s) WebKit and Firefox hold on to pieces they have already used for a while, so
    their memory says little about a visitor's. Firefox's memory is shown, not checked: its main process (the network part,
    not the page) holds about the whole download here, and whether a Firefox outside the test tool does is not known yet.
@@ -42,10 +43,12 @@ const mb = n => `${Math.round(n / 1e6)} MB`;
    counts before it closes an app). Not the resident size: that also counts pages of files the browser has written or read,
    which the system can drop at any time (the file made here is such a file). */
 const UNIT = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3 };
+const PEAK = {};   // DETAIL=1: each process's highest footprint, shown after each file
 function browserMemory() {
   const pids = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n').filter(l => /ms-playwright/.test(l)).map(l => l.trim().split(/\s+/)[0]);
   if (!pids.length) return 0;
   const out = execFileSync('top', ['-l', '1', '-stats', 'pid,mem', ...pids.flatMap(p => ['-pid', p])], { encoding: 'utf8' });
+  if (process.env.DETAIL) for (const l of out.split('\n')) { const m = /^\s*(\d+)\s+([\d.]+)([BKMG])/.exec(l); if (m) PEAK[m[1]] = Math.max(PEAK[m[1]] || 0, m[2] * UNIT[m[3]]); }
   return out.split('\n').map(l => /^\s*\d+\s+([\d.]+)([BKMG])\+?\s*$/.exec(l)).filter(Boolean).reduce((n, m) => n + m[1] * UNIT[m[2]], 0);
 }
 /* chunk sizes that add up, and the chunk names */
@@ -71,7 +74,11 @@ console.log(`  WAV ${mb(statSync(wav).size)}, FLAC ${mb(statSync(flac).size)}, M
 const site = await startSite(dir);
 const H = { 'X-Site': '1', cookie: 'site_s=' + site.session };
 /* the relay: the browsers' address; answers come on at RATE bytes a second */
-const RATE = 12e6, RELAY = +new URL(site.base).port + 100, front = `http://localhost:${RELAY}`;
+/* the most the browser's memory may grow: on a faster line Safari's drawing process takes ~190 MB at the first file and its
+   page 250–400 MB, whatever the length of the file (the page asks for the FLAC in pieces). A private window on a computer
+   makes the file in memory: up to 1.6 times its size, twice on the faster line */
+const LIMIT = +(process.env.RATE || 12e6) > 12e6 ? 500e6 : 400e6;
+const RATE = +(process.env.RATE || 12e6), RELAY = +new URL(site.base).port + 100, front = `http://localhost:${RELAY}`;
 const relay = createServer((q, s) => {
   const up = request(site.base + q.url, { method: q.method, headers: { ...q.headers, host: new URL(site.base).host } }, r => {
     s.writeHead(r.statusCode, r.headers);
@@ -155,13 +162,16 @@ try {
       check(seen.size >= 5, `the progress shows in steps (${seen.size} different, up to ${Math.max(...seen, 0)}%)`);
       if (phone) check(saveShown, 'iPhone: the "Save file" dialog');
       const grew = `${mb(base)} before, ${mb(peakMade)} at most while making it; then ${mb(Math.max(peak, peakMade))} at most while the test browser took the download`;
-      if (priv) check(peakMade - base < 1.6 * size, `private window: made in memory, which grew by ${mb(peakMade - base)} for a ${mb(size)} file`, grew);
+      if (priv) check(peakMade - base < (LIMIT > 400e6 ? 2 : 1.6) * size, `private window: made in memory, which grew by ${mb(peakMade - base)} for a ${mb(size)} file`, grew);
       else if (kind === 'firefox') console.log(`  info Firefox: memory grew by ${mb(peakMade - base)} for a ${mb(size)} file, not checked  (${grew})`);
-      else check(peakMade - base < 400e6, `making it, the browser's memory grew by ${mb(peakMade - base)} for a ${mb(size)} file`, grew);
+      else check(peakMade - base < LIMIT, `making it, the browser's memory grew by ${mb(peakMade - base)} for a ${mb(size)} file`, grew);
       check(c.ok && c.names.join() === (fmt === 'aiff' ? 'COMM,SSND,ID3 ' : 'fmt ,data,LIST,id3 '), `${mb(size)}, chunk sizes add up: ${c.names.join(' ')}`);
       check(tg.title === title && tg.album === 'Long Mixes', `tags: "${tg.title}", "${tg.album}"`);
       check(pcmMd5(file) === want, 'exactly the samples of the stored FLAC');
       rmSync(file);
+      if (process.env.DETAIL) { const ps = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n');
+        for (const [p, n] of Object.entries(PEAK)) if (n > 50e6) console.log(`       ${mb(n)} at most: ${(ps.find(l => l.trim().startsWith(p + ' ')) || p).trim().split(' ')[1].replace(/.*\//, '')}`);
+        for (const k in PEAK) delete PEAK[k]; }
     }
     if (!priv) { const left = await pg.evaluate(async () => { const out = []; for await (const [k, x] of (await navigator.storage.getDirectory()).entries()) out.push([k, (await x.getFile()).size]); return out; }).catch(e => 'error ' + e.message);
     check(Array.isArray(left) && left.length && left.every(([k]) => k.startsWith('mycel-dl-')), `written into the browser's storage on disk (${Array.isArray(left) ? left.map(([k, n]) => `${k.split('-')[0]}… ${mb(n)}`).join(', ') : left}); removed after 15 minutes or at the next one after an hour`); }

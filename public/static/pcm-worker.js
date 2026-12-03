@@ -11,7 +11,7 @@
    or { error }. */
 const DIR = new URL('./', self.location.href).href;
 self.FLAC_SCRIPT_LOCATION = DIR + 'vendor/';
-const OUT = 4 << 20, AHEAD = 16 << 20, LOW = 8 << 20, HOUR = 3600e3, PHONE_MEMORY = 600e6, PREFIX = 'mycel-dl-';
+const OUT = 4 << 20, AHEAD = 16 << 20, LOW = 8 << 20, PIECE = 16 << 20, HOUR = 3600e3, PHONE_MEMORY = 600e6, PREFIX = 'mycel-dl-';
 
 class Said extends Error {}   // a message for the visitor, shown as it is
 const mb = n => `${Math.round(n / 1e6)} MB`;
@@ -34,18 +34,33 @@ async function make({ url, fmt, phone }) {
     const t = setTimeout(() => no(new Said('The FLAC decoder could not be loaded. Reload the page and try again.')), 30e3);
     Flac.on('ready', () => { clearTimeout(t); ok(); });
   });
+  /* The FLAC is asked for in pieces of PIECE bytes, the next one only when it is needed: Safari takes in a whole answer as
+     fast as the line brings it, however slowly the page reads it (on a 65 MB/s line its page held 600 MB for a 90-minute
+     file, and more when the page read slower). The first answer, the whole file, counts the download on the site and gives
+     the file name; it is only read for its first piece and then stopped. The rest are range requests (resume), which the
+     site does not count again. */
   const r = await fetch(url);
   if (!r.ok) throw new Said((await r.json().catch(() => ({}))).error || 'Download failed');
   const cd = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
   const name = cd ? decodeURIComponent(cd[1]).replace(/\.flac$/, '.' + fmt) : 'track.' + fmt;
+  const etag = r.headers.get('etag');
 
   /* what has come in and not been decoded yet */
-  const reader = r.body.getReader(), q = [];
-  let buffered = 0, ended = false;
+  let reader = r.body.getReader(), first = true, at = 0, total = +r.headers.get('content-length') || Infinity, buffered = 0, ended = false;
+  const q = [];
+  const next = async () => {   // the next piece, as a reader
+    const p = await fetch(url, { headers: { range: `bytes=${at}-${Math.min(at + PIECE, total) - 1}` } });
+    if (p.status !== 206 || p.headers.get('etag') !== etag) throw new Said('The file changed on the site while it was being made. Try again.');
+    total = +/\/(\d+)$/.exec(p.headers.get('content-range'))[1];
+    return p.body.getReader();
+  };
   const fill = async (until = AHEAD) => {
     while (!ended && buffered < until) {
+      if (!reader) reader = await next();
       const { value, done } = await reader.read();
-      if (done) ended = true; else if (value.length) { q.push(value); buffered += value.length; }
+      if (value?.length) { q.push(value); buffered += value.length; at += value.length; }
+      if (done || at >= total) { ended = first && done || at >= total; reader = null; first = false; }
+      else if (first && at >= PIECE) { reader.cancel().catch(() => {}); first = false; reader = null; }
     }
   };
   const take = n => {   // the next n bytes, or fewer at the end
