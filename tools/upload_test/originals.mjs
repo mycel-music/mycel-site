@@ -100,14 +100,28 @@ try {
     await pg.evaluate(async () => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = 'f'; document.body.append(i); window.up = await import('/static/upload.js'); });
     const one = async (path, opts) => {
       await pg.setInputFiles('#f', [path]);
-      return pg.evaluate(async opts => { const q = new window.up.Queue(), j = q.add(document.getElementById('f').files[0], opts); await j.finished; return { state: j.state, error: j.error, id: j.result?.id }; }, opts);
+      return pg.evaluate(async opts => {
+        const q = new window.up.Queue(), j = q.add(document.getElementById('f').files[0], opts), seen = [];
+        j.on = e => { if (e.type === 'progress') seen.push([e.read, e.sent, e.made, e.copy]); };
+        await j.finished;
+        const stored = Object.values(j.result?.files || {}).reduce((n, x) => n + x.size, 0), last = seen.at(-1) || [];
+        return { state: j.state, error: j.error, id: j.result?.id, copies: [...new Set(seen.map(x => x[3]))], first: seen[0], last, stored };
+      }, opts);
     };
     const plan = [['w24', relW, true], ['wf32', relW, true], ['wodd', relW, true], ['a1', relA, true], ['a2', relA, true], ['mixO', relM, true], ['mixC', relM, false]];
     for (const [k, rel, original] of plan) {
       const r = await one(F[k], { release: rel.slug, original, known: 'new', path: 'orig/' + F[k].split('/').pop() });
       F[k + 'Id'] = r.id;
       check(r.state === 'done', `${k}: uploaded${original ? ' with its original' : ' compact'}`, r.error || '');
+      /* the progress counts the original from the start (Eric's 90-minute test sat at 99% while it went up) */
+      const size = readFileSync(F[k]).length, [, sent, made, copy] = r.last;
+      // (sent is not checked: a file under 10 MB goes up in one piece when it is finished, after the last message)
+      check(r.copies.length === 1 && r.copies[0] === (original ? size : 0) && made + copy === r.stored,
+        `${k}: progress counts ${original ? 'the original from the first message' : 'no original'}; made + original = what is stored`, JSON.stringify({ copies: r.copies, made, copy, sent, stored: r.stored }));
     }
+    // the popup's size of a file: what is made, projected while it converts, plus the original
+    const sz = await pg.evaluate(() => [upSize({}, { state: 'up', keep: true, c: 1, made: 300, copy: 1000 }), upSize({}, { state: 'conv', keep: true, c: .5, made: 150, copy: 1000 }), upSize({}, { state: 'up', keep: false, c: 1, made: 300, copy: 0 })]);
+    check(sz.join() === '1300,1300,300', 'the popup counts the original in a file\'s size, while converting and after', sz.join());
     await cx.close();
   }
   const id = k => F[k + 'Id'], up = k => readFileSync(F[k]);
@@ -282,6 +296,34 @@ try {
     check(await pg.evaluate(() => S.site.settings.keep_originals) === 'on', 'the popup starts from it (S.site.settings for the owner)');
     await pg.click('label.up-opt:has(input[value=off])'); await pg.waitForTimeout(800);
     check(setting() === 'off', 'Compact: saved');
+    await cx.close();
+  }
+
+  /* ---------------------------------------------------------------- the progress of a big file with its original
+     Eric's 90-minute WAV sat at 99% while its original went up: the original was not in the size. Here a file of five parts:
+     while the original goes up (all converted, read = 1), what is sent keeps rising past what was made, and the size the
+     page works with (made + copy) is what ends up stored. Last, so the counts above stay as they are. */
+  console.log('\nthe progress of a big file kept with its original');
+  {
+    const big = tone(join(dir, 'Eight long.wav'), 150, 48000, 'pcm_s24le'), relB = await newRel('Long Single');
+    const cx = await browser.newContext();
+    await cx.addCookies([{ name: 'site_s', value: site.session, url: site.base, httpOnly: true, sameSite: 'Lax' }]);
+    const pg = await cx.newPage();
+    await pg.goto(site.base + '/legal');
+    await pg.evaluate(async () => { const i = document.createElement('input'); i.type = 'file'; i.id = 'f'; document.body.append(i); window.up = await import('/static/upload.js'); });
+    await pg.setInputFiles('#f', [big]);
+    const r = await pg.evaluate(async opts => {
+      const q = new window.up.Queue(), j = q.add(document.getElementById('f').files[0], opts), seen = [];
+      j.on = e => { if (e.type === 'progress') seen.push([e.read, e.sent, e.made, e.copy]); };
+      await j.finished;
+      return { state: j.state, seen, stored: Object.values(j.result?.files || {}).reduce((n, x) => n + x.size, 0) };
+    }, { release: relB.slug, original: true, known: 'new', path: 'orig/Eight long.wav' });
+    const size = readFileSync(big).length, after = r.seen.filter(x => x[0] === 1), top = Math.max(...after.map(x => x[1]));
+    check(r.state === 'done' && size > 30e6, `a ${Math.round(size / 1e6)} MB WAV uploaded with its original`);
+    check(r.seen.every(x => x[3] === size), 'every progress message counts the original');
+    check(after.length >= 3 && top > after[0][2] && top >= r.stored - 10 * 1024 * 1024, 'after converting, what is sent keeps rising past what was made, up to the last part',
+      `${after.length} messages after converting, sent up to ${top} of ${r.stored}; made ${after[0]?.[2]}`);
+    check(after.at(-1)[2] + size === r.stored, 'made + original = what is stored');
     await cx.close();
   }
 } catch (e) {

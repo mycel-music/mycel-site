@@ -659,23 +659,35 @@ document.addEventListener('click', async e => {
   try { await convertDownload(u, t, fmt); } catch (er) { toast(er.message || 'Could not make the file — try FLAC'); }
 });
 
-/* WAV / AIFF: fetch the FLAC, decode it at its own sample rate and write the PCM back out — the same samples as the master.
-   The site sends the file's tags as an ID3 block in front of the FLAC (tags=id3); it goes into the new file as it is. */
+/* WAV / AIFF of a track without that original: made from the site's FLAC in static/pcm-worker.js, piece by piece, into the
+   browser's own storage on disk (a Blob in a private window), so a long mix never has to be in memory at once. The samples
+   are the FLAC's own, so the master's exactly; the site's tags come along as an ID3 block in front (tags=id3). */
+let pcmBusy = false;
 async function convertDownload(u, t, fmt) {
-  toast(`Making ${FMT[fmt]} in your browser…`);
-  u.searchParams.set('fmt', 'flac'); u.searchParams.set('as', fmt); u.searchParams.set('tags', 'id3');
-  const r = await fetch(u);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Download failed');
-  const name = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
-  let b = new Uint8Array(await r.arrayBuffer()), id3 = null;
-  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) {   // "ID3": its size is in its own header
-    const n = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127));
-    id3 = b.slice(0, n); b = b.slice(n);
-  }
-  const audio = await new OfflineAudioContext(1, 1, t?.rate || 48000).decodeAudioData(b.buffer);
-  const blob = pcmFile(audio, (t?.bits || 24) > 16 ? 24 : 16, fmt, id3);
-  const file = (name ? decodeURIComponent(name[1]) : (t?.title || 'track') + '.flac').replace(/\.flac$/, '.' + fmt);
-  saveBlob(blob, file, `${FMT[fmt]} ready`);
+  if (pcmBusy) return toast('A file is still being made…');
+  pcmBusy = true;
+  const what = FMT[fmt], w = new Worker('/static/pcm-worker.js');
+  toast(`Making ${what} in your browser…`);
+  try {
+    u.searchParams.set('fmt', 'flac'); u.searchParams.set('as', fmt); u.searchParams.set('tags', 'id3');
+    const r = await new Promise((ok, no) => {
+      let shown = -1;
+      w.onmessage = ({ data: d }) => {
+        if (d.error) no(new Error(d.error));
+        else if (d.done) ok(d.done);
+        else { const p = Math.floor(d.progress * 100); if (p !== shown) { shown = p; toast(`Making ${what}… ${p}%`); } }
+      };
+      w.onerror = ev => { ev.preventDefault?.(); no(new Error('Part of the page could not be loaded. Reload it and try again.')); };
+      w.postMessage({ url: u.href, fmt, phone: IOS || /Android/.test(navigator.userAgent) });
+    });
+    let blob = r.blob;
+    if (r.opfs) {
+      const dir = await navigator.storage.getDirectory();
+      blob = await (await dir.getFileHandle(r.opfs)).getFile();
+      setTimeout(() => dir.removeEntry(r.opfs).catch(() => {}), 15 * 60000);   // with the link (saveBlob); pcm-worker.js removes what is left later
+    }
+    saveBlob(blob, r.name || (t?.title || 'track') + '.' + fmt, `${what} ready`);
+  } finally { w.terminate(); pcmBusy = false; }
 }
 /* Save a file made in the browser. iPhone and iPad save only straight from a tap, and making the file took too long
    for that, so there the file waits in a dialog for one. */
@@ -764,66 +776,6 @@ function zipBlob(files) {   // [{ name, bytes: Uint8Array }] or [{ name, data: B
   ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true); ev.setUint32(12, size, true); ev.setUint32(16, off, true);
   return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }
-/* The ID3 block's text frames, for a WAV's LIST/INFO chunk: ID3v2.3, text in Latin-1 or UTF-16 with a BOM (as the site writes it) */
-function id3Text(b) {
-  const out = {}, size = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127));
-  for (let o = 10; o + 10 <= size && b[o];) {
-    const id = String.fromCharCode(...b.subarray(o, o + 4)), n = b[o + 4] << 24 | b[o + 5] << 16 | b[o + 6] << 8 | b[o + 7], d = b.subarray(o + 10, o + 10 + n);
-    const txt = x => (d[0] === 1 ? new TextDecoder('utf-16le').decode(x.subarray(2)) : String.fromCharCode(...x)).replace(/\0+$/, '');
-    if (id[0] === 'T' && id !== 'TXXX') out[id] = txt(d.subarray(1));
-    if (id === 'COMM') { const w = d[0] === 1, rest = d.subarray(4); let i = 0; while (i < rest.length && (w ? rest[i] || rest[i + 1] : rest[i])) i += w ? 2 : 1; out.COMM = txt(rest.subarray(i + (w ? 2 : 1))); }
-    o += 10 + n;
-  }
-  return out;
-}
-/* RIFF chunks after the audio: LIST/INFO (what Windows Explorer shows; UTF-8, as ffmpeg writes it) and the ID3 block as an
-   "id3 " chunk, which iTunes, Traktor, Rekordbox and Serato read. AIFF gets the ID3 block as an "ID3 " chunk. */
-function tagChunks(id3, aiff) {
-  const te = new TextEncoder(), parts = [];
-  const chunk = (id, body) => { const hd = new Uint8Array(8), v = new DataView(hd.buffer); for (let i = 0; i < 4; i++) hd[i] = id.charCodeAt(i); v.setUint32(4, body.length, !aiff); parts.push(hd, body); if (body.length % 2) parts.push(new Uint8Array(1)); };
-  if (!aiff) {
-    const f = id3Text(id3), info = [['INAM', f.TIT2], ['IART', f.TPE1], ['IPRD', f.TALB], ['ITRK', f.TRCK], ['ICRD', f.TYER], ['IGNR', f.TCON], ['ICMT', f.COMM]].filter(([, x]) => x);
-    if (info.length) {
-      const sub = info.flatMap(([k, x]) => { const t = te.encode(x + '\0'), hd = new Uint8Array(8), v = new DataView(hd.buffer); for (let i = 0; i < 4; i++) hd[i] = k.charCodeAt(i); v.setUint32(4, t.length, true); return t.length % 2 ? [hd, t, new Uint8Array(1)] : [hd, t]; });
-      const body = new Uint8Array(4 + sub.reduce((n, x) => n + x.length, 0)); body.set(te.encode('INFO')); let o = 4; for (const x of sub) { body.set(x, o); o += x.length; }
-      chunk('LIST', body);
-    }
-  }
-  chunk(aiff ? 'ID3 ' : 'id3 ', id3);
-  return parts;
-}
-function pcmFile(a, bits, fmt, id3) {
-  const ch = a.numberOfChannels, n = a.length, B = bits / 8, len = n * ch * B, aiff = fmt === 'aiff', head = aiff ? 54 : 44, pad = len % 2;
-  const tags = id3 ? tagChunks(id3, aiff) : [], more = tags.reduce((x, y) => x + y.length, 0);
-  const buf = new ArrayBuffer(head + len + pad), v = new DataView(buf), u8 = new Uint8Array(buf);
-  const str = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
-  if (aiff) {
-    str(0, 'FORM'); v.setUint32(4, 46 + len + pad + more); str(8, 'AIFF'); str(12, 'COMM'); v.setUint32(16, 18); v.setUint16(20, ch); v.setUint32(22, n);
-    v.setUint16(26, bits);
-    const e = Math.floor(Math.log2(a.sampleRate)), m = a.sampleRate / 2 ** e;  // 80-bit extended float sample rate
-    v.setUint16(28, 16383 + e); v.setUint32(30, Math.floor(m * 2 ** 31) >>> 0); v.setUint32(34, Math.floor((m * 2 ** 31 % 1) * 2 ** 32) >>> 0);
-    str(38, 'SSND'); v.setUint32(42, 8 + len); v.setUint32(46, 0); v.setUint32(50, 0);
-  } else {
-    str(0, 'RIFF'); v.setUint32(4, 36 + len + pad + more, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
-    v.setUint16(22, ch, true); v.setUint32(24, a.sampleRate, true); v.setUint32(28, a.sampleRate * ch * B, true); v.setUint16(32, ch * B, true);
-    v.setUint16(34, bits, true); str(36, 'data'); v.setUint32(40, len, true);
-  }
-  const chans = Array.from({ length: ch }, (_, c) => a.getChannelData(c)), scale = 2 ** (bits - 1), max = scale - 1;
-  /* Chromium makes a positive sample a number by dividing it by 2^(bits-1) − 1, WebKit and Firefox by 2^(bits-1). Which one
-     this browser did shows in how close the numbers come back to whole ones; then the file has exactly the master's samples. */
-  let e1 = 0, e2 = 0;
-  for (let i = 0, k = 0; i < n && k < 8192; i += 7) { const y = chans[0][i]; if (y > .01) { k++; const p = y * scale, q = y * max; e1 += Math.abs(p - Math.round(p)); e2 += Math.abs(q - Math.round(q)); } }
-  const up = e2 < e1 ? max : scale;
-  let o = head;
-  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
-    const y = chans[c][i];
-    let x = Math.round(y * (y > 0 ? up : scale)); x = x > max ? max : x < -scale ? -scale : x;
-    if (bits === 16) { if (aiff) { u8[o] = x >> 8; u8[o + 1] = x; } else { u8[o] = x; u8[o + 1] = x >> 8; } o += 2; }
-    else { if (aiff) { u8[o] = x >> 16; u8[o + 1] = x >> 8; u8[o + 2] = x; } else { u8[o] = x; u8[o + 1] = x >> 8; u8[o + 2] = x >> 16; } o += 3; }
-  }
-  return new Blob([buf, ...tags], { type: aiff ? 'audio/aiff' : 'audio/wav' });
-}
-
 function openModal(...kids) {
   closeList();
   const m = $('#modal');
@@ -4406,8 +4358,10 @@ function upEst(U, f, keep) {
   if (!upPcm(f)) return size;
   return size * .65 * (f.fmt?.bits === 32 ? .75 : 1) + mp3 + (keep ? size : 0);
 }
-/* what it takes now: its real size once it is there, a projection while it converts, the estimate before */
-const upSize = (U, f, keep = f.keep ?? U.keep) => f.state === 'done' ? f.bytes : f.keep === keep && f.made && f.c > .03 ? (f.c >= 1 ? f.made : f.made / f.c) : upEst(U, f, keep);
+/* what it takes now: its real size once it is there; while it converts, what is made so far projected to the end, plus the
+   file that goes up as it is (the original, or an MP3 or FLAC chosen); the estimate before */
+const upSize = (U, f, keep = f.keep ?? U.keep) => f.state === 'done' ? f.bytes
+  : f.keep === keep && f.c > .03 && (f.made || f.copy) ? (f.c >= 1 ? f.made : f.made / f.c) + (f.copy || 0) : upEst(U, f, keep);
 
 async function upRead(U, { file, path }) {   // one chosen file: what can be known before its turn comes
   const E = U.E, f = { file, path: path || file.webkitRelativePath || file.name, key: 'f' + ++U.n, state: 'wait', c: 0, sent: 0, made: 0, retry: 0, own: {}, tags: {}, sec: 0 };
@@ -4474,7 +4428,7 @@ async function upAdd(list) {
 }
 function upStart(U, f) {
   f.keep = U.keep && upPcm(f);
-  Object.assign(f, { state: 'wait', c: 0, sent: 0, made: 0, pk: null, error: null, retry: 0 });
+  Object.assign(f, { state: 'wait', c: 0, sent: 0, made: 0, copy: 0, pk: null, error: null, retry: 0 });
   const job = f.job = U.q.add(f.file, { release: U.pl.slug, path: f.path, original: U.keep, known: f.act === 'replace' ? 'replace' : 'skip', ...f.own });
   job.on = e => upEvent(U, f, job, e);
 }
@@ -4494,7 +4448,7 @@ function upEvent(U, f, job, e) {
     if (e.cover && !f.url) { f.url = URL.createObjectURL(e.cover.small); f.img?.replaceWith(f.img = h('img.up-cover', { src: f.url, alt: '', width: 40, height: 40 })); }
   } else if (e.type === 'format') { f.fmt = e.format; f.sec = e.format.seconds; if (f.facts) f.facts.textContent = upFacts(U, f); }
   else if (e.type === 'progress') {
-    Object.assign(f, { c: e.read, sent: e.sent, made: e.made, state: e.read < 1 ? 'conv' : 'up' });   // a wait for the connection stays shown until its time is up: other parts may still move
+    Object.assign(f, { c: e.read, sent: e.sent, made: e.made, copy: e.copy, state: e.read < 1 ? 'conv' : 'up' });   // a wait for the connection stays shown until its time is up: other parts may still move
     if (e.peaks) f.pk = { v: e.peaks, of: e.of };
   } else if (e.type === 'retry') { f.retry = Date.now() + e.seconds * 1000; f.lost = e.lost; }
   else if (e.type === 'note' && e.note === 'no-resume' && !U.noted) { U.noted = true; toast('This browser can’t remember the upload (a private window?). Keep this page open until it is finished.'); }

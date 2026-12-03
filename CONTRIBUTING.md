@@ -110,10 +110,14 @@ in every change.
   registered, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/tags.mjs`: browser uploads and files from
   `mycel.py`, every tag read back with ffprobe, the audio byte for byte, range requests, every zip through Python's
   `zipfile.testzip()`, a title edit, files from before the tags existed, and the tagged FLAC decoded in WebKit and Chromium.
-  WAV and AIFF are made by the page from the FLAC (`convertDownload()`, `pcmFile()` in `app.js`): it asks with `tags=id3`, the
-  worker sends the ID3 block in front of the FLAC, and the page writes it into the file (`id3 ` and LIST/INFO in WAV, `ID3 ` in
-  AIFF). Browsers turn samples into numbers differently (Chromium divides positive ones by 32767, WebKit by 32768); `pcmFile()`
-  finds out which, so the file has the master's exact samples. `tags.mjs` checks that in WebKit, Chromium and Firefox.
+  WAV and AIFF are made in the visitor's browser from the FLAC (`convertDownload()` in `app.js`, `static/pcm-worker.js`): it
+  asks with `tags=id3`, the worker sends the ID3 block in front of the FLAC, and the page writes it into the file (`id3 ` and
+  LIST/INFO in WAV, `ID3 ` in AIFF). `pcm-worker.js` decodes the FLAC block by block with libFLAC (whole numbers, so the master's
+  exact samples) and writes each block as it comes into the browser's storage on disk (the origin private file system), so
+  a 90-minute mix never sits in memory; a private window has no such storage, so there it is a Blob, refused on a phone
+  above 600 MB. Never go back to `decodeAudioData()` for this: it needs the whole file plus four bytes per sample in memory.
+  `tags.mjs` checks tags and samples in WebKit, Chromium and Firefox; after a change to `pcm-worker.js` also run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/longpcm.mjs` (a 90-minute file, the browsers' memory).
 - **Zips are made in the visitor's browser** (`zipInPage()` in `app.js`, `zipList()` in the worker): the page asks for the list,
   fetches each file as a single download and zips them. The worker's CPU stays per file; a zip made by the worker costs about
   0.6 ms per file, too much for big releases on the free plan. The worker's zip stays for old pages, links without the page and
@@ -124,7 +128,7 @@ in every change.
   as it was uploaded with only three changes: the size in bytes 4–7, tag chunks it came with renamed to `JUNK` (players skip
   them, so only the fresh tags count), and fresh tags as chunks after its end (`origPart()`, `origTail()`). The worker still
   never reads the audio. A WAV or AIFF zip is offered only when every track of the release has its original in that format.
-  Originals count in `storage_bytes`. After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/originals.mjs`.
+  Originals count in `storage_bytes`, and in the upload's progress from its first message (`copy`). After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/originals.mjs`.
   The site's zip switches to zip64 above 4 GB; `originals.mjs` checks that code with its limit set to 0.
 - **Before a release becomes downloadable or goes on sale**, the page lists what is missing or looks unfinished
   (`offerIssues()` and `offerCheck()` in `app.js`): from the release editor's Downloads field, Shop (a price or a ticked

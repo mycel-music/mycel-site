@@ -218,7 +218,7 @@ export class Job {
     this.renew();
   }
   renew() { this.finished = new Promise(ok => { this.end = ok; }); }
-  /* on({ type, … }): state, details (tags and cover are read), format, progress { read, sent, made, peaks, of },
+  /* on({ type, … }): state, details (tags and cover are read), format, progress { read, sent, made, copy, peaks, of },
      retry { seconds, lost }, note ('no-resume': can't continue after a reload) */
   tell(type, more = {}) { try { this.on?.({ type, job: this, ...more }); } catch (e) { console.error(e); } }
   set(state) {

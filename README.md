@@ -123,7 +123,8 @@ tool at `http://localhost:8787` to test uploads. Before changing anything about 
 
 - **10 ms of CPU per request on the free plan.** Audio is only passed through and database calls are batched. If
   Cloudflare shows "exceeded CPU" errors, Workers Paid ($5/month) lifts the limit.
-- **WAV/AIFF are built in the browser's memory.** A long track on an older phone can fail; FLAC and MP3 always work.
+- **WAV/AIFF are made in the visitor's browser.** They are written piece by piece into the browser's own storage, so the
+  phone needs free space for the file. In a private window on a phone, files above 600 MB are refused; FLAC and MP3 always work.
 - **The promo check trusts the typed email.** Anyone who knows a pool member's address can use it.
 - **Donations are an honour system.** The site doesn't check that a payment arrived.
 - **The legal page is written for Germany** (Impressum, § 19 UStG note). Other countries need their own text for now.

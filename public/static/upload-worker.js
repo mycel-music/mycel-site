@@ -57,7 +57,7 @@ class Job {
     if (!force && performance.now() - this.told < 200) return;
     this.told = performance.now();
     let moving = 0; for (const n of this.moving.values()) moving += n;
-    const m = { progress: { read: this.read || 0, sent: this.sent + moving, made: this.made || 0 } };
+    const m = { progress: { read: this.read || 0, sent: this.sent + moving, made: this.made || 0, copy: this.copy || 0 } };
     if (this.peaks) {
       const to = this.peaks.n ? Math.min(this.peaks.raw.length, Math.floor((this.peaks.n - 1) / this.peaks.per) + 1) : 0;
       m.progress.peaks = Array.from(this.peaks.raw.subarray(0, to)); m.progress.of = this.peaks.raw.length;
@@ -400,6 +400,8 @@ async function convert(job, pool) {
 
   const pcm = kind === 'wav' || kind === 'aiff', makeFlac = pcm && !job.noFlac;
   const files = {}, counts = {}, full = {};
+  // what goes up as it is (after the converting): known from the start, so the page counts it in the size and the time left
+  job.copy = kind === 'mp3' || kind === 'flac' || (pcm && (job.original || job.noFlac)) ? file.size : 0;
   if (kind === 'mp3') {
     await mp3Peaks(job, file, f);
   } else {
@@ -495,7 +497,7 @@ async function run(o) {
       await job.saving;   // the site no longer knows this upload: start the file again, once
       job.newId = job.st.id;
       await store.drop(job.key).catch(() => {});
-      Object.assign(job, { sent: 0, kept: 0, made: 0, read: 0, peaks: null, saving: null });
+      Object.assign(job, { sent: 0, kept: 0, made: 0, copy: 0, read: 0, peaks: null, saving: null });
       job.moving.clear();
     }
   }
