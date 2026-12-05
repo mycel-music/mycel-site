@@ -2,16 +2,20 @@
  * Mycel — Cloudflare Worker: an artist's site, its API, streaming and downloads.
  *
  * Every artist runs the same code. Everything about the artist lives in D1 settings (the admin's pages), R2
- * (music, covers, brand files under brand/) and the site's own wrangler.jsonc (names, IDs, domain, vars):
- *   ARTIST, TAGLINE   first-run defaults for the name and tagline, until they are saved in Admin → Your page → Profile
- *   SITE_URL          the one public address search engines should index
+ * (music, covers, brand files under brand/) and the site's own wrangler.jsonc (names and IDs). A new site needs
+ * no vars at all; these are read when they are there:
+ *   ARTIST, TAGLINE   a first-run name and tagline (the local test site's); without them a site is "My music"
+ *   SITE_URL          the one public address search engines should index; without it the setting site_url, which
+ *                     fills itself the first time the site is opened through its own domain
  *   LEGACY_COOKIE     an older session cookie name to carry over, so nobody is signed out by a rename
  *
  *   D1 (env.DB)      releases, playlists, tracks, promo pool, feedback, gigs, merch, settings
  *   R2 (env.BUCKET)  audio/<id>.flac   lossless (only for lossless sources)
  *                    audio/<id>.mp3    MP3 320 — streamed by the player and offered as a download
  *                    covers/<name>.jpg, covers/<name>_s.jpg
- *   Secrets          ADMIN_PASSWORD (admin login), ADMIN_TOKEN (sync tool), SECRET (signs download grants)
+ *   Secrets          ADMIN_PASSWORD (admin login): the only one a site needs. ADMIN_TOKEN (sync tool) and SECRET
+ *                    (signs download grants) win when they are set; without them the site makes its own on its
+ *                    first request and keeps them in D1 (table site_keys, see siteKeys())
  *
  * Audio is converted on the laptop by tools/mycel.py (ffmpeg); WAV/AIFF downloads are made in the visitor's
  * browser from the FLAC. The free plan allows 10 ms CPU and 50 D1/R2 calls per request, so every handler
@@ -32,11 +36,12 @@ const MODULES = {
   chat: { label: 'Chat and notes', about: 'team chat and timed notes on private links, and the superfan chat', paths: /^\/api\/(thread|msg|fanchat)\b/ },
   qr: { label: 'QR stickers', about: 'count scans of printed stickers that point at /q', paths: /^\/api\/admin\/scans$/ },
 };
-const DEFAULTS = { artist: 'Artist', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
+const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
+  site_url: '',   // the main address (Admin → Set-up → Address); fills itself, see ownAddress()
   intro: '', why: 'on', mycel_invite: 'off',   // the text under the tagline (empty = the standard one), the /why page, the Mycel form on it
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
 let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
@@ -147,7 +152,8 @@ class Ctx {
       const tok = this.sess();
       const bearer = (this.req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       let w = null;
-      if (bearer && this.env.ADMIN_TOKEN && await same(bearer, this.env.ADMIN_TOKEN)) w = { owner: true };
+      const key = bearer && (this.env.ADMIN_TOKEN || await syncKey(this.env));   // read fresh: a new key counts at once
+      if (bearer && key && await same(bearer, key)) w = { owner: true };
       else if (tok) {
         const r = await this.first(`SELECT s.user_id, u.id, u.name, u.nick, u.role, u.color, u.email, u.fan_until, u.seen, u.seen_prev, u.visit_start FROM sessions s LEFT JOIN users u ON u.id = s.user_id
           WHERE s.token=? AND s.created>?`, tok, now() - 90 * 86400);
@@ -178,8 +184,29 @@ async function same(a, b) {
   return crypto.subtle.timingSafeEqual(x, y);
 }
 
+/* The site's own keys. A site set up with the button has one secret, the admin password. The other two are made here on
+   the first request and kept in D1, in a table of their own that no page, setting or backup reads:
+     secret   signs download grants and the stats address; never shown, never changed
+     sync     the key of the laptop tool; shown in Admin → Set-up → Password, where a new one can be made
+   A secret set in Cloudflare (SECRET, ADMIN_TOKEN) wins, and then nothing is made or read for it. */
+let SECRET = '';   // this site's own signing secret, read once per start (see init())
+const newKey = () => rid(32);
+async function siteKeys(env) {
+  const need = [!env.SECRET && 'secret', !env.ADMIN_TOKEN && 'sync'].filter(Boolean);
+  if (!need.length) return;
+  const read = async () => Object.fromEntries((await env.DB.prepare('SELECT k, v FROM site_keys').all()).results.map(r => [r.k, r.v]));
+  let have = await read();
+  if (need.some(k => !have[k])) {   // the first request; two at once: the first one's keys stay
+    await env.DB.batch(need.map(k => env.DB.prepare('INSERT OR IGNORE INTO site_keys(k, v, created) VALUES(?, ?, ?)').bind(k, newKey(), now())));
+    have = await read();
+  }
+  SECRET = have.secret || '';
+}
+const secretOf = env => { const s = env.SECRET || SECRET; if (!s) throw new Error('no signing secret'); return s; };
+const syncKey = async env => (await env.DB.prepare("SELECT v FROM site_keys WHERE k='sync'").first())?.v || '';
+
 async function sign(env, ...parts) {
-  const key = await crypto.subtle.importKey('raw', enc.encode(env.SECRET || 'dev-only-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey('raw', enc.encode(secretOf(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(parts.join('|')))).slice(0, 40);
 }
 
@@ -263,6 +290,10 @@ const MIGRATIONS = [
     const add = [['orig_ext', 'TEXT'], ['orig_size', 'INT'], ['orig_crc', 'INT'], ['orig_at', 'INT'], ['orig_acrc', 'INT'], ['orig_old', 'TEXT']].filter(([n]) => !have.includes(n));
     if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE tracks ADD COLUMN ${n} ${t}`)));
   },
+  /* 7: the keys a site makes for itself (B1, see siteKeys()): apart from settings, so no page and no backup carries them */
+  async env => {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS site_keys(k TEXT PRIMARY KEY, v TEXT, created REAL)').run();
+  },
 ];
 let ready = null;
 function init(env) {
@@ -273,6 +304,7 @@ function init(env) {
       await MIGRATIONS[n - 1](env);
       await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(String(n)).run();
     }
+    await siteKeys(env);
     if (await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) return;
     const n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM playlists) + (SELECT COUNT(*) FROM shows) AS n').first();
     const st = [env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('seeded', '1')")];
@@ -397,7 +429,7 @@ function notify(c, subject, detail, push = subject) {
 async function guard(c, b, max = 8, human = true) {
   if (b.website) throw new Err(400, 'Something went wrong — please reload the page.');
   const ip = c.req.headers.get('cf-connecting-ip') || '';
-  const k = hex(await crypto.subtle.digest('SHA-256', enc.encode(ip + new Date().toISOString().slice(0, 10) + (c.env.SECRET || '')))).slice(0, 16);
+  const k = hex(await crypto.subtle.digest('SHA-256', enc.encode(ip + new Date().toISOString().slice(0, 10) + secretOf(c.env)))).slice(0, 16);
   const n = await c.first('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', k, now() - 600);
   if (n.n >= max) throw new Err(429, 'Too many attempts — please try again in a few minutes.');
   c.ex.waitUntil(c.batch([c.st('INSERT INTO throttle VALUES(?, ?)', k, now()), c.st('DELETE FROM throttle WHERE t<?', now() - 86400)]));
@@ -1908,7 +1940,8 @@ async function toolRetag(c) {   // the tag tool replaced the stored files: take 
 /* ---------------------------------------------------------------- handlers: auth */
 async function apiLogin(c) {
   const b = await c.body();
-  if (!c.env.ADMIN_PASSWORD || !await same(String(b.password || ''), c.env.ADMIN_PASSWORD)) {
+  if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
+  if (!await same(String(b.password || ''), c.env.ADMIN_PASSWORD)) {
     await new Promise(r => setTimeout(r, 800));
     throw new Err(401, 'Wrong password.');
   }
@@ -2103,6 +2136,8 @@ async function admAll(c) {
     settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
     // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
     notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
+    // Set-up → Address: where the site is open now, and whether its main address is fixed in the config (SITE_URL)
+    address: { here: c.url.origin, main: canonBase(c), fixed: !!c.env.SITE_URL, own: ownAddress(c.url.hostname) },
   });
 }
 
@@ -2379,6 +2414,13 @@ async function admLookBack(c) {
 async function admSettings(c) {
   const b = await c.body();
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
+  if ('site_url' in b) {   // empty, or one https address without a path
+    const t = String(b.site_url || '').trim();
+    let u = null;
+    try { u = t && new URL(/^https?:\/\//i.test(t) ? t : 'https://' + t); } catch {}
+    if (t && (!u || !u.hostname.includes('.') || u.username || u.password)) throw new Err(400, 'That doesn’t look like an address. Write it like music.example.com.');
+    b.site_url = u ? 'https://' + u.host : '';
+  }
   const st = PUBLIC_SETTINGS.filter(k => k in b).map(k => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
     k, k === 'socials' ? JSON.stringify(b[k]) : String(b[k]).slice(0, 20000)));
   if (st.length) await c.batch(st);
@@ -2778,9 +2820,13 @@ async function upTrack(c) {
 }
 
 /* ---------------------------------------------------------------- the page shell, with search and link-preview tags
-   One public address counts for search engines (SITE_URL in wrangler.jsonc): every page names it as canonical, and
-   the same pages on any other address (the …workers.dev one, which old share links use) are marked noindex. */
-const canonBase = c => (c.env.SITE_URL || c.url.origin).replace(/\/$/, '');
+   One public address counts for search engines: every page names it as canonical, and the same pages on any other
+   address (the …workers.dev one, which old share links use) are marked noindex. It is SITE_URL when the config has one,
+   else the setting site_url, else the address the request came to. The setting fills itself (fetch()): a request can
+   only arrive under a name that the owner added to this Worker in Cloudflare, so the first one that is not a
+   workers.dev name or a local one is the site's own domain. Admin → Set-up → Address changes it. */
+const canonBase = c => (c.env.SITE_URL || c._settings?.site_url || c.url.origin).replace(/\/$/, '');
+const ownAddress = host => host.includes('.') && !/(\.workers\.dev|\.localhost|\.local|\.test)$|^[\d.]+$|:/.test(host);
 const fileSlug = c => slugify(c.artist);
 const isCanon = c => c.url.hostname === new URL(canonBase(c)).hostname || /^(localhost|127\.0\.0\.1)$/.test(c.url.hostname);
 const esc = v => String(v ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -3179,6 +3225,14 @@ const ROUTES = [
   R('POST', '/api/admin/media', admMedia, true),
   R('DELETE', '/api/admin/media/(\\d+)', async (c, id) => { await c.run('DELETE FROM media WHERE id=?', +id); return json({ ok: true }); }, true),
   R('POST', '/api/admin/settings', admSettings, true),
+  // the laptop tool's key: shown to, and made new by, the owner's own browser only (a key can't read or replace itself)
+  R('GET', '/api/admin/synckey', fromBrowser(async c => json(c.env.ADMIN_TOKEN ? { cloudflare: true } : { key: await syncKey(c.env) })), true),
+  R('POST', '/api/admin/synckey', fromBrowser(async c => {
+    if (c.env.ADMIN_TOKEN) throw new Err(400, 'This site’s sync key is kept in Cloudflare (ADMIN_TOKEN). Change it there.');
+    const key = newKey();
+    await c.run("INSERT INTO site_keys(k, v, created) VALUES('sync', ?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, created=excluded.created", key, now());
+    return json({ key });
+  }), true),
   R('PUT', '/api/admin/look/back', admLookBack, true),
   R('POST', '/api/admin/share', admShare, true),
   R('POST', '/api/admin/share/([\\w-]+)', admShareEdit, true),
@@ -3209,6 +3263,10 @@ export default {
       // simple CSRF guard: the site's own scripts always send this header; the sync tool uses its bearer token instead
       if (method !== 'GET' && req.headers.get('x-site') !== '1' && !tool) throw new Err(403, 'forbidden');
       const s = await c.settings();
+      if (!s.site_url && !env.SITE_URL && method === 'GET' && ownAddress(c.url.hostname)) {   // the first visit through the site's own domain
+        s.site_url = 'https://' + c.url.host;
+        await c.run("INSERT INTO settings(k, v) VALUES('site_url', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE settings.v=''", s.site_url);
+      }
       for (const [m, d] of Object.entries(MODULES)) if (s['mod_' + m] === 'off' && d.paths.test(path)) throw new Err(404, `${d.label} is switched off on this site.`);
       if (BRAND_FILES.test(path)) return await brandFile(c, path);
       for (const [m, rx, fn, admin] of ROUTES) {

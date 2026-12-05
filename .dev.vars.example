@@ -1,0 +1,4 @@
+# The one thing a new site asks for: the password for its admin (/admin).
+# The Deploy to Cloudflare button reads this file and asks for a value. For a local site, copy it to .dev.vars and fill it in.
+# Every other key (for signing links, for the laptop tool) is made by the site itself on its first start.
+ADMIN_PASSWORD=

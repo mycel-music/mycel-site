@@ -3353,8 +3353,9 @@ const mailHow = ['The site sends email through Resend (resend.com, free for smal
 /* a set-up list (ul.checks): each row a tick when it works; when not, a cross, what is missing and, quieter, what to do.
    Where Cloudflare keeps these is said once, under the list, when something is missing. */
 const checkRow = (ok, yes, no, how) => h('li' + (ok ? '.ok' : '.no'), I(ok ? 'check' : 'close'), h('span', ok ? yes : [h('b', no), how && h('small', how)]));
-const checkList = (...rows) => h('div.checks-w.measure-m', h('ul.checks', rows), rows.some(r => r.classList.contains('no')) &&
-  h('p.msg', 'In Cloudflare, keys and settings like these are under Workers & Pages → this site → Settings → Variables and Secrets.'));
+const checkBox = (rows, note) => h('div.checks-w.measure-m', h('ul.checks', rows), note && h('p.msg', note));   // note: where in Cloudflare the missing things are
+const checkList = (...rows) => checkBox(rows, rows.some(r => r.classList.contains('no')) &&
+  'In Cloudflare, keys and settings like these are under Workers & Pages → this site → Settings → Variables and Secrets.');
 
 /* The section every admin page is built from (.panel.sec in style.css); nothing else draws admin sections.
    o.n: a number or short fact beside the title; o.hot: one that needs attention; o.about: one line on what it is;
@@ -3473,6 +3474,7 @@ const ADM_ART = {
   bot: '<path class="f" d="M12 3.5l7 2.5v5.5c0 4.5-3 7.5-7 9c-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2l4-4"/>',
   storage: '<ellipse cx="12" cy="6.5" rx="7" ry="2.5" class="f"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
   password: '<circle class="f" cx="8" cy="12" r="4"/><path d="M12 12h8.5M17.5 12v3M20.5 12v2"/>',
+  address: '<circle cx="12" cy="12" r="9"/><path class="f" d="M12 3c3.2 3.2 3.2 14.8 0 18c-3.2-3.2-3.2-14.8 0-18z"/><path d="M3.5 12h17" class="d"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>', back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>', next: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
   eye: '<path d="M2.5 12s3.5-6 9.5-6s9.5 6 9.5 6s-3.5 6-9.5 6s-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/>', eyeoff: '<path d="M3 12s3.5-6 9-6c2 0 3.6.7 5 1.7M21 12s-3.5 6-9 6c-2 0-3.6-.7-5-1.7M4 20L20 4"/>',
   up: '<path d="M6 14l6-6l6 6"/>', down: '<path d="M6 10l6 6l6-6"/>',
@@ -3503,15 +3505,16 @@ const ADM_GROUPS = [
     ['visitors', 'Visitors', 'Visits to your page, counted without cookies.', 'Only you', 'statistics analytics cloudflare'],
     ['qr', 'QR scans', 'How often your stickers were scanned.', 'Only you', 'stickers codes']]],
   ['Set-up', [['features', 'Features', 'Switch whole parts on or off: superfans, team, promo, chat, QR.', 'Only you', 'modules switch'],
+    ['address', 'Address', 'Where your site lives on the web, and your own domain.', 'Only you', 'domain url link workers.dev custom name web'],
     ['email', 'Email & alerts', 'How the site writes to you and to others.', 'Only you', 'notifications resend ntfy push mail'],
     ['payments', 'Payments', 'PayPal for the shop and the pass.', 'Only you', 'paypal sandbox live keys money'],
     ['bot', 'Bot protection', 'Keeps spam out of your forms.', 'Only you', 'turnstile captcha spam key'],
     ['storage', 'Storage', 'How much space your music takes, and what it costs.', 'Only you', 'r2 cloudflare gb cost'],
-    ['password', 'Password & log out', 'Your admin password.', 'Only you', 'logout sign out token']]],
+    ['password', 'Password & sync key', 'Your admin password, the key of the laptop tool, and logging out.', 'Only you', 'logout sign out token key mycel.py laptop']]],
 ];
 const ADM_OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', removed: 'deleted', settings: 'profile' };
 const ADM_MOD = { promo: 'promo', team: 'team', qr: 'qr' };
-const ADM_SET = ['profile', 'look', 'sections', 'legal', 'donations', 'visitors', 'qr', 'features', 'email', 'bot', 'storage', 'password'];
+const ADM_SET = ['profile', 'look', 'sections', 'legal', 'donations', 'visitors', 'qr', 'features', 'address', 'email', 'bot', 'storage', 'password'];
 const admPage = k => ADM_GROUPS.flatMap(g => g[1].map(p => ({ k: p[0], t: p[1], d: p[2], who: p[3], q: p[4], g: g[0] }))).find(p => p.k === k);
 /* a quiet line that points to the page where the other half of something is: 'Money → Shop' as a link */
 const admSee = (text, k) => { const p = admPage(k); return h('p.msg.adm-see', text, h('a', { href: '/admin/' + k }, `${p.g} → ${p.t}`), '.'); };
@@ -3962,9 +3965,30 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       bot: () => section('Bot protection', { form: true, about: 'Cloudflare Turnstile checks that a person, not a program, fills in your public forms. Visitors usually notice nothing. Empty = no check.' },
         f('Cloudflare Turnstile site key (bot check on public forms)', 'turnstile_site_key', { ph: '0x4AAAA…' })),
       storage: () => storageSection(d),
-      password: () => section('Password and log out', {},
-        h('p.msg.measure-m', 'To change the admin password, ', ...cfSecrets(['ADMIN_PASSWORD']), ' with the new one (Workers & Pages → this site → Settings → Variables and Secrets). The key for the laptop sync tool, ', h('code', 'ADMIN_TOKEN'), ', is kept there too.'),
-        h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out'))),
+      address: () => { const a = d.address, host = u => u.replace(/^https?:\/\//, ''), own = a.fixed || !!st.site_url;
+        return section('Your site’s address', { about: 'Every site starts on an address from Cloudflare (…workers.dev). With a domain of your own, people and search engines find you under your name. The first address keeps working, so links you already sent stay good.' },
+          checkBox([checkRow(own, `Your main address is ${host(a.main)}`, 'No domain of your own yet',
+            [`Your site works as it is, at ${host(a.here)}. For your own name you need a domain in the same Cloudflare account (about $10 a year). Then add it to this site: `,
+              'Workers & Pages → this site → Settings → Domains & Routes → Add → Custom domain. Open your site once through the new address, and it becomes the main one by itself.'])]),
+          own && a.here !== a.main && h('p.msg.measure-m', `Right now you are looking at the site through ${host(a.here)}. Search engines are pointed to the main address.`),
+          a.fixed ? h('p.msg.measure-m', 'The main address is written in this site’s config file (', h('code', 'SITE_URL'), '), so it can’t be changed here.')
+            : subSection('Main address', f('The one address search engines list. Empty = your own domain, as soon as the site is opened through it', 'site_url', { ph: 'music.example.com' }))); },
+      password: async () => {
+        const k = await api('admin/synckey', undefined, 'GET');
+        const box = h('input.mono', { type: 'password', value: k.key || '', readOnly: true, 'aria-label': 'Sync key', autocomplete: 'off', onfocus: e => e.target.select() });
+        const show = h('button.btn', { type: 'button', onclick: () => { const on = box.type === 'password'; box.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; } }, 'Show');
+        const fresh = async () => {
+          if (!await ask({ title: 'Make a new sync key?', lead: 'The old key stops working at once. The laptop tool then asks for the new one: run “python3 tools/mycel.py setup” again.', buttons: [{ label: 'Make a new key', value: true, danger: true }] })) return;
+          try { box.value = (await api('admin/synckey', {})).key; toast('New key made'); } catch (e) { toast(e.message); }
+        };
+        return [section('Admin password', {},
+          h('p.msg.measure-m', 'To change the admin password, ', ...cfSecrets(['ADMIN_PASSWORD']), ' with the new one (Workers & Pages → this site → Settings → Variables and Secrets).')),
+        section('Sync key', { about: 'The laptop tool (tools/mycel.py) adds music with this key instead of your password. Keep it to yourself: whoever has it can add and change music. You only need it if you use that tool.' },
+          k.cloudflare ? h('p.msg.measure-m', 'This site’s key is kept in Cloudflare, as ', h('code', 'ADMIN_TOKEN'), ' (Workers & Pages → this site → Settings → Variables and Secrets).')
+            : h('div.measure-m', box, h('div.actions', show, h('button.btn', { type: 'button', onclick: () => navigator.clipboard.writeText(box.value).then(() => toast('Key copied'), () => { box.type = 'text'; show.textContent = 'Hide'; box.select(); }) }, 'Copy'),
+              h('button.btn', { type: 'button', onclick: fresh }, 'Make a new key')))),
+        section('Log out', { about: 'Logs you out on every device.' },
+          h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out')))]; },
     };
     add(await pages[tab]());
   }

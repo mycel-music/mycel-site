@@ -43,7 +43,7 @@ def load_config():
 def setup():
     cfg = json.loads(CONFIG.read_text()) if CONFIG.is_file() else {}
     site = input(f"Site address [{cfg.get('site', 'https://music.example.com')}]: ").strip() or cfg.get('site', '')
-    token = getpass.getpass('Sync token (ADMIN_TOKEN from Cloudflare; Enter keeps the saved one): ').strip() or cfg.get('token', '')
+    token = getpass.getpass('Sync key (from your site: Admin → Set-up → Password & sync key; Enter keeps the saved one): ').strip() or cfg.get('token', '')
     folders = cfg.get('folders') or DEFAULT_FOLDERS
     say('Folders to sync (one per line, empty line to keep):')
     for f in folders:

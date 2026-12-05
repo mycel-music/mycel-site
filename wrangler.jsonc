@@ -1,5 +1,7 @@
-// This site's config, with neutral defaults. Fill in your own names, then see README → Set up a new site.
-// Everything about the artist lives here, in D1 settings (Admin → Settings) and in R2. The code is never edited.
+// This site's config: the Worker, its database and its storage. The Deploy to Cloudflare button reads it, asks for the
+// names, and writes the new database's ID into the copy it makes (the ID below is only a placeholder).
+// Nothing about the artist is in here: the name, texts and switches are saved in Admin, the music in R2, and the one
+// secret (ADMIN_PASSWORD) in Cloudflare. A domain is added in Cloudflare too (Admin → Set-up → Address says how).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "my-music-site",
@@ -12,12 +14,6 @@
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "my-music-site" }],
   "workers_dev": true,
   "preview_urls": true,
-  // "routes": [{ "pattern": "music.example.com", "custom_domain": true }],
   "keep_vars": true,
-  "vars": {
-    "ARTIST": "Test Artist",                  // first-run name and tagline; change them later in Admin → Settings
-    "TAGLINE": "Music from the test bench."
-    // "SITE_URL": "https://music.example.com"  // once the site has its own domain
-  },
   "observability": { "enabled": true }
 }

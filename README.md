@@ -13,6 +13,30 @@ texts are in the [third-party notices](public/third-party.html), which every sit
 
 Rules for changing the code are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Start your own site
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mycel-music/mycel-site/tree/stable)
+
+You need two free accounts first: **Cloudflare** (it asks for a payment method once, for the storage; 10 GB are free)
+and **GitHub**.
+
+**What happens when you press it:**
+
+1. Cloudflare asks you to sign in and to connect your GitHub account.
+2. It shows one page with a few names (the site, its database, its storage; the suggestions are fine) and **one
+   question: an admin password**. Choose a long one that you use nowhere else. It is the only key to your site.
+3. Cloudflare copies this code into your own GitHub account, creates the database and the storage in your own
+   Cloudflare account, and puts the site online. That takes a minute or two.
+4. Your site is at `<name>.<your account>.workers.dev`. It calls itself “My music” until you name it. Open
+   `/admin` there, log in with your password, and start with **Your page → Profile**.
+
+Nothing else has to be set. The site makes its other keys itself on its first start and keeps them in its own
+database. Your own domain, email, PayPal and bot protection can be added later, in any order; Admin → Set-up says how
+for each.
+
+Everything is yours: the code copy in your GitHub, the site, the database and the music in your Cloudflare account.
+Nobody else has access, Mycel included.
+
 ## How it fits together
 
 | Part | Where | What it does |
@@ -22,7 +46,7 @@ Rules for changing the code are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | Audio, covers, brand | **Cloudflare R2** | one FLAC + one MP3 320 per track (and the uploaded WAV or AIFF with *Keep my originals*), covers, the artist's icons (`brand/`) |
 | Page files | `public/static/`, `templates/` | the single-page app; `public/` also holds the neutral icons used until the artist uploads theirs |
 | Adding music | **the artist's laptop** (`tools/mycel.py`) | reads synced folders, converts with ffmpeg, uploads |
-| Config | `wrangler.jsonc` | this site's Worker name, database, bucket, domain and a few vars |
+| Config | `wrangler.jsonc` | this site's Worker name, database and bucket; nothing about the artist |
 
 **WAV and AIFF downloads are made in the visitor's browser from the FLAC**, unless the artist chose *Keep my originals*
 (Admin → Storage): then their own WAV or AIFF goes out as it was uploaded, with fresh tags. The site never converts audio
@@ -39,8 +63,14 @@ The code is never edited for an artist. That keeps every site on the same code, 
 | Module switches: superfan pass, team, promo pool, chat and notes, QR stickers | D1 settings | Admin → Set-up → Features |
 | Shop (off / only you / everyone), prices, PayPal sandbox or live | D1 settings | Admin → Shop |
 | Icons, link-preview image, QR sticker files | R2 `brand/` | `tools/icons.py` + `tools/mycel.py brand` |
-| Worker name, D1 + R2 names, domain, `ARTIST`, `TAGLINE`, `SITE_URL` | `wrangler.jsonc` | once, at setup |
-| Passwords and keys | Worker secrets | Cloudflare dashboard |
+| Main address (the one search engines list) | D1 settings | fills itself on the first visit through the site's own domain; Admin → Set-up → Address |
+| Worker name, D1 + R2 names | `wrangler.jsonc` | once, by the Deploy button |
+| Admin password (`ADMIN_PASSWORD`) | Worker secret | once, asked by the Deploy button; changed in the Cloudflare dashboard |
+| Signing secret and the laptop tool's sync key | D1, table `site_keys` | made by the site on its first request; the sync key is shown in Admin → Set-up → Password & sync key |
+| Keys of other services (PayPal, Resend, Turnstile, ntfy) | Worker secrets | Cloudflare dashboard, when wanted |
+
+A site that already has `SECRET`, `ADMIN_TOKEN` or `SITE_URL` in Cloudflare or its config keeps using them: they win
+over what the site would make or find itself.
 
 **Aliases** (comma-separated) are other names the artist releases under. Tracks under the name or an alias count as
 the artist's own: they are preset "for sale" (remixes by others are not), stand out in written tracklists, and can be
@@ -49,33 +79,30 @@ picked for mixes.
 **Modules** that are off disappear from the site and their API answers "switched off"; nothing is deleted. With the
 superfan pass off, superfan releases are hidden from the public.
 
-## Set up a new site
+## Set up a new site by hand
 
-The pilot does this by hand with each artist; the steps become a deploy button and a setup command later.
+The button above does all of this. By hand, with [wrangler](https://developers.cloudflare.com/workers/wrangler/), it
+is the same four steps:
 
-1. **Cloudflare account** (the artist's own). R2 asks for a payment method once, even on the free plan.
-2. **Fill in the config:** in `wrangler.jsonc`, set `name`, the D1 and R2 names, and
-   `ARTIST` / `TAGLINE` (only the first-run defaults; later they are changed in Admin → Your page → Profile).
-3. **Create storage:** `npx wrangler d1 create <name>` (paste the ID into `wrangler.jsonc`) and
+1. **Names:** in `wrangler.jsonc`, set `name` and the D1 and R2 names.
+2. **Storage:** `npx wrangler d1 create <name>` (paste the ID into `wrangler.jsonc`) and
    `npx wrangler r2 bucket create <name>`.
-4. **Secrets:** `npx wrangler secret put` for each:
+3. **Deploy:** `npx wrangler deploy`. The first request creates the tables (see *Database changes*) and the site's
+   own keys. The site runs at `<name>.<account>.workers.dev`.
+4. **Admin password:** `npx wrangler secret put ADMIN_PASSWORD`. Until it is set, nobody can log in.
 
-   | Name | Value |
-   |---|---|
-   | `ADMIN_PASSWORD` | the password for /admin |
-   | `ADMIN_TOKEN` | a long random string, used by the upload tool |
-   | `SECRET` | another long random string (signs download links and the stats address) |
+Then, in any order:
 
-   Make a random string with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
-5. **Deploy:** `npx wrangler deploy`. The first request creates the tables (see *Database changes*). The site runs at
-   `<name>.<account>.workers.dev` until it has a domain.
-6. **Domain:** add `routes` with `custom_domain: true` and `SITE_URL` in `wrangler.jsonc`, then deploy again. Keep
-   `workers_dev: true` so the workers.dev address and links sent from it keep working. If the domain already serves
-   something else (a portfolio), check those DNS records stay as they are.
-7. **Brand:** `python3 tools/icons.py logo.svg --out brand/`, then `python3 tools/mycel.py brand brand/`.
-   QR sticker files go up with `--qr <folder>`.
-8. **Settings:** log in at `/admin`: Your page (name, bio, links, legal details, the look), Set-up → Features, then Money → Shop for PayPal.
-9. **Music:** on the artist's laptop, `python3 tools/mycel.py setup`, then `sync`.
+- **Settings:** log in at `/admin`: Your page (name, bio, links, legal details, the look), Set-up → Features, then
+  Money → Shop for PayPal.
+- **Domain:** in the Cloudflare dashboard, Workers & Pages → the site → Settings → Domains & Routes → Add → Custom
+  domain. Nothing is edited in the config. Open the site once through the new address and it becomes the main one
+  (Admin → Set-up → Address shows and changes it). The workers.dev address and links sent from it keep working. If the
+  domain already serves something else (a portfolio), check those DNS records stay as they are.
+- **Brand:** `python3 tools/icons.py logo.svg --out brand/`, then `python3 tools/mycel.py brand brand/`.
+  QR sticker files go up with `--qr <folder>`.
+- **Music:** in Admin, *Add music* uploads from the browser. Or, on the artist's laptop,
+  `python3 tools/mycel.py setup`, then `sync` (see *Adding music*).
 
 Optional: email through Resend (`RESEND_API_KEY`, `MAIL_FROM`, `NOTIFY_TO`), phone pushes
 (`NTFY_TOPIC`), bot protection with Turnstile (site key in Set-up → Bot protection, secret `TURNSTILE_SECRET`), PayPal
@@ -84,7 +111,7 @@ Optional: email through Resend (`RESEND_API_KEY`, `MAIL_FROM`, `NOTIFY_TO`), pho
 ## Adding music
 
 ```
-python3 tools/mycel.py setup             # once: site address, ADMIN_TOKEN, which folders to watch
+python3 tools/mycel.py setup             # once: site address, sync key (Admin → Set-up → Password & sync key), folders to watch
 python3 tools/mycel.py sync --dry-run    # see what would be uploaded
 python3 tools/mycel.py sync              # do it
 python3 tools/mycel.py watch             # keep going, every 10 minutes
@@ -115,8 +142,10 @@ npm install
 npx wrangler dev -c wrangler.example.jsonc --persist-to .wrangler/test   # a fresh "Test Artist" site on http://localhost:8787
 ```
 
-Secrets for local runs go in `.dev.vars` (not committed): `ADMIN_PASSWORD`, `ADMIN_TOKEN`, `SECRET`. Point the upload
-tool at `http://localhost:8787` to test uploads. Before changing anything about access, run
+For local runs, copy `.dev.vars.example` to `.dev.vars` (not committed) and give `ADMIN_PASSWORD` a value; that is
+the only secret. `wrangler.example.jsonc` is the test site's config (it only adds the name “Test Artist”);
+`wrangler.jsonc` is the one real sites and the Deploy button use. Point the upload tool at `http://localhost:8787`
+to test uploads. Before changing anything about access, run
 `python3 tools/access_test.py` against the local server.
 
 ## Limits worth knowing

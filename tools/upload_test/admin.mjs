@@ -30,7 +30,7 @@ let n = 0;
 const fresh = (name, sec = 4) => tone(join(dir, `${++n} ${name}.wav`), sec + n / 100, 44100, 'pcm_s16le');   // a new file each time: the site knows a file it has seen
 const pic = join(dir, 'shirt.png'); ff('-f', 'lavfi', '-i', 'color=c=0xc0502a:s=300x200', '-frames:v', '1', pic);
 const TABS = ['overview', 'releases', 'mixes', 'live', 'merch', 'deleted', 'profile', 'look', 'sections', 'legal', 'newsletter', 'superfans', 'promo', 'team', 'shop', 'pass', 'donations', 'sales',
-  'feedback', 'downloads', 'visitors', 'qr', 'features', 'email', 'payments', 'bot', 'storage', 'password'];
+  'feedback', 'downloads', 'visitors', 'qr', 'features', 'address', 'email', 'payments', 'bot', 'storage', 'password'];
 /* the tabs there were before, and the page each address leads to now */
 const OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', team: 'team', feedback: 'feedback', live: 'live', merch: 'merch', shop: 'shop', removed: 'deleted', settings: 'profile' };
 /* every section the tabs had (the map in the design note), by the title it has now, and the page it must be on */
@@ -38,11 +38,11 @@ const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], m
   newsletter: ['Subscribers'], team: ['Team', 'Roles'], feedback: ['Feedback'], downloads: ['Recent downloads'], live: ['Add a date', 'Dates'], merch: ['Add an item', 'Items'],
   shop: ['Shop', 'Prices'], payments: ['Payments'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
   profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
-  visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], password: ['Password and log out'] };
+  visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s address'], password: ['Admin password', 'Sync key', 'Log out'] };
 /* every field Settings → Site had, and the page it is on now */
 const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials', 'credit_name', 'credit_url'], sections: ['why', 'mycel_invite'], bot: ['turnstile_site_key'],
   donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_track_price', 'shop_tax_note', 'tip_after'],
-  payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
+  address: ['site_url'], payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 
 site = await startSite(dir);

@@ -145,5 +145,12 @@ in every change.
   after a change there, `make.py` packs it again (it needs the checkouts named in it), and the script in the new
   download must still build exactly our `mp3.wasm`. Never add anything that stops people from using their own
   `mp3.wasm`: the self-test checks the MP3 of another build instead of its bytes.
+- **A new site needs one secret, the admin password** (`.dev.vars.example`; the Deploy to Cloudflare button asks for what
+  that file lists). Never add a second one that a site needs to start: a key the site can make itself is made on its first
+  request (`siteKeys()` in the worker) and kept in the table `site_keys`, never in `settings`, which go to pages and into
+  backups. A secret that is set in Cloudflare wins over the site's own. `wrangler.jsonc` is what the button reads: no vars, no
+  names, no routes; the main address is the setting `site_url`, which fills itself (`ownAddress()`). After a change to any of
+  this, to signing in, or to Set-up → Address or Password & sync key, run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/firstrun.mjs`: a site started as the button makes it.
 - Touch gestures: replay them with `PointerEvent`s of `pointerType: 'touch'`, then check the element's size and
   position after letting go.

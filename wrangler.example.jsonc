@@ -1,5 +1,5 @@
-// A new Mycel site: copy this to wrangler.jsonc and fill in your own names, then see README → Set up a new site.
-// Everything about the artist lives here, in D1 settings (Admin → Settings) and in R2. The code is never edited.
+// The local test site, "Test Artist": for working on the code and for the tests in tools/upload_test (see README →
+// Working on the code). A real site uses wrangler.jsonc, which has no vars: these two only give the test site a name.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "my-music-site",
@@ -12,12 +12,10 @@
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "my-music-site" }],
   "workers_dev": true,
   "preview_urls": true,
-  // "routes": [{ "pattern": "music.example.com", "custom_domain": true }],
   "keep_vars": true,
   "vars": {
-    "ARTIST": "Test Artist",                  // first-run name and tagline; change them later in Admin → Settings
+    "ARTIST": "Test Artist",
     "TAGLINE": "Music from the test bench."
-    // "SITE_URL": "https://music.example.com"  // once the site has its own domain
   },
   "observability": { "enabled": true }
 }
