@@ -36,7 +36,7 @@ const MODULES = {
   chat: { label: 'Chat and notes', about: 'team chat and timed notes on private links, and the superfan chat', paths: /^\/api\/(thread|msg|fanchat)\b/ },
   qr: { label: 'QR stickers', about: 'count scans of printed stickers that point at /q', paths: /^\/api\/admin\/scans$/ },
 };
-const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
+const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)

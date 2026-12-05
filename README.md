@@ -76,7 +76,7 @@ The code is never edited for an artist. That keeps every site on the same code, 
 
 | What | Where | Set by |
 |---|---|---|
-| Name, tagline, aliases, genres, bio, links, legal details, footer credit | D1 settings | Admin → Your page (Profile, Legal page) |
+| Name, tagline, aliases, genres, bio, links, legal details | D1 settings | Admin → Your page (Profile, Legal page) |
 | Module switches: superfan pass, team, promo pool, chat and notes, QR stickers | D1 settings | Admin → Set-up → Features |
 | Shop (off / only you / everyone), prices, PayPal sandbox or live | D1 settings | Admin → Shop |
 | Icons, link-preview image, QR sticker files | R2 `brand/` | `tools/icons.py` + `tools/mycel.py brand` |

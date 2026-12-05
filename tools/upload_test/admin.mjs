@@ -40,7 +40,7 @@ const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], m
   profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
   visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s address'], password: ['Admin password', 'Sync key', 'Log out'] };
 /* every field Settings → Site had, and the page it is on now */
-const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials', 'credit_name', 'credit_url'], sections: ['why', 'mycel_invite'], bot: ['turnstile_site_key'],
+const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials'], sections: ['why', 'mycel_invite'], bot: ['turnstile_site_key'],
   donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_track_price', 'shop_tax_note', 'tip_after'],
   address: ['site_url'], payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };

@@ -128,6 +128,14 @@ try {
           await page.locator('input[type=password]').fill(site.secrets.ADMIN_PASSWORD); await page.getByRole('button', { name: 'Log in' }).click(); await page.waitForTimeout(1500);
           check(await page.locator('.adm-item').count() > 20, 'the admin password opens Admin');
           check(await page.title() === 'Admin – My music', 'Admin’s title: “Admin – My music”', await page.title());
+          await page.goto(site.base + '/'); await page.waitForTimeout(800);   // the footer credit: the same on every site, and no setting for it
+          const by = await page.evaluate(() => { const s = document.querySelector('#foot .foot-l span'), l = s?.querySelector('a'); return { text: s?.textContent, href: l?.href }; });
+          check(by.text === 'Made with Mycel' && by.href === 'https://mycelmusic.com/', 'the footer says “Made with Mycel”, linked to mycelmusic.com', JSON.stringify(by));
+          await page.goto(site.base + '/admin/profile'); await page.waitForTimeout(800);
+          const sets = await page.evaluate(() => [...document.querySelectorAll('.adm-pg [data-set]')].map(x => x.dataset.set));
+          check(sets.includes('genres') && !sets.some(k => /credit/.test(k)), 'Profile has no fields for the footer credit', sets.join(' '));
+          const r = await page.evaluate(() => fetch('/api/admin/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Site': '1' }, body: JSON.stringify({ credit_name: 'Someone else' }) }).then(() => fetch('/api/site').then(x => x.text())));
+          check(!/Someone else/.test(r), 'and the credit cannot be set through the API either');
         } else await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.base, httpOnly: true, sameSite: 'Lax' }]);
         const scan = () => page.evaluate(() => {
           const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), hits = [];

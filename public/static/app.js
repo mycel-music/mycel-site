@@ -592,7 +592,7 @@ function shell() {
         s.member?.inbox ? h('span.inbox', { title: `${s.member.inbox} new from ${st.artist}` }, String(s.member.inbox)) : null),
       s.fan && !s.admin && !s.member && h('a', { href: '#', onclick: e => { e.preventDefault(); openFanAccount(); } }, 'superfan'),
       h('button.find', { type: 'button', 'aria-label': 'Search', title: 'Search', onclick: openSearch, innerHTML: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>' }), sw)));
-  $('#foot').replaceChildren(h('div.wrap', h('span.foot-l', st.credit_name && h('span', 'Made by ', st.credit_url ? h('a', { href: st.credit_url, target: '_blank', rel: 'noopener' }, st.credit_name) : st.credit_name), h('a', { href: '/legal#impressum' }, 'Impressum'), h('a', { href: '/legal#privacy' }, 'Privacy')),
+  $('#foot').replaceChildren(h('div.wrap', h('span.foot-l', h('span', 'Made with ', h('a', { href: MYCEL_URL, target: '_blank', rel: 'noopener' }, 'Mycel')), h('a', { href: '/legal#impressum' }, 'Impressum'), h('a', { href: '/legal#privacy' }, 'Privacy')),
     s.fan && !s.admin && !s.member ? h('a', { href: '#', onclick: e => { e.preventDefault(); openFanAccount(); } }, 'superfan') : h('a', { href: '/admin' }, s.admin ? 'admin' : s.member ? 'team' : 'login')));
   spy();
 }
@@ -1085,7 +1085,8 @@ async function viewHome() {
 
 /* ------------------------------------------------------------ why this page exists */
 
-/* Mycel's home until it has an address of its own: where a site without the invite form sends artists who want one */
+/* Mycel's home: where a site without the invite form sends artists who want one, and where every site's footer
+   (“Made with Mycel”, the same on all, not a setting) links to */
 const MYCEL_URL = 'https://mycelmusic.com';
 const shopOn = () => S.site.settings.shop === 'on';
 /* The way into /why from the home page: a card set on the hero's lines (label on the crumb's line, top level with the
@@ -3488,7 +3489,7 @@ const ADM_GROUPS = [
     ['live', 'Live dates', 'Upcoming and past gigs.', 'Everyone', 'gigs shows tour concerts'],
     ['merch', 'Merch', 'Things you sell elsewhere, with a link to the shop.', 'Everyone', 'shirts records posters'],
     ['deleted', 'Deleted tracks', 'What was deleted, when and why. The sync tool won’t bring them back.', 'Only you', 'removed log sync']]],
-  ['Your page', [['profile', 'Profile', 'Your name, tagline, intro, bio and links: most of the text on your page.', 'Everyone', 'site artist name bio contact socials aliases genres footer credit'],
+  ['Your page', [['profile', 'Profile', 'Your name, tagline, intro, bio and links: most of the text on your page.', 'Everyone', 'site artist name bio contact socials aliases genres'],
     ['look', 'Look', 'Colours, type, background and the order of the sections on your page.', 'Everyone', 'theme colours colors preset accent font background picture grain order design'],
     ['sections', 'Sections', 'Which parts show on your page, and the “Why this page exists” page.', 'Everyone', 'why mycel form home'],
     ['legal', 'Legal page', 'The name and address the law asks for.', 'Everyone', 'impressum address privacy']]],
@@ -3942,8 +3943,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         f('Contact email (shown publicly)', 'contact'), f('Contact name — e.g. who handles booking', 'contact_name')),
         section('Also you', { form: true },
         f('Other names you release under — comma-separated; tracks under these count as yours (for sale, tracklists, mixes)', 'aliases', { ph: 'Alias, Duo name' }),
-        f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }),
-        f('Footer credit — e.g. who made the site (empty = none)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' }))],
+        f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }))],
       look: () => lookEditor(st),
       sections: () => [section('The page “Why this page exists”', { form: true, about: 'A page at /why that tells visitors why you run your own site. ' + saves },
         h('div.two', h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']])),
