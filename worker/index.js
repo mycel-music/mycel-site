@@ -36,7 +36,7 @@ const MODULES = {
   chat: { label: 'Chat and notes', about: 'team chat and timed notes on private links, and the superfan chat', paths: /^\/api\/(thread|msg|fanchat)\b/ },
   qr: { label: 'QR stickers', about: 'count scans of printed stickers that point at /q', paths: /^\/api\/admin\/scans$/ },
 };
-const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
+const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
@@ -46,6 +46,11 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', bio
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
 let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
 const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
+/* The footer says "Made with Mycel" on every site. A site whose own config sets FOOTER_CREDIT to "editable" may put its
+   own "Made by …" credit there instead (Profile → "Also you"); on every other site the two settings don't exist. */
+const CREDIT_KEYS = ['credit_name', 'credit_url'];
+const creditOn = env => env.FOOTER_CREDIT === 'editable';
+const withCredit = (env, settings) => { if (creditOn(env)) settings.credit_editable = true; else for (const k of CREDIT_KEYS) delete settings[k]; return settings; };
 const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals'];   // saved with the others, sent to the owner's browser only
 const COOKIE = 'site_s';   // the session cookie
 const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit'];
@@ -576,7 +581,7 @@ async function apiSite(c) {
     c.st('SELECT * FROM shows ORDER BY date'), c.st('SELECT * FROM merch ORDER BY id DESC'),
     c.st("SELECT * FROM media ORDER BY COALESCE(NULLIF(date,''),'0') DESC, id DESC")]);
   const s = await c.settings();
-  const settings = Object.fromEntries(PUBLIC_SETTINGS.filter(k => admin || !OWNER_SETTINGS.includes(k)).map(k => [k, s[k]]));
+  const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.filter(k => admin || !OWNER_SETTINGS.includes(k)).map(k => [k, s[k]])));
   settings.socials = JSON.parse(settings.socials || '[]');
   const mb = await c.member(), fan = await c.fan(), team = mb && mb.role !== FAN_ROLE;
   if (!admin && s.mod_superfan === 'off') for (let i = pls.length - 1; i >= 0; i--) if (pls[i].visibility === 'fan') pls.splice(i, 1);
@@ -2126,7 +2131,7 @@ async function admAll(c) {
     c.st(`SELECT d.*, p.title AS playlist, t.title AS track FROM downloads d LEFT JOIN playlists p ON p.id=d.playlist_id
           LEFT JOIN tracks t ON t.id=d.track_id ORDER BY d.created DESC LIMIT 200`)]);
   const s = await c.settings();
-  const settings = Object.fromEntries(PUBLIC_SETTINGS.map(k => [k, s[k]]));
+  const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.map(k => [k, s[k]])));
   settings.socials = JSON.parse(settings.socials || '[]');
   /* real sales this month (UTC, like Money → Sales), for the Overview: from the site's own orders, PayPal is not asked */
   const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0 AND COALESCE(paid, created) >= ?", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
@@ -2414,6 +2419,8 @@ async function admLookBack(c) {
 async function admSettings(c) {
   const b = await c.body();
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
+  if (!creditOn(c.env)) for (const k of CREDIT_KEYS) delete b[k];
+  if ('credit_url' in b && b.credit_url && !/^https?:\/\/[^\s]+$/i.test(String(b.credit_url).trim())) throw new Err(400, 'The credit link must start with https://.');
   if ('site_url' in b) {   // empty, or one https address without a path
     const t = String(b.site_url || '').trim();
     let u = null;

@@ -89,6 +89,10 @@ The code is never edited for an artist. That keeps every site on the same code, 
 A site that already has `SECRET`, `ADMIN_TOKEN` or `SITE_URL` in Cloudflare or its config keeps using them: they win
 over what the site would make or find itself.
 
+The footer says "Made with Mycel" on every site. A site whose config sets the variable `FOOTER_CREDIT` to `editable`
+gets two more fields in Profile → "Also you" and may show its own "Made by …" credit there instead; left empty, the
+footer stays "Made with Mycel".
+
 **Aliases** (comma-separated) are other names the artist releases under. Tracks under the name or an alias count as
 the artist's own: they are preset "for sale" (remixes by others are not), stand out in written tracklists, and can be
 picked for mixes.
