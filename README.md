@@ -15,20 +15,37 @@ Rules for changing the code are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Start your own site
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mycel-music/mycel-site/tree/stable)
+**Before you press the button** (once, about ten minutes):
 
-You need two free accounts first: **Cloudflare** (it asks for a payment method once, for the storage; 10 GB are free)
-and **GitHub**.
+1. A **Cloudflare** account (free).
+2. In that account, **switch on the storage**: in the Cloudflare dashboard open *R2 Object Storage* and add the R2
+   subscription. It asks for a payment method and costs nothing up to 10 GB a month (about 150 tracks of 7 minutes).
+   Do this first: without it the button stops with an error that is easy to miss at the top of its page.
+3. A **GitHub** account (free). Your copy of the code will live there.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mycel-music/mycel-site/tree/stable)
 
 **What happens when you press it:**
 
-1. Cloudflare asks you to sign in and to connect your GitHub account.
-2. It shows one page with a few names (the site, its database, its storage; the suggestions are fine) and **one
-   question: an admin password**. Choose a long one that you use nowhere else. It is the only key to your site.
-3. Cloudflare copies this code into your own GitHub account, creates the database and the storage in your own
-   Cloudflare account, and puts the site online. That takes a minute or two.
-4. Your site is at `<name>.<your account>.workers.dev`. It calls itself “My music” until you name it. Open
+1. Cloudflare asks you to sign in, and shows a page called “Set up your application”.
+2. **Connect GitHub** (the first time only): under *Git account* choose *New GitHub connection*. GitHub asks which
+   repositories Cloudflare may use; “All repositories” is the simple answer for a new account. Afterwards Cloudflare
+   may show a page called “Select a repository” instead of bringing you back. If it does, leave it and press the
+   button above again: your GitHub account is now offered under *Git account*.
+3. On “Set up your application”:
+   - tick **Create private Git repository**, unless you want your copy to be public;
+   - the names (the site, its database, its storage) can stay as suggested, or use your own;
+   - **one question: an admin password** (`ADMIN_PASSWORD`). Choose a long one that you use nowhere else. It is the
+     only key to your site;
+   - leave everything else as it is.
+4. Press **Deploy**. If nothing seems to happen, scroll to the top of the page: errors are shown there.
+5. Cloudflare copies this code into your own GitHub account, creates the database and the storage in your own
+   Cloudflare account, and puts the site online. That takes a minute or two; the address can need another minute
+   before it answers.
+6. Your site is at `<name>.<your account>.workers.dev`. It calls itself “My music” until you name it. Open
    `/admin` there, log in with your password, and start with **Your page → Profile**.
+
+(Cloudflare's and GitHub's pages as they were on 5 December 2026; they change their wording from time to time.)
 
 Nothing else has to be set. The site makes its other keys itself on its first start and keeps them in its own
 database. Your own domain, email, PayPal and bot protection can be added later, in any order; Admin → Set-up says how
