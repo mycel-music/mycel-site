@@ -49,7 +49,7 @@ const store = {
     localStorage.setItem('site.carried', '1');
   } catch {} },
 };
-/* the artist's name, and whether a module is switched on (Admin → Settings → Modules) */
+/* the artist's name, and whether a module is switched on (Admin → Set-up → Features) */
 const ART = () => S.site?.settings.artist || '';
 const modOn = m => S.site?.settings['mod_' + m] !== 'off';
 const escRx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1086,7 +1086,7 @@ async function viewHome() {
 /* ------------------------------------------------------------ why this page exists */
 
 /* Mycel's home until it has an address of its own: where a site without the invite form sends artists who want one */
-const MYCEL_URL = 'https://music.ericoake.com/why#mycel';
+const MYCEL_URL = 'https://mycelmusic.com';
 const shopOn = () => S.site.settings.shop === 'on';
 /* The way into /why from the home page: a card set on the hero's lines (label on the crumb's line, top level with the
    headline, bottom level with the last row on the left), with a mycelium growing on it (below). */
@@ -1676,7 +1676,7 @@ function coverBatch(pls, done) {
 /* the editor of a release or playlist: the laptop tool is the other way in, said quietly */
 const syncHint = () => h('p.msg', 'You can also upload from your laptop with the sync tool: ', h('code', 'python3 tools/mycel.py sync'), '. Its tracks land in your library, and you add them here with Add from library.');
 
-/* Admin → Settings and Shop: a field saves itself when you leave it (a menu when you pick something). Saves run one
+/* The admin's settings pages and Shop: a field saves itself when you leave it (a menu when you pick something). Saves run one
    after another, so the last change wins. st: the settings as saved. o.get: the value to save; o.check: false or a
    message refuses it and the old value comes back (it may ask first); o.after: runs once it is saved. If saving fails,
    what you typed stays, the field is marked and can be tried again. */
@@ -1879,7 +1879,7 @@ async function viewPlaylist(slug) {
   if (S.jump && edit) { const it = S.jump; S.jump = null; setTimeout(() => edJump(it), 150); }   // a line of the check, tapped in Shop
 }
 
-/* Admin → Settings: how many people came through the QR stickers (counted at /q, no personal data) */
+/* Admin → Activity → QR scans: how many people came through the QR stickers (counted at /q, no personal data) */
 function qrPanel() {
   const el = h('div.qr-panel', h('p.mut', 'Loading…'));
   api('admin/scans').then(d => {
@@ -2686,7 +2686,7 @@ function gate(p) {
   return { box: box.childElementCount ? box : null, wide: wide.childElementCount ? wide : null };
 }
 
-/* Impressum + privacy notice. Facts come from Admin → Settings; the text describes what this site really does. */
+/* Impressum + privacy notice. Facts come from Admin → Your page (Profile, Legal page); the text describes what this site really does. */
 /* ---------------------------------------------------------------- superfan pass: the deal, the locked page, the account */
 const fanDeal = () => S.site.settings.fan_text || 'One payment, twelve months. You hear what I am working on before anyone else: drafts, work in progress, things that may never come out. No subscription — it simply ends after a year.';
 function fanBox(p) {
@@ -3393,7 +3393,7 @@ function r2Shares(tracks, pls) {
   }
   return { by, nowhere };
 }
-/* the meter, in the upload popup and in Admin → Settings: what is there, what this upload has brought, what is still
+/* the meter, in the upload popup and in Admin → Set-up → Storage: what is there, what this upload has brought, what is still
    to come (in bytes; together they are the whole) */
 function r2Meter(...notes) {
   const was = h('i.was'), neu = h('i.new'), est = h('i.est'), t = h('b'), more = h('span');
@@ -3415,7 +3415,7 @@ function saveKeep(v) {
   return S.keepSave = (S.keepSave || Promise.resolve()).catch(() => {}).then(() => api('admin/settings', { keep_originals: v }))
     .catch(e => { if (st.keep_originals === v) st.keep_originals = was; throw e; });
 }
-function storageSection(d) {   // Admin → Settings → Storage
+function storageSection(d) {   // Admin → Set-up → Storage
   const used = d.storage_bytes || 0, over = r2Over(used), { by, nowhere } = r2Shares(d.tracks, S.site.playlists);
   const rows = [...S.site.playlists.filter(p => by.get(p.slug)?.n).map(p => ({ p, ...by.get(p.slug) })), nowhere.n && { p: null, ...nowhere }].filter(Boolean)
     .sort((a, b) => b.size - a.size || (a.p?.title || '').localeCompare(b.p?.title || ''));
@@ -4185,7 +4185,7 @@ async function admOverview(d) {
     setTimeout(() => toast({ confirmed: 'Subscription confirmed — thank you.', unsubscribed: 'You’re unsubscribed. Sorry to see you go.', invalid: 'That link is no longer valid.' }[l] || ''), 1200); } }
 route();
 
-/* Admin → Settings → Modules (the Worker's MODULES has the same keys) */
+/* Admin → Set-up → Features (the Worker's MODULES has the same keys) */
 const MODULE_LIST = [['superfan', 'Superfan pass', 'a 12-month pass that opens superfan releases'], ['team', 'Team', 'team accounts with roles, sign-in links, playlists and sends'],
   ['promo', 'Promo pool', 'DJs, labels and press apply for promo links'], ['chat', 'Chat and notes', 'team chat and timed notes on private links, and the superfan chat'],
   ['qr', 'QR stickers', 'count scans of printed stickers that point at /q']];

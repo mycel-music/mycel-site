@@ -1,9 +1,9 @@
 /*
  * Mycel — Cloudflare Worker: an artist's site, its API, streaming and downloads.
  *
- * Every artist runs the same code. Everything about the artist lives in D1 settings (Admin → Settings), R2
+ * Every artist runs the same code. Everything about the artist lives in D1 settings (the admin's pages), R2
  * (music, covers, brand files under brand/) and the site's own wrangler.jsonc (names, IDs, domain, vars):
- *   ARTIST, TAGLINE   first-run defaults for the name and tagline, until they are saved in Admin → Settings
+ *   ARTIST, TAGLINE   first-run defaults for the name and tagline, until they are saved in Admin → Your page → Profile
  *   SITE_URL          the one public address search engines should index
  *   LEGACY_COOKIE     an older session cookie name to carry over, so nobody is signed out by a rename
  *
@@ -23,7 +23,7 @@ import SEED from '../seed.json';
 import { EmailMessage } from 'cloudflare:email';
 
 const enc = new TextEncoder();
-/* Modules: switched in Admin → Settings → Modules. Off hides the feature and closes its API; data stays.
+/* Modules: switched in Admin → Set-up → Features. Off hides the feature and closes its API; data stays.
    The shop has its own switch (off / only you / everyone) in Admin → Shop. */
 const MODULES = {
   superfan: { label: 'Superfan pass', about: 'a 12-month pass that opens superfan releases', paths: /^\/api\/(shop\/pass|fan\/|admin\/fan\/)/ },
@@ -1476,11 +1476,11 @@ async function zipResponse(c, entries, cover, filename, known) {
    PAYPAL_SANDBOX_CLIENT_ID + PAYPAL_SANDBOX_SECRET (test money).
    A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more.
    Only tracks with the "for sale" tick are sold: preset on for the artist's own tracks and remixes (the name or an alias in
-   Admin → Settings), off for other
+   Admin → Your page → Profile), off for other
    artists' tracks and their remixes. The buyer is sent to PayPal, comes back to /shop/return, and the Worker captures
    the payment with PayPal itself before any download opens. Each order gets a personal link (/order/<token>). */
 const LOSSLESS_EXTRA = 100, ORDER_DAYS = 30, DL_MAX = 10;
-/* the artist's name and aliases (Admin → Settings), as one regex alternative for whole-word matches */
+/* the artist's name and aliases (Admin → Your page → Profile), as one regex alternative for whole-word matches */
 const artistNames = s => [s.artist, ...String(s.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
 const namesRx = s => artistNames(s).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '(?!)';
 function autoSale(t, p, s) {   // yours: your track, or the release artist's own track (an alias of yours) unless it is a various-artists release
@@ -2886,7 +2886,7 @@ async function shell(c) {
     meta('og:image', img), imgWH ? meta('og:image:width', imgWH[0]) + meta('og:image:height', imgWH[1]) : '', meta('og:image:alt', img.endsWith('/og.png') ? `${s.artist} logo` : `Cover of ${title}`),
     meta('twitter:card', img.endsWith('/og.png') ? 'summary_large_image' : 'summary', 'name'), extra, view ? view.ld : '',
   ].join('');
-  // Cloudflare Web Analytics: cookie-free, no personal profiles; only when a token is set in Admin → Settings
+  // Cloudflare Web Analytics: cookie-free, no personal profiles; only when a token is set in Admin → Activity → Visitors
   const beacon = /^[\w-]{10,64}$/.test(s.analytics_token || '') ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${s.analytics_token}"}'></script>` : '';
   /* the look: its colours are in the page itself, after the stylesheet, so no visitor sees the standard colours first */
   const look = lookOf(s), css = lookCss(look), [tl, td] = themeColors(look);
@@ -3207,8 +3207,7 @@ export default {
       const mcp = /^\/mcp\/([0-9a-f]{40})$/.exec(path);   // the stats connector: its own key, no browser involved
       if (mcp) return await mcpStats(c, mcp[1]);
       // simple CSRF guard: the site's own scripts always send this header; the sync tool uses its bearer token instead
-      // X-Oake is the header's old name: a tab or home-screen app opened before the rename still sends it
-      if (method !== 'GET' && req.headers.get('x-site') !== '1' && req.headers.get('x-oake') !== '1' && !tool) throw new Err(403, 'forbidden');
+      if (method !== 'GET' && req.headers.get('x-site') !== '1' && !tool) throw new Err(403, 'forbidden');
       const s = await c.settings();
       for (const [m, d] of Object.entries(MODULES)) if (s['mod_' + m] === 'off' && d.paths.test(path)) throw new Err(404, `${d.label} is switched off on this site.`);
       if (BRAND_FILES.test(path)) return await brandFile(c, path);
