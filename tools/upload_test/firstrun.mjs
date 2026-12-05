@@ -51,7 +51,8 @@ try {
   site = await startSite(dir, BUTTON);
   let s = await settings();
   check(s.artist === 'My music' && s.tagline === '', 'it calls itself “My music”, with no tagline', `${s.artist} / ${s.tagline}`);
-  check(/<title>My music/.test((await ask('/')).text), 'the page’s title says so too');
+  const first = (await ask('/')).text;
+  check(/<title>My music<\/title>/.test(first) && /property="og:title" content="My music"/.test(first) && !/<p><\/p>/.test(first), 'the page’s title is “My music”, with no dash left over from the missing tagline', /<title>[^<]*<\/title>/.exec(first)?.[0]);
   check((await ask('/api/login', { body: { password: 'wrong' } })).status === 401 && !!site.session, 'the admin password signs in, a wrong one does not');
   const keys = Object.fromEntries(site.sql('SELECT k, v FROM site_keys').map(r => [r.k, r.v]));
   check(Object.keys(keys).sort().join() === 'secret,sync' && keys.secret.length >= 40 && keys.sync.length >= 40 && keys.secret !== keys.sync, 'the site made a signing secret and a sync key (each 40 characters or more)', Object.keys(keys).join());
@@ -184,6 +185,7 @@ try {
   check(cf.json?.cloudflare === true && !cf.text.includes(site.secrets.ADMIN_TOKEN) && (await own('/api/admin/synckey', { body: {} })).status === 400, 'Admin says the key is kept in Cloudflare, shows nothing and makes no new one');
   s = await settings();
   check(s.artist === 'Earlier Artist' && s.tagline === 'Here before.', 'a name and tagline from its config still count', `${s.artist} / ${s.tagline}`);
+  check(/<title>Earlier Artist — Here before\.<\/title>/.test((await ask('/')).text), 'with a tagline the title is “name — tagline”, as before');
   await ask('/', { host: 'other.example.com' });
   check((await settings()).site_url === '' && await canon('music.example.net') === 'https://music.example.net/' && /noindex/.test((await ask('/', { host: 'other.example.com' })).text) && (await own('/api/admin/all')).json.address.main === 'https://music.example.net' && (await own('/api/admin/all')).json.address.fixed === true, 'SITE_URL from its config stays the main address, whatever domain is visited');
   await site.stop();

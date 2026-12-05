@@ -2882,14 +2882,14 @@ async function crawlerView(c, s, base, p) {
   const parts = { live: (shows.length ? `<h2>Live</h2><ul>${shows.map(g => `<li>${fmtDate(g.date)} — ${esc(g.city)} — ${g.url ? `<a href="${esc(g.url)}">${esc(g.venue)}</a>` : esc(g.venue)}</li>`).join('')}</ul>` : ''),
     music: (rels.length ? `<h2>Releases</h2><ul>${rels.map(r => `<li><a href="/p/${encodeURIComponent(r.slug)}">${esc(r.title)}</a>${r.label ? ' — ' + esc(r.label) : ''}${r.visibility === 'teaser' ? ' (' + esc(r.soon || 'coming soon') + ')' : r.date ? ' (' + r.date.slice(0, 4) + ')' : ''}</li>`).join('')}</ul>` : ''),
     bio: (s.bio ? `<p>${esc(s.bio)}</p>` : '') + (s.contact ? `<h2>Booking</h2><p>${esc(s.contact_name || '')} <a href="mailto:${esc(s.contact)}">${esc(s.contact)}</a></p>` : '') };
-  const html = `<div class="ssr wrap"><h1>${esc(s.artist)}</h1><p>${esc(s.tagline)}</p>` + sectionsOf(s).map(k => parts[k] || '').join('') + '</div>';
+  const html = `<div class="ssr wrap"><h1>${esc(s.artist)}</h1>${s.tagline ? `<p>${esc(s.tagline)}</p>` : ''}` + sectionsOf(s).map(k => parts[k] || '').join('') + '</div>';
   return { ld: ldScript(ld), html };
 }
 
 async function shell(c) {
   const s = await c.settings(), base = canonBase(c), path = c.url.pathname;
   const onCanon = isCanon(c);
-  let title = `${s.artist} — ${s.tagline}`, desc = clip(s.bio, 160) || s.tagline, type = 'website';
+  let title = s.tagline ? `${s.artist} — ${s.tagline}` : s.artist, desc = clip(s.bio, 160) || s.tagline, type = 'website';
   let img = `${base}/og.png`, imgWH = [1200, 630], index = true, status = 200, extra = '';
   const m = /^\/p\/([^/]+)\/?$/.exec(path);
   let view = null;
