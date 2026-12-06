@@ -92,6 +92,12 @@ in every change.
 - **Admin pages are listed once, in `ADM_GROUPS`** (`app.js`): group, address, name, one line about it, who sees it, and
   extra words the search finds. A new page goes there and into `TABS` in `admin.mjs`. An address that is renamed goes into
   `ADM_OLD`, so old links and bookmarks keep working. To point from one page to another, use `admSee()`.
+- **A new site starts with the first steps and a folded admin menu** (`fsCard()`, `fsName()` and the `.adm-fold` rows in
+  `app.js`; the owner-only settings `first_steps` and `adm_menu`). A step is done when the site's own data says so, never
+  because someone clicked it; a new step goes into `FS_STEPS` and `fsSteps()`. A site that existed before never gets either
+  unasked (migration 8). The other tests put both away (`startSite()` without `fresh`), so after a change to the Overview,
+  the sidebar, Set-up → Features or the start of Add music, also run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/firststeps.mjs`: a site as the button makes it.
 - **The page's look** (presets, accents, own colours, background, type, order of the home sections) is all in
   `public/static/look.js`. The worker and the editor both import that one file, so what the editor shows is what the
   worker writes into the page's `<head>`. The first preset, Original, with nothing changed writes nothing: the page is
