@@ -156,6 +156,7 @@ try {
         await page.goto(site.base + '/admin/address'); await page.waitForTimeout(900);
         let t = await page.locator('#app').innerText(), sc = await scan();
         check(/No domain of your own yet/.test(t) && t.includes(`localhost:${site.port}`) && /Domains & Routes/.test(t) && await page.locator('.checks li.no svg').count() === 1, `${tag}: Address says there is no own domain yet, where the site is, and how to add one, with a drawn mark`);
+        check(/Bought your domain elsewhere/.test(t) && /nameservers/.test(t) && /email keep working/.test(t), `${tag}: … and how a domain bought elsewhere comes to Cloudflare without breaking its website and email`);
         check(!sc.hits.length && !sc.wide, `${tag}: Address has no stray text and is not too wide`, [...sc.hits, sc.wide && 'too wide'].filter(Boolean).join(' | '));
         if (shots) await page.screenshot({ path: join(shots, `${engine}-${sz}-${theme}-address-new.png`), fullPage: true });
         const field = page.locator('[data-set="site_url"]');

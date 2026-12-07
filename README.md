@@ -119,8 +119,12 @@ Then, in any order:
   Money → Shop for PayPal.
 - **Domain:** in the Cloudflare dashboard, Workers & Pages → the site → Settings → Domains & Routes → Add → Custom
   domain. Nothing is edited in the config. Open the site once through the new address and it becomes the main one
-  (Admin → Set-up → Address shows and changes it). The workers.dev address and links sent from it keep working. If the
-  domain already serves something else (a portfolio), check those DNS records stay as they are.
+  (Admin → Set-up → Address shows and changes it). The workers.dev address and links sent from it keep working. The
+  domain must be in the same Cloudflare account (a Custom Domain needs an active Cloudflare zone); a subdomain such as
+  `music.yourlabel.com` works too. A domain bought elsewhere is onboarded in Cloudflare first: Cloudflare copies its
+  DNS records and names two nameservers to set at the registrar. Its quick scan can miss records, so compare them with
+  the old list before switching, or another website or email on that domain stops working; switch DNSSEC off at the
+  registrar first. Nameserver changes can take up to a day.
 - **Brand:** `python3 tools/icons.py logo.svg --out brand/`, then `python3 tools/mycel.py brand brand/`.
   QR sticker files go up with `--qr <folder>`.
 - **Music:** in Admin, *Add music* uploads from the browser. Or, on the artist's laptop,

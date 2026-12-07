@@ -3788,8 +3788,9 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       address: () => { const a = d.address, host = u => u.replace(/^https?:\/\//, ''), own = a.fixed || !!st.site_url;
         return section('Your site’s address', { about: 'Every site starts on an address from Cloudflare (…workers.dev). With a domain of your own, people and search engines find you under your name. The first address keeps working, so links you already sent stay good.' },
           checkBox([checkRow(own, `Your main address is ${host(a.main)}`, 'No domain of your own yet',
-            [`Your site works as it is, at ${host(a.here)}. For your own name you need a domain in the same Cloudflare account (about $10 a year). Then add it to this site: `,
-              'Workers & Pages → this site → Settings → Domains & Routes → Add → Custom domain. Open your site once through the new address, and it becomes the main one by itself.'])]),
+            [`Your site works as it is, at ${host(a.here)}. For your own name you need a domain in the same Cloudflare account: buy one there (about $10 a year), or bring one you already have. Then add it, or a part of it such as music.yourname.com, to this site: `,
+              'Workers & Pages → this site → Settings → Domains & Routes → Add → Custom domain. Open your site once through the new address, and it becomes the main one by itself.'])],
+            !own && [h('b', 'Bought your domain elsewhere, perhaps for another website? '), 'Onboard it in Cloudflare first, before the step above. Cloudflare copies its records and names two nameservers to set where you bought it. Before you switch, compare the records with the old list and add any that are missing, so your website and email keep working; switch DNSSEC off there if it is on. The switch can take up to a day.']),
           own && a.here !== a.main && h('p.msg.measure-m', `Right now you are looking at the site through ${host(a.here)}. Search engines are pointed to the main address.`),
           a.fixed ? h('p.msg.measure-m', 'The main address is written in this site’s config file (', h('code', 'SITE_URL'), '), so it can’t be changed here.')
             : subSection('Main address', f('The one address search engines list. Empty = your own domain, as soon as the site is opened through it', 'site_url', { ph: 'music.example.com' }))); },
