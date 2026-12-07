@@ -1,0 +1,3302 @@
+/*
+ * Mycel — Cloudflare Worker: an artist's site, its API, streaming and downloads.
+ *
+ * Every artist runs the same code. Everything about the artist lives in D1 settings (the admin's pages), R2
+ * (music, covers, brand files under brand/) and the site's own wrangler.jsonc (names and IDs). A new site needs
+ * no vars at all; these are read when they are there:
+ *   ARTIST, TAGLINE   a first-run name and tagline (the local test site's); without them a site is "My music"
+ *   SITE_URL          the one public address search engines should index; without it the setting site_url, which
+ *                     fills itself the first time the site is opened through its own domain
+ *   LEGACY_COOKIE     an older session cookie name to carry over, so nobody is signed out by a rename
+ *
+ *   D1 (env.DB)      releases, playlists, tracks, promo pool, feedback, gigs, merch, settings
+ *   R2 (env.BUCKET)  audio/<id>.flac   lossless (only for lossless sources)
+ *                    audio/<id>.mp3    MP3 320 — streamed by the player and offered as a download
+ *                    covers/<name>.jpg, covers/<name>_s.jpg
+ *   Secrets          ADMIN_PASSWORD (admin login): the only one a site needs. ADMIN_TOKEN (sync tool) and SECRET
+ *                    (signs download grants) win when they are set; without them the site makes its own on its
+ *                    first request and keeps them in D1 (table site_keys, see siteKeys())
+ *
+ * Audio is converted on the laptop by tools/mycel.py (ffmpeg); WAV/AIFF downloads are made in the visitor's
+ * browser from the FLAC. The free plan allows 10 ms CPU and 50 D1/R2 calls per request, so every handler
+ * does a handful of queries (batched where possible) and only pipes audio bytes, never touches them.
+ */
+import TEMPLATE from '../templates/index.html';
+import { lookOf, lookCss, themeColors, sectionsOf, checkSetting } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
+import SEED from '../seed.json';
+import { EmailMessage } from 'cloudflare:email';
+
+const enc = new TextEncoder();
+/* Modules: switched in Admin → Set-up → Features. Off hides the feature and closes its API; data stays.
+   The shop has its own switch (off / only you / everyone) in Admin → Shop. */
+const MODULES = {
+  superfan: { label: 'Superfan pass', about: 'a 12-month pass that opens superfan releases', paths: /^\/api\/(shop\/pass|fan\/|admin\/fan\/)/ },
+  team: { label: 'Team', about: 'team accounts with roles, sign-in links, playlists and sends', paths: /^\/api\/(team\/|admin\/(team|role|send)\b)/ },
+  promo: { label: 'Promo pool', about: 'DJs, labels and press apply for promo links', paths: /^\/api\/(apply|request|admin\/contacts?)\b/ },
+  chat: { label: 'Chat and notes', about: 'team chat and timed notes on private links, and the superfan chat', paths: /^\/api\/(thread|msg|fanchat)\b/ },
+  qr: { label: 'QR stickers', about: 'count scans of printed stickers that point at /q', paths: /^\/api\/admin\/scans$/ },
+};
+const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
+  legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
+  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
+  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
+  keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
+  site_url: '',   // the main address (Admin → Set-up → Address); fills itself, see ownAddress()
+  intro: '', why: 'on', mycel_invite: 'off',   // the text under the tagline (empty = the standard one), the /why page, the Mycel form on it
+  ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
+let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
+const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
+/* The footer says "Made with Mycel" on every site. A site whose own config sets FOOTER_CREDIT to "editable" may put its
+   own "Made by …" credit there instead (Profile → "Also you"); on every other site the two settings don't exist. */
+const CREDIT_KEYS = ['credit_name', 'credit_url'];
+const creditOn = env => env.FOOTER_CREDIT === 'editable';
+const withCredit = (env, settings) => { if (creditOn(env)) settings.credit_editable = true; else for (const k of CREDIT_KEYS) delete settings[k]; return settings; };
+const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals'];   // saved with the others, sent to the owner's browser only
+const COOKIE = 'site_s';   // the session cookie
+const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit'];
+const T_FIELDS = ['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'notes', 'lyrics', 'links', 'stage'];
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)`,
+  `CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY, title TEXT, artist TEXT, bpm TEXT, key TEXT, isrc TEXT, year TEXT, genre TEXT,
+     notes TEXT, lyrics TEXT, links TEXT, duration REAL, src_ext TEXT, codec TEXT, lossless INT, bits INT, rate INT, peaks TEXT, cover TEXT,
+     path TEXT, fingerprint TEXT, flac_size INT, flac_crc INT, mp3_size INT, mp3_crc INT, plays INT DEFAULT 0, created REAL, updated REAL)`,
+  `CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY, slug TEXT UNIQUE, title TEXT, kind TEXT, artist TEXT, label TEXT, catno TEXT,
+     date TEXT, notes TEXT, cover TEXT, links TEXT, visibility TEXT, download TEXT, created REAL, updated REAL)`,
+  `CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT, track_id TEXT, pos INT, PRIMARY KEY(playlist_id, track_id))`,
+  `CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY, name TEXT, role TEXT, status TEXT, note TEXT, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, playlist_id TEXT, track_id TEXT, email TEXT, name TEXT, text TEXT, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS shares(token TEXT PRIMARY KEY, playlist_id TEXT, label TEXT, download INT, hits INT DEFAULT 0, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS shows(id INTEGER PRIMARY KEY, date TEXT, venue TEXT, city TEXT, url TEXT, note TEXT)`,
+  `CREATE TABLE IF NOT EXISTS merch(id INTEGER PRIMARY KEY, title TEXT, price TEXT, image TEXT, url TEXT)`,
+  `CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, role TEXT, color TEXT, created REAL, last REAL)`,
+  `CREATE TABLE IF NOT EXISTS user_access(user_id TEXT, playlist_id TEXT, PRIMARY KEY(user_id, playlist_id))`,
+  `CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, rights TEXT, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS removed(id INTEGER PRIMARY KEY, fingerprint TEXT, path TEXT, title TEXT, reason TEXT, removed REAL)`,
+  `CREATE TABLE IF NOT EXISTS signins(token TEXT PRIMARY KEY, user_id TEXT, expires REAL)`,
+  `CREATE TABLE IF NOT EXISTS downloads(id INTEGER PRIMARY KEY, track_id TEXT, playlist_id TEXT, email TEXT, fmt TEXT, via TEXT, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS listens(id TEXT PRIMARY KEY, playlist_id TEXT, track_id TEXT, share TEXT, seconds REAL, maxpos REAL, dur REAL,
+     done INT, created REAL, updated REAL)`,
+  `CREATE INDEX IF NOT EXISTS listens_pl ON listens(playlist_id, share)`,
+  `CREATE TABLE IF NOT EXISTS votes(playlist_id TEXT, track_id TEXT, voter TEXT, v TEXT, updated REAL, PRIMARY KEY(playlist_id, track_id, voter))`,
+  `CREATE INDEX IF NOT EXISTS pt_track ON playlist_tracks(track_id)`,
+  `CREATE TABLE IF NOT EXISTS subscribers(email TEXT PRIMARY KEY, status TEXT, token TEXT, source TEXT, created REAL, confirmed REAL)`,
+  `CREATE TABLE IF NOT EXISTS throttle(k TEXT, t REAL)`,
+  `CREATE INDEX IF NOT EXISTS throttle_k ON throttle(k, t)`,
+  `CREATE TABLE IF NOT EXISTS scans(day TEXT, tag TEXT, n INT, PRIMARY KEY(day, tag))`,
+  `CREATE TABLE IF NOT EXISTS sends(id INTEGER PRIMARY KEY, user_id TEXT, playlist_id TEXT, track_id TEXT, note TEXT, created REAL, seen REAL, token TEXT)`,
+  `CREATE TABLE IF NOT EXISTS supporters(playlist_id TEXT, email TEXT, name TEXT, text TEXT, fav TEXT, pic TEXT, created REAL, updated REAL, PRIMARY KEY(playlist_id, email))`,
+  `CREATE TABLE IF NOT EXISTS fan_msgs(id INTEGER PRIMARY KEY, playlist_id TEXT, track_id TEXT, user_id TEXT, aud TEXT, text TEXT, created REAL, edited REAL)`,
+  `CREATE INDEX IF NOT EXISTS fan_msgs_p ON fan_msgs(playlist_id, created)`,
+  `CREATE TABLE IF NOT EXISTS share_devs(token TEXT, dev TEXT, first REAL, last REAL, PRIMARY KEY(token, dev))`,
+  `CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, token TEXT UNIQUE, paypal_id TEXT, status TEXT, env TEXT, kind TEXT, playlist_id TEXT, track_id TEXT,
+     title TEXT, tier TEXT, cents INT, currency TEXT, email TEXT, name TEXT, country TEXT, capture_id TEXT, dl TEXT, waiver REAL, created REAL, paid REAL, expires REAL)`,
+  `CREATE TABLE IF NOT EXISTS media(id INTEGER PRIMARY KEY, kind TEXT, title TEXT, by TEXT, date TEXT, url TEXT, provider TEXT, embed TEXT,
+     thumb TEXT, note TEXT, artist TEXT, created REAL)`,
+];
+
+class Err extends Error {
+  constructor(code, msg) { super(msg); this.code = code; }
+}
+
+const now = () => Date.now() / 1000;
+const nil = v => (v === undefined ? null : v);
+const rid = (n = 6) => b64u(crypto.getRandomValues(new Uint8Array(n)));
+function b64u(bytes) {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const slugify = s => (s || '').toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'untitled';
+const safeName = s => (s || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 150) || 'track';
+const disposition = name => `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+const json = (o, code = 200, headers = {}) =>
+  new Response(JSON.stringify(o), { status: code, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
+const cleanLinks = v => JSON.stringify((Array.isArray(v) ? v : []).filter(l => l && l.url)
+  .map(l => ({ label: String(l.label || '').slice(0, 80), url: String(l.url).slice(0, 1000) })));
+const formatsFor = t => (t.lossless && t.flac_size ? ['flac', 'wav', 'aiff', 'mp3'] : ['mp3']);
+function normEmail(e) {
+  e = String(e || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || e.length > 200) throw new Err(400, 'That email address does not look right.');
+  return e;
+}
+
+/* ---------------------------------------------------------------- crc32 (only for the small cover in zips) */
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes) { let c = 0xffffffff; for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+
+/* ---------------------------------------------------------------- request context */
+class Ctx {
+  constructor(req, env, ex) {
+    this.req = req; this.env = env; this.ex = ex;
+    this.url = new URL(req.url);
+    this.q = this.url.searchParams;
+    this.db = env.DB;
+  }
+  st(sql, ...a) { return this.db.prepare(sql).bind(...a.map(nil)); }
+  async all(sql, ...a) { return (await this.st(sql, ...a).all()).results; }
+  first(sql, ...a) { return this.st(sql, ...a).first(); }
+  run(sql, ...a) { return this.st(sql, ...a).run(); }
+  async batch(list) { return (await this.db.batch(list)).map(r => r.results); }
+  async body() {
+    if (this._body !== undefined) return this._body;
+    const t = await this.req.text();
+    if (t.length > 2e6) throw new Err(413, 'too large');
+    try { this._body = t ? JSON.parse(t) : {}; } catch { throw new Err(400, 'bad json'); }
+    if (!this._body || typeof this._body !== 'object') throw new Err(400, 'bad json');
+    return this._body;
+  }
+  /* the session token: the current cookie, or one under the site's old name (LEGACY_COOKIE) that fetch() then renames */
+  sess() { return this.cookie(COOKIE) || (this.env.LEGACY_COOKIE && /^\w+$/.test(this.env.LEGACY_COOKIE) ? this.cookie(this.env.LEGACY_COOKIE) : null); }
+  cookie(name) { const m = (this.req.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + name + '=([\\w-]+)')); return m && m[1]; }
+  /* who is signed in: the owner (admin password, or the sync tool's token) or a team member (email sign-in link) */
+  async who() {
+    if (this._who === undefined) {
+      const tok = this.sess();
+      const bearer = (this.req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+      let w = null;
+      const key = bearer && (this.env.ADMIN_TOKEN || await syncKey(this.env));   // read fresh: a new key counts at once
+      if (bearer && key && await same(bearer, key)) w = { owner: true };
+      else if (tok) {
+        const r = await this.first(`SELECT s.user_id, u.id, u.name, u.nick, u.role, u.color, u.email, u.fan_until, u.seen, u.seen_prev, u.visit_start FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+          WHERE s.token=? AND s.created>?`, tok, now() - 90 * 86400);
+        if (r) w = !r.user_id ? { owner: true } : r.id ? { id: r.id, name: r.name, nick: r.nick, seen: r.seen, seen_prev: r.seen_prev, visit_start: r.visit_start, role: r.role, color: r.color, email: r.email, fan_until: r.fan_until || 0 } : null;
+      }
+      this._who = w;
+    }
+    return this._who;
+  }
+  async admin() { return !!(await this.who())?.owner; }
+  async member() { const w = await this.who(); return w && !w.owner ? w : null; }
+  /* a superfan pass that has not run out; says nothing about team rights */
+  async fan() { const w = await this.who(); return !!(w && !w.owner && w.fan_until > now()); }
+  async settings() {
+    if (!this._settings) {
+      const rows = await this.all('SELECT k, v FROM settings');
+      SITE = this._settings = { ...DEFAULTS, artist: this.env.ARTIST || DEFAULTS.artist, tagline: this.env.TAGLINE || DEFAULTS.tagline, ...Object.fromEntries(rows.map(r => [r.k, r.v])) };
+    }
+    return this._settings;
+  }
+  /* the artist's name, for messages; fetch() loads the settings before any handler runs */
+  get artist() { return this._settings?.artist || this.env.ARTIST || DEFAULTS.artist; }
+  async on(mod) { return (await this.settings())['mod_' + mod] !== 'off'; }
+}
+
+async function same(a, b) {
+  const [x, y] = await Promise.all([a, b].map(s => crypto.subtle.digest('SHA-256', enc.encode(String(s)))));
+  return crypto.subtle.timingSafeEqual(x, y);
+}
+
+/* The site's own keys. A site set up with the button has one secret, the admin password. The other two are made here on
+   the first request and kept in D1, in a table of their own that no page, setting or backup reads:
+     secret   signs download grants and the stats address; never shown, never changed
+     sync     the key of the laptop tool; shown in Admin → Set-up → Password, where a new one can be made
+   A secret set in Cloudflare (SECRET, ADMIN_TOKEN) wins, and then nothing is made or read for it. */
+let SECRET = '';   // this site's own signing secret, read once per start (see init())
+const newKey = () => rid(32);
+async function siteKeys(env) {
+  const need = [!env.SECRET && 'secret', !env.ADMIN_TOKEN && 'sync'].filter(Boolean);
+  if (!need.length) return;
+  const read = async () => Object.fromEntries((await env.DB.prepare('SELECT k, v FROM site_keys').all()).results.map(r => [r.k, r.v]));
+  let have = await read();
+  if (need.some(k => !have[k])) {   // the first request; two at once: the first one's keys stay
+    await env.DB.batch(need.map(k => env.DB.prepare('INSERT OR IGNORE INTO site_keys(k, v, created) VALUES(?, ?, ?)').bind(k, newKey(), now())));
+    have = await read();
+  }
+  SECRET = have.secret || '';
+}
+const secretOf = env => { const s = env.SECRET || SECRET; if (!s) throw new Error('no signing secret'); return s; };
+const syncKey = async env => (await env.DB.prepare("SELECT v FROM site_keys WHERE k='sync'").first())?.v || '';
+
+async function sign(env, ...parts) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secretOf(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(parts.join('|')))).slice(0, 40);
+}
+
+async function makeGrant(env, email, pid, via) {
+  const payload = b64u(enc.encode(JSON.stringify([email, pid, via, Math.floor(now()) + 30 * 86400])));
+  return payload + '.' + await sign(env, 'grant', payload);
+}
+
+async function readGrant(c, g, pid) {
+  try {
+    const [payload, sig] = g.split('.');
+    if (!await same(sig, await sign(c.env, 'grant', payload))) return null;
+    const [email, gpid, via, exp] = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    if (gpid !== pid || exp < now()) return null;
+    if (via === 'promo') {
+      const r = await c.first('SELECT status FROM contacts WHERE email=?', email);
+      if (!r || r.status !== 'promo') return null;
+    }
+    return { email, via };
+  } catch { return null; }
+}
+
+/* ---------------------------------------------------------------- setup: numbered migrations + first-run import of seed.json
+   The database remembers the last migration it ran (settings k='schema'). On the first request after a deploy, the
+   ones after it run in order, once. To change the schema, add a function at the end of MIGRATIONS and never edit
+   or reorder one that has shipped: every site runs the same list, from wherever it is. */
+const MIGRATIONS = [
+  /* 1: the schema as it was before numbered migrations; every step checks first, so older databases catch up too */
+  async env => {
+    await env.DB.batch(SCHEMA.map(s => env.DB.prepare(s)));
+    // columns added after the first deploy
+    const cols = (await env.DB.prepare('PRAGMA table_info(tracks)').all()).results.map(r => r.name);
+    const add = [['stage', 'TEXT'], ['audio_at', 'REAL'], ['sale', 'INT'], ['price', 'INT'], ['remixer', 'TEXT']].filter(([n]) => !cols.includes(n));
+    if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE tracks ADD COLUMN ${n} ${t}`)));
+    const want = { roles: [['releases', 'TEXT']], sends: [['token', 'TEXT']], sessions: [['user_id', 'TEXT'], ['ua', 'TEXT']], users: [['fan_until', 'REAL'], ['nick', 'TEXT'], ['seen', 'REAL'], ['seen_prev', 'REAL'], ['visit_start', 'REAL']], orders: [['user_id', 'TEXT'], ['own', 'INT']], feedback: [['at', 'REAL'], ['share', 'TEXT'], ['edited', 'REAL']], shares: [['user_id', 'TEXT'], ['track_id', 'TEXT'], ['note', 'TEXT'], ['role', 'TEXT'], ['color', 'TEXT'], ['avatar', 'TEXT'], ['stems', 'INT'], ['expires', 'REAL'], ['created_by', 'TEXT']], playlists: [['owner', 'TEXT'], ['made_by', 'TEXT'], ['made_how', 'TEXT'], ['stems', 'TEXT'], ['soon', 'TEXT'], ['blurb', 'TEXT'], ['mood', 'TEXT'], ['tracklist', 'TEXT'], ['credit', 'TEXT'], ['price', 'INT'], ['tags_ok', 'INT']] };
+    for (const [tbl, cs] of Object.entries(want)) {   // at: seconds into the track; share: which link wrote it; role/color/avatar: who that is
+      const have = (await env.DB.prepare(`PRAGMA table_info(${tbl})`).all()).results.map(r => r.name);
+      const add = cs.filter(([n]) => !have.includes(n));
+      if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE ${tbl} ADD COLUMN ${n} ${t}`)));
+    }
+    await env.DB.prepare("UPDATE playlists SET made_how='team', made_by=owner WHERE made_how IS NULL AND owner IS NOT NULL").run();
+    if (!await env.DB.prepare("SELECT 1 FROM settings WHERE k='mig_trackpages'").first()) await foldTrackPages(env.DB);
+    if (!await env.DB.prepare("SELECT 1 FROM settings WHERE k='mig_linkpeople'").first()) {   // once: links named like a team member belong to them
+      const r = await env.DB.prepare(`UPDATE shares SET user_id = (SELECT u.id FROM users u WHERE LOWER(TRIM(u.name)) = LOWER(TRIM(shares.label)) AND u.role != 'superfan' LIMIT 1)
+        WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users u WHERE LOWER(TRIM(u.name)) = LOWER(TRIM(shares.label)) AND u.role != 'superfan')`).run();
+      await env.DB.prepare("INSERT OR REPLACE INTO settings(k, v) VALUES('mig_linkpeople', ?)").bind(String(r.meta?.changes ?? '')).run();
+    }
+    if (!(await env.DB.prepare('SELECT COUNT(*) AS n FROM roles').first()).n)   // the old fixed roles, with the rights every member had
+      await env.DB.batch(TEAM_ROLES.map(r => env.DB.prepare('INSERT OR IGNORE INTO roles(name, rights, created) VALUES(?,?,?)').bind(r, JSON.stringify(RIGHT_DEFAULT), now())));
+  },
+  /* 2: keep the name and tagline a site already shows (from ARTIST / TAGLINE), so they no longer depend on the vars */
+  async env => {
+    const keep = [['artist', env.ARTIST], ['tagline', env.TAGLINE]].filter(([, v]) => v);
+    if (keep.length) await env.DB.batch(keep.map(([k, v]) => env.DB.prepare('INSERT OR IGNORE INTO settings(k, v) VALUES(?, ?)').bind(k, v)));
+  },
+  /* 3: requests from artists who want a Mycel site of their own (the form on /why); MYCEL_INVITE=on shows that form */
+  async env => {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS mycel_leads(id INTEGER PRIMARY KEY, name TEXT, email TEXT, link TEXT, note TEXT, created REAL)').run();
+    if (env.MYCEL_INVITE === 'on') await env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('mycel_invite', 'on')").run();
+  },
+  /* 4: a team member files what you sent them: read, archived, deleted (for them). What they opened before counts as read. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(sends)').all()).results.map(r => r.name);
+    const add = ['read', 'archived', 'gone'].filter(n => !have.includes(n));
+    if (add.length) await env.DB.batch(add.map(n => env.DB.prepare(`ALTER TABLE sends ADD COLUMN ${n} REAL`)));
+    await env.DB.prepare('UPDATE sends SET read = seen WHERE read IS NULL AND seen IS NOT NULL').run();
+  },
+  /* 5: tags at download (A5): where the audio starts in each stored file, the CRC-32 of the audio part alone, the FLAC's
+     STREAMINFO, and each cover's CRC-32. Found once per file (see audioPart()), so a download never reads the audio. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(tracks)').all()).results.map(r => r.name);
+    const add = [['mp3_at', 'INT'], ['mp3_acrc', 'INT'], ['flac_at', 'INT'], ['flac_acrc', 'INT'], ['flac_info', 'TEXT']].filter(([n]) => !have.includes(n));
+    if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE tracks ADD COLUMN ${n} ${t}`)));
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS cover_crc(name TEXT PRIMARY KEY, crc INT)').run();
+  },
+  /* 6: Keep my originals (A8): the uploaded WAV or AIFF, stored as it is in originals/<id>.<ext>. Its format, size and CRC-32,
+     and as for the other files: where the part after the container's first 8 bytes starts (8, or -1: goes out as stored),
+     the places of tag chunks it came with (renamed on the way out), and the CRC of that part as it goes out (see origPart()). */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(tracks)').all()).results.map(r => r.name);
+    const add = [['orig_ext', 'TEXT'], ['orig_size', 'INT'], ['orig_crc', 'INT'], ['orig_at', 'INT'], ['orig_acrc', 'INT'], ['orig_old', 'TEXT']].filter(([n]) => !have.includes(n));
+    if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE tracks ADD COLUMN ${n} ${t}`)));
+  },
+  /* 7: the keys a site makes for itself (B1, see siteKeys()): apart from settings, so no page and no backup carries them */
+  async env => {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS site_keys(k TEXT PRIMARY KEY, v TEXT, created REAL)').run();
+  },
+];
+let ready = null;
+function init(env) {
+  ready = ready || (async () => {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)').run();
+    const at = +((await env.DB.prepare("SELECT v FROM settings WHERE k='schema'").first())?.v || 0);
+    for (let n = at + 1; n <= MIGRATIONS.length; n++) {
+      await MIGRATIONS[n - 1](env);
+      await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(String(n)).run();
+    }
+    await siteKeys(env);
+    if (await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) return;
+    const n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM playlists) + (SELECT COUNT(*) FROM shows) AS n').first();
+    const st = [env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('seeded', '1')")];
+    if (!n.n) st.push(...seedStatements(env.DB, env.ARTIST || DEFAULTS.artist));
+    await env.DB.batch(st);
+  })().catch(e => { ready = null; throw e; });
+  return ready;
+}
+
+function seedStatements(db, artist) {
+  const t = now(), used = new Set(), out = [];
+  for (const r of SEED.releases || []) {
+    let slug = slugify(r.title), i = 2;
+    while (used.has(slug)) slug = slugify(r.title) + '-' + i++;
+    used.add(slug);
+    out.push(db.prepare(`INSERT INTO playlists(id, slug, title, kind, artist, label, catno, date, notes, links, visibility, download, created, updated)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(rid(), slug, r.title, 'release', r.artist || artist, r.label || '', r.catno || '', r.date || '',
+      r.notes || '', cleanLinks(r.links), r.visibility || 'public', 'off', t, t));
+  }
+  for (const s of SEED.shows || []) {
+    out.push(db.prepare('INSERT INTO shows(date, venue, city, url, note) VALUES(?,?,?,?,?)').bind(s.date, s.venue || '', s.city || '', s.url || '', s.note || ''));
+  }
+  return out;
+}
+
+async function uniqueSlug(c, base, skipId) {
+  base = slugify(base).slice(0, 60).replace(/-+$/, '');   // D1 caps LIKE patterns at 50 bytes, so compare prefixes instead
+  const taken = new Set((await c.all('SELECT id, slug FROM playlists WHERE slug=? OR substr(slug, 1, ?)=?', base, base.length + 1, base + '-'))
+    .filter(r => r.id !== skipId).map(r => r.slug));
+  let slug = base, n = 2;
+  while (taken.has(slug)) slug = `${base}-${n++}`;
+  return slug;
+}
+
+/* ---------------------------------------------------------------- json shapes */
+const PL_COLS = ['id', 'slug', 'title', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'cover', 'visibility', 'download', 'soon', 'credit'];
+const PL_AGG = `SELECT p.*, COUNT(t.id) AS n, SUM(CASE WHEN t.mp3_size > 0 THEN 1 ELSE 0 END) AS np, COALESCE(SUM(t.duration), 0) AS d FROM playlists p
+  LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.id = pt.track_id`;
+const plBrief = p => ({ ...Object.fromEntries(PL_COLS.map(k => [k, p[k]])), links: JSON.parse(p.links || '[]'), count: p.n || 0, playable: p.np || 0, duration: p.d || 0 });
+/* A teaser: an unreleased release shown publicly without its music. Visitors without a share link get only this —
+   no tracks (so no audio ids), no internal notes; the blurb stands in for the notes. */
+const lockedOf = p => ({ ...teaserOf(p), locked: 1 });
+const teaserOf = p => ({ ...plBrief(p), notes: p.blurb || '', count: 0, playable: 0, duration: 0, blurb: p.blurb || '',
+  mood: String(p.mood || '').split(',').filter(Boolean), tracklist: p.tracklist || '', teaser: 1, tracks: [], can_download: false });
+
+/* a stored file whose audio start could not be found goes out with the tags it was uploaded with (audioPart) */
+const noTags = t => (t.mp3_size > 0 && t.mp3_at === -1) || (t.flac_size > 0 && t.flac_at === -1) || (t.orig_size > 0 && t.orig_at === -1);
+/* the original (Keep my originals, A8): 'wav' or 'aiff' when one is stored and known, else null */
+const origOf = t => (t.orig_size > 0 && ORIG_EXTS.includes(t.orig_ext) ? t.orig_ext : null);
+const ORIG_EXTS = ['wav', 'aiff'];
+const sizeOf = (t, fmt) => (ORIG_EXTS.includes(fmt) ? (origOf(t) === fmt ? t.orig_size : 0) : t[fmt + '_size']) || 0;
+function trackJson(t, admin) {
+  const d = { id: t.id, title: t.title, artist: t.artist, remixer: t.remixer, bpm: t.bpm, key: t.key, isrc: t.isrc, year: t.year, genre: t.genre, notes: t.notes,
+    lyrics: t.lyrics, duration: t.duration, cover: t.cover, status: t.mp3_size ? 'ready' : 'processing', ext: t.src_ext, lossless: t.lossless,
+    bits: t.bits, rate: t.rate, links: JSON.parse(t.links || '[]'), formats: formatsFor(t), orig: origOf(t), stage: t.stage || null, audio_at: t.audio_at || t.created || null, created: t.created || null };
+  if (t.peaks !== undefined) d.peaks = JSON.parse(t.peaks || '[]');
+  if (admin) Object.assign(d, { size: (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), orig_size: t.orig_size || 0, codec: t.codec, name: t.path, plays: t.plays, notag: noTags(t) });
+  return d;
+}
+
+/* ---------------------------------------------------------------- R2 → response, with Range support */
+async function serveObject(c, key, { name, cache = 'private, max-age=86400', type } = {}) {
+  const head = c.req.method === 'HEAD';
+  const m = /^bytes=(\d*)-(\d*)$/.exec((c.req.headers.get('range') || '').trim());
+  let range;
+  if (m && (m[1] || m[2])) range = m[1] ? { offset: +m[1], ...(m[2] ? { length: +m[2] - +m[1] + 1 } : {}) } : { suffix: +m[2] };
+  const obj = head ? await c.env.BUCKET.head(key) : await c.env.BUCKET.get(key, range ? { range } : {});
+  if (!obj) throw new Err(404, 'not found');
+  const h = new Headers();
+  obj.writeHttpMetadata(h);
+  if (type) h.set('content-type', type);
+  h.set('etag', obj.httpEtag);
+  h.set('accept-ranges', 'bytes');
+  h.set('cache-control', cache);
+  if (name) h.set('content-disposition', disposition(name));
+  if (range && !head) {
+    const start = range.suffix !== undefined ? Math.max(0, obj.size - range.suffix) : range.offset;
+    const end = range.length !== undefined ? Math.min(start + range.length, obj.size) - 1 : obj.size - 1;
+    if (start >= obj.size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${obj.size}` } });
+    h.set('content-range', `bytes ${start}-${end}/${obj.size}`);
+    h.set('content-length', String(end - start + 1));
+    return new Response(obj.body, { status: 206, headers: h });
+  }
+  h.set('content-length', String(obj.size));
+  return new Response(head ? null : obj.body, { headers: h });
+}
+
+/* ---------------------------------------------------------------- notifications
+   Email through Cloudflare Email Routing (binding MAIL + vars MAIL_FROM / MAIL_TO), and/or a push to the ntfy app
+   (secret NTFY_TOPIC). The push carries no personal data — names, emails and messages only go by email. */
+function mimeWord(s) { return /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(enc.encode(s))}?=`; }
+function b64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
+/* Mail to any address (subscription confirmations) goes through Resend: secret RESEND_API_KEY, var MAIL_FROM. */
+const mailName = n => /^[\w .'-]+$/.test(n) ? n : `"${String(n).replace(/["\\\r\n]/g, '')}"`;
+const mailer = env => !!(env.RESEND_API_KEY && env.MAIL_FROM);
+async function sendMail(c, to, subject, text) {
+  const env = c.env;
+  const r = await fetch('https://api.resend.com/emails', { method: 'POST',
+    headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: `${mailName(c.artist)} <${env.MAIL_FROM}>`, to: [to], subject, text }) });
+  if (!r.ok) throw new Error('resend ' + r.status + ' ' + (await r.text()).slice(0, 200));
+}
+function notify(c, subject, detail, push = subject) {
+  const env = c.env, jobs = [];
+  if (mailer(env) && env.NOTIFY_TO) jobs.push(sendMail(c, env.NOTIFY_TO, subject, detail + `\n\n— ${c.url.origin}/admin`));
+  else
+  if (env.MAIL && env.MAIL_FROM && env.MAIL_TO) {
+    const raw = [`From: ${mimeWord(c.artist + ' site')} <${env.MAIL_FROM}>`, `To: <${env.MAIL_TO}>`, `Subject: ${mimeWord(subject)}`, `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <${rid(12)}@${env.MAIL_FROM.split('@')[1]}>`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: base64', '', b64(enc.encode(detail + `\n\n— ${c.url.origin}/admin`)).replace(/.{76}/g, '$&\r\n')].join('\r\n');
+    jobs.push(env.MAIL.send(new EmailMessage(env.MAIL_FROM, env.MAIL_TO, raw)));
+  }
+  if (env.NTFY_TOPIC) jobs.push(fetch(`https://ntfy.sh/${env.NTFY_TOPIC}?title=${encodeURIComponent(c.artist + ' · ' + push)}`,
+    { method: 'POST', body: `${c.url.origin}/admin`, headers: { Click: `${c.url.origin}/admin` } }));
+  if (jobs.length) c.ex.waitUntil(Promise.allSettled(jobs).then(r => r.forEach(x => x.status === 'rejected' && console.error('notify', x.reason))));
+}
+
+/* ---------------------------------------------------------------- bot protection for every public form
+   1. honeypot: a hidden field people never see and bots fill in
+   2. throttle: at most 8 sends per visitor in 10 minutes (30 for timestamped notes) (by a daily-salted hash of the IP, kept for a day)
+   3. Cloudflare Turnstile, when TURNSTILE_SECRET is set (mostly invisible, no puzzles) */
+async function guard(c, b, max = 8, human = true) {
+  if (b.website) throw new Err(400, 'Something went wrong — please reload the page.');
+  const ip = c.req.headers.get('cf-connecting-ip') || '';
+  const k = hex(await crypto.subtle.digest('SHA-256', enc.encode(ip + new Date().toISOString().slice(0, 10) + secretOf(c.env)))).slice(0, 16);
+  const n = await c.first('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', k, now() - 600);
+  if (n.n >= max) throw new Err(429, 'Too many attempts — please try again in a few minutes.');
+  c.ex.waitUntil(c.batch([c.st('INSERT INTO throttle VALUES(?, ?)', k, now()), c.st('DELETE FROM throttle WHERE t<?', now() - 86400)]));
+  if (human && c.env.TURNSTILE_SECRET) {
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',
+      { method: 'POST', body: new URLSearchParams({ secret: c.env.TURNSTILE_SECRET, response: String(b.ts || ''), remoteip: ip }) });
+    const d = await r.json().catch(() => ({}));
+    if (!d.success) throw new Err(400, 'Please complete the check above the button, then send again.');
+  }
+}
+
+/* mailing list with double opt-in: an address only counts once its owner clicked the link in the confirmation mail */
+async function apiSubscribe(c) {
+  const b = await c.body();
+  await guard(c, b);
+  const email = normEmail(b.email);
+  const old = await c.first('SELECT status FROM subscribers WHERE email=?', email);
+  if (old && old.status === 'confirmed') return json({ status: 'confirmed' });
+  const token = rid(18), canMail = mailer(c.env);
+  await c.run(`INSERT INTO subscribers(email, status, token, source, created) VALUES(?,?,?,?,?)
+    ON CONFLICT(email) DO UPDATE SET status=excluded.status, token=excluded.token, created=excluded.created`, email, canMail ? 'pending' : 'unconfirmed', token, String(b.source || 'site').slice(0, 40), now());
+  if (!canMail) return json({ status: 'added' });
+  const s = await c.settings();
+  await sendMail(c, email, `Please confirm: ${s.artist} mailing list`,
+    `Hi,\n\nplease confirm that you want news from ${s.artist} — new releases and dates, a few times a year:\n\n${c.url.origin}/api/confirm?t=${token}\n\n` +
+    `If you didn't ask for this, just ignore this email and nothing happens.\n\n${s.artist}\n${c.url.origin}`).catch(e => { console.error(e); throw new Err(502, 'Could not send the confirmation email — please try again later.'); });
+  return json({ status: 'check-inbox' });
+}
+
+async function apiConfirm(c, what) {
+  const t = c.q.get('t') || '';
+  const row = t && await c.first('SELECT email, status FROM subscribers WHERE token=?', t);
+  if (!row) return Response.redirect(`${c.url.origin}/?list=invalid`, 302);
+  if (what === 'confirm' && row.status !== 'confirmed') {
+    await c.run("UPDATE subscribers SET status='confirmed', confirmed=? WHERE token=?", now(), t);
+    notify(c, `New subscriber: ${row.email}`, `${row.email} confirmed the mailing list.`, 'New mailing list subscriber');
+  }
+  if (what === 'unsubscribe') await c.run("UPDATE subscribers SET status='unsubscribed' WHERE token=?", t);
+  return Response.redirect(`${c.url.origin}/?list=${what === 'confirm' ? 'confirmed' : 'unsubscribed'}`, 302);
+}
+
+/* applying for the promo pool: lands as "requested" in Admin → Promo pool; nothing unlocks until you approve */
+async function apiApply(c) {
+  const b = await c.body();
+  await guard(c, b);
+  const email = normEmail(b.email);
+  const name = String(b.name || '').trim().slice(0, 200), role = String(b.role || '').slice(0, 100);
+  const note = [String(b.links || '').trim(), String(b.note || '').trim()].filter(Boolean).join('\n\n').slice(0, 2000);
+  if (!name) throw new Err(400, 'Please tell us your name or alias.');
+  await c.batch([
+    c.st('INSERT OR IGNORE INTO contacts VALUES(?,?,?,?,?,?)', email, name, role, 'requested', note, now()),
+    c.st("UPDATE contacts SET status='requested', name=?, role=?, note=? WHERE email=? AND status IN ('donor', 'requested')", name, role, note, email)]);
+  notify(c, `Promo pool application: ${name}`, `${name} <${email}>${role ? ' — ' + role : ''}\n\n${note}`, 'New promo pool application');
+  return json({ ok: true });
+}
+
+/* an artist who wants a site like this one: kept, and sent to you like a promo application */
+async function apiMycel(c) {
+  const s = await c.settings();
+  if (s.mycel_invite !== 'on' || s.why === 'off') throw new Err(404, 'Not found');
+  const b = await c.body();
+  await guard(c, b);
+  const email = normEmail(b.email), name = String(b.name || '').trim().slice(0, 200);
+  const link = String(b.link || '').trim().slice(0, 500), note = String(b.note || '').trim().slice(0, 2000);
+  if (!name) throw new Err(400, 'Please tell us your name or artist name.');
+  await c.run('INSERT INTO mycel_leads(name, email, link, note, created) VALUES(?,?,?,?,?)', name, email, link, note, now());
+  notify(c, `Mycel: ${name} wants a site`, `${name} <${email}>\n${link}\n\n${note}`, 'New Mycel request');
+  return json({ ok: true });
+}
+
+/* ---------------------------------------------------------------- handlers: public */
+/* a team member who was given this release (Admin → Team) */
+async function memberOf(c, pid) {
+  const u = await c.member();
+  if (!u || !await c.first('SELECT 1 AS ok FROM user_access WHERE user_id=? AND playlist_id=?', u.id, pid)) return null;
+  if (!u.rights) u.rights = await rightsOf(c, u.role);
+  return u;
+}
+/* what a role may do on the releases its members were given (Admin → Team → Roles); unknown role = nothing */
+async function rightsOf(c, role) {
+  const r = await c.first('SELECT rights FROM roles WHERE name=?', role || '');
+  let v = {}; try { v = JSON.parse(r ? r.rights : '{}') || {}; } catch {}
+  return Object.fromEntries(RIGHTS.map(k => [k, !!v[k]]));
+}
+/* how a message or vote is tagged: '' = you, a share token, or 'u:<id>' for a team member; null = not on the team */
+async function tagOf(c, p) { return p._only ? null : await c.admin() ? '' : p._me ? 'u:' + p._me.id : p._share ? p._share.token : p._member && p._member.rights.chat ? 'u:' + p._member.id : null; }
+async function visible(c, slug, teaser = false) {
+  const p = await c.first('SELECT * FROM playlists WHERE slug=?', slug);
+  if (!p) throw new Err(404, 'Nothing here.');
+  const k = c.q.get('k');
+  p._share = k ? await c.first('SELECT * FROM shares WHERE token=? AND playlist_id=?', k, p.id) : null;
+  const expired = p._share && p._share.expires && p._share.expires < now();   // an expired link counts as no link
+  if (expired) p._share = null;
+  /* a browser keeps every private link it opened; a team member's link left there must not make the next person who
+     signs in on it speak as that member */
+  const signed = p._share && !await c.admin() ? await c.member() : null;
+  if (signed && p._share.user_id && signed.id !== p._share.user_id) p._share = null;
+  /* a track link opens just one track of the release; you, and team members who have the whole release, ignore it */
+  if (p._share && p._share.track_id && (await c.admin() || await memberOf(c, p.id))) p._share = null;
+  /* a guest's link (tied to no account) opens what it opens, but what a signed-in team member does there goes under
+     their own name. Their own link stays as it is, so older messages and votes made through it remain theirs. */
+  p._me = p._share && !p._share.user_id && signed && signed.role !== FAN_ROLE ? signed : null;
+  p._only = p._share && p._share.track_id ? String(p._share.track_id).split(',') : null;   // a track link: the tracks it opens (one or several)
+  if (!p._share && !await c.admin()) p._member = await memberOf(c, p.id);
+  if (p._member && !p._member.rights.listen) p._member = null;   // their role may not open releases
+  if (p.visibility === 'private' && !p._share && !p._member && !await c.admin())
+    throw new Err(expired ? 410 : 404, expired ? `This link has expired. Ask ${c.artist} for a new one.` : 'Nothing here.');
+  if (p.visibility === 'teaser' && !p._share && !p._member && !await c.admin()) {   // only the page itself; no music, chat or downloads
+    if (!teaser) throw new Err(404, 'Nothing here yet.');
+    p._teaser = true;
+  }
+  if (p.visibility === 'fan' && !p._share && !p._member && !await c.admin()) {   // superfans listen; everyone else gets the locked page
+    if (!await c.on('superfan')) throw new Err(404, 'Nothing here.');   // the module is off: superfan releases are private
+    if (await c.fan()) p._fan = true;
+    else { if (!teaser) throw new Err(404, 'Nothing here.'); p._teaser = true; p._locked = true; }
+  }
+  return p;
+}
+
+/* may this request play this track? The player names the playlist it plays from (?p=slug, plus ?k= for a private
+   link) and the same gate as the playlist page decides. Tracks on a public playlist play without it. */
+async function canStream(c, id) {
+  if (await c.admin()) return true;
+  const slug = c.q.get('p');
+  if (slug) {
+    try { const p = await visible(c, slug); if ((!p._only || p._only.includes(id)) && await c.first('SELECT 1 AS x FROM playlist_tracks WHERE playlist_id=? AND track_id=?', p.id, id)) return true; } catch {}
+  }
+  return !!await c.first("SELECT 1 AS x FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id WHERE pt.track_id=? AND p.visibility='public' LIMIT 1", id);
+}
+
+async function dlVia(c, p) {
+  if (await c.admin()) return { via: 'admin', email: '' };
+  if (p._member && p._member.rights.download) return { via: 'team:' + p._member.name, email: '' };
+  if (p._share && p._share.download) return { via: p._me ? 'team:' + p._me.name : 'share:' + (p._share.label || ''), email: '' };
+  if (p.download === 'free') return { via: 'free', email: '' };
+  if (p.download === 'promo' && c.q.get('g')) return readGrant(c, c.q.get('g'), p.id);
+  return null;
+}
+
+async function apiSite(c) {
+  const admin = await c.admin();
+  const [pls, shows, merch, media] = await c.batch([
+    c.st(PL_AGG + (admin ? '' : " WHERE p.visibility IN ('public', 'teaser', 'fan')") + " GROUP BY p.id ORDER BY COALESCE(NULLIF(p.date,''),'0') DESC, p.created DESC"),
+    c.st('SELECT * FROM shows ORDER BY date'), c.st('SELECT * FROM merch ORDER BY id DESC'),
+    c.st("SELECT * FROM media ORDER BY COALESCE(NULLIF(date,''),'0') DESC, id DESC")]);
+  const s = await c.settings();
+  const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.filter(k => admin || !OWNER_SETTINGS.includes(k)).map(k => [k, s[k]])));
+  settings.socials = JSON.parse(settings.socials || '[]');
+  const mb = await c.member(), fan = await c.fan(), team = mb && mb.role !== FAN_ROLE;
+  if (!admin && s.mod_superfan === 'off') for (let i = pls.length - 1; i >= 0; i--) if (pls[i].visibility === 'fan') pls.splice(i, 1);
+  /* team members see the superfan playlists they were given as normal cards (their role decides listen/download) */
+  const given = team && (await rightsOf(c, mb.role)).listen ? new Set((await c.all('SELECT playlist_id FROM user_access WHERE user_id=?', mb.id)).map(r => r.playlist_id)) : new Set();
+  /* team visits, for the greeting: a visit starts after two hours away; it remembers when the one before ended */
+  let visit = null;
+  if (team) {
+    const t = now();
+    if (!mb.seen || t - mb.seen > 7200) { visit = { start: t, prev: mb.seen || null }; c.ex.waitUntil(c.run('UPDATE users SET seen=?, seen_prev=?, visit_start=? WHERE id=?', t, mb.seen || null, t, mb.id)); }
+    else { visit = { start: mb.visit_start || t, prev: mb.seen_prev || null }; if (t - mb.seen > 300) c.ex.waitUntil(c.run('UPDATE users SET seen=? WHERE id=?', t, mb.id)); }
+  }
+  const inbox = team ? (await c.first('SELECT COUNT(*) AS n FROM sends WHERE user_id=? AND read IS NULL AND archived IS NULL AND gone IS NULL', mb.id)).n : 0;
+  return json({ settings, admin, member: team ? { name: mb.name, role: mb.role, color: mb.color, visit, inbox } : null,
+    fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email } : null, setup: false,
+    /* a team member's private and unlisted releases, which the public lists leave out */
+    shared: given.size ? (await c.all(PL_AGG + ` WHERE p.id IN (${[...given].map(() => '?').join(',')}) AND p.visibility IN ('private', 'unlisted') GROUP BY p.id ORDER BY p.created DESC`, ...given)).map(plBrief) : [],
+    playlists: pls.map(p => admin ? plBrief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : plBrief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10) });
+}
+
+/* how many different browsers opened a private link: each browser sends a random id of its own (no IP, no name).
+   Four or more usually means the link was passed on, so you get one notification when it reaches that. */
+const SHARE_DEVS = 4;
+async function shareDev(c, p) {
+  const d = c.q.get('d') || '';
+  if (!/^[\w-]{8,40}$/.test(d)) return;
+  const dev = hex(await crypto.subtle.digest('SHA-256', enc.encode(d + p._share.token))).slice(0, 16), tok = p._share.token;
+  const known = await c.first('SELECT 1 AS x FROM share_devs WHERE token=? AND dev=?', tok, dev);
+  await c.run('INSERT INTO share_devs(token, dev, first, last) VALUES(?,?,?,?) ON CONFLICT(token, dev) DO UPDATE SET last=excluded.last', tok, dev, now(), now());
+  if (!known && (await c.first('SELECT COUNT(*) AS n FROM share_devs WHERE token=?', tok)).n === SHARE_DEVS)
+    notify(c, `“${p._share.label || 'A private link'}” is open on ${SHARE_DEVS} devices`, `The private link “${p._share.label || 'untitled'}” for “${p.title}” has now been opened in ${SHARE_DEVS} different browsers. It may have been passed on. You can set an end date or delete it in the release’s share panel.`, `A private link for “${p.title}” is widely used`);
+}
+async function apiPlaylist(c, slug) {
+  /* old one-track pages were folded into track links on their release: their links still work and move there */
+  if (c.q.get('k')) {   // a link whose track moved on (or an old one-track page): it lives on another playlist now
+    const m = await c.first('SELECT p.slug FROM shares s JOIN playlists p ON p.id = s.playlist_id WHERE s.token=?', c.q.get('k'));
+    if (m && m.slug !== slug) {
+      /* only for someone who needs the link: you, a team member with this playlist, or anyone on a public page stay here
+         (a browser can remember an old link for a page it now opens without one) and are told to forget the key */
+      const own = await c.first('SELECT id, visibility FROM playlists WHERE slug=?', slug);
+      if (!own || !(own.visibility === 'public' || await c.admin() || await memberOf(c, own.id))) return json({ moved: m.slug });
+      c._staleKey = true;
+    }
+  }
+  const p = await visible(c, slug, true);
+  if (p._locked) {
+    const ts = await c.all('SELECT t.title, t.duration, t.notes FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', p.id);
+    return json({ ...lockedOf(p), count: ts.length, duration: ts.reduce((a, t) => a + (t.duration || 0), 0),
+      shape: ts.map(t => ({ len: Math.min(40, String(t.title || '').length || 12), d: Math.round(t.duration || 0), note: String(t.notes || '').trim().slice(0, 1200) })) });
+  }
+  if (p._teaser) return json(teaserOf(p));
+  const admin = await c.admin();
+  if (p._share && !admin) {
+    c.ex.waitUntil(c.run('UPDATE shares SET hits=hits+1 WHERE token=?', p._share.token));
+    c.ex.waitUntil(shareDev(c, p).catch(() => {}));
+    if (!p._share.hits) notify(c, `${p._share.label || 'A private link'} opened “${p.title}”`, `The share link “${p._share.label || 'untitled'}” for “${p.title}” was opened for the first time.`, `A private link for “${p.title}” was opened`);
+  }
+  const [agg, tracks, appears, shares] = await c.batch([
+    c.st(PL_AGG + ' WHERE p.id=? GROUP BY p.id', p.id),
+    c.st('SELECT t.* FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', p.id),
+    c.st(`SELECT pt.track_id, p.slug, p.title FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id
+          WHERE pt.track_id IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?) AND p.id!=?` + (admin ? '' : " AND p.visibility='public'"), p.id, p.id),
+    admin ? c.st(`SELECT s.*, u.name AS by_name, m.name AS person, m.color AS person_color, m.role AS person_role, (SELECT COUNT(*) FROM share_devs d WHERE d.token = s.token) AS devs
+        FROM shares s LEFT JOIN users u ON u.id = s.created_by LEFT JOIN users m ON m.id = s.user_id WHERE s.playlist_id=? ORDER BY s.created`, p.id)
+      : p._member ? c.st('SELECT s.*, (SELECT COUNT(*) FROM share_devs d WHERE d.token = s.token) AS devs FROM shares s WHERE s.playlist_id=? AND s.created_by=? ORDER BY s.created', p.id, p._member.id) : c.st('SELECT 1 WHERE 0=?', 1)]);
+  const d = plBrief(agg[0]);
+  Object.assign(d, { blurb: p.blurb || '', mood: String(p.mood || '').split(',').filter(Boolean), tracklist: p.tracklist || '' });
+  if (p._only) {   // a track link: only its tracks, and the line you wrote for them instead of the release notes
+    const keep = tracks.filter(t => p._only.includes(t.id)), all = keep.length === tracks.length; tracks.length = 0; tracks.push(...keep);
+    if (!keep.length) throw new Err(410, p._only.length > 1 ? `These tracks aren’t here anymore. Ask ${c.artist} for a new link.` : `This track isn’t here anymore. Ask ${c.artist} for a new link.`);
+    /* the written tracklist names tracks the link does not open, unless it opens all of them (one track: its chapters) */
+    Object.assign(d, { notes: p._share.note || '', tracklist: all ? d.tracklist : '', count: keep.length, duration: keep.reduce((a, t) => a + (t.duration || 0), 0), only: p._only });
+  }
+  d.tracks = tracks.map(t => ({ ...trackJson(t, admin), appears: appears.filter(a => a.track_id === t.id).map(({ slug, title }) => ({ slug, title })) }));
+  d.can_download = !!await dlVia(c, p);
+  d.viewer = admin ? 'admin' : p._member ? 'member' : p._share ? 'link' : p._fan ? 'fan' : 'visitor';   // who is looking, for the "only for you" marks
+  if ((p.visibility === 'public' || admin || p._fan) && await shopOpen(c)) d.shop = offerOf(p, tracks, await c.settings());
+  const s = await c.settings();
+  d.donation = s.donation_url ? { url: s.donation_url, note: s.donation_note } : null;
+  if (admin || (p._share && (p._share.stems || p._share.role === 'mastering')) || (p._member && p._member.rights.stems)) d.stems = p.stems || '';
+  {   // what the artist sent this team member here (also when they came through a track link)
+    const mb = p._member || (p._share && await c.member());
+    if (mb && mb.role !== FAN_ROLE) {
+      d.sent = await c.all('SELECT id, track_id, note, created FROM sends WHERE user_id=? AND playlist_id=? AND created>? ORDER BY created DESC', mb.id, p.id, now() - 14 * 86400);
+      if (d.sent.length) c.ex.waitUntil(c.batch([c.st('UPDATE sends SET seen=? WHERE user_id=? AND playlist_id=? AND seen IS NULL', now(), mb.id, p.id),
+        c.st('UPDATE sends SET read=? WHERE user_id=? AND playlist_id=? AND read IS NULL', now(), mb.id, p.id)]));
+    }
+  }
+  if (p._member) {
+    d.member = { name: p._member.name, role: p._member.role, rights: p._member.rights, owner: p.owner === p._member.id && p._member.rights.playlists };
+    d.shares = p._member.rights.share ? shares : [];
+    d.listens = !p._member.rights.stats ? [] : await c.all(`SELECT share, track_id, COUNT(*) AS plays, SUM(seconds) AS secs, MAX(CASE WHEN dur>0 THEN maxpos/dur ELSE 0 END) AS reach,
+      MAX(done) AS done, MAX(updated) AS last FROM listens WHERE playlist_id=? AND share IN (SELECT token FROM shares WHERE created_by=?) GROUP BY share, track_id`, p.id, p._member.id);
+  }
+  d.access = await accessNote(c, p, admin, d.can_download, !!d.shop);
+  if (p.made_how && d.access && (admin || p._member)) {
+    const by = p.made_by ? await c.first('SELECT name FROM users WHERE id=?', p.made_by) : null;
+    const me = admin ? p.made_by === '' : p._member && p.made_by === p._member.id;
+    const who = me ? 'You' : by ? by.name : c.artist;
+    const when = new Date(p.created * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const sendTo = p.made_how === 'send' ? (await c.first('SELECT u.name FROM sends s JOIN users u ON u.id = s.user_id WHERE s.playlist_id=? LIMIT 1', p.id))?.name : null;
+    const how = { share: `${who} made this page with “Share this track” on ${when}.`, team: `${who} made this playlist on ${when}.`,
+      send: `${who} made this page on ${when} to send the track${sendTo ? ` to ${me || admin ? sendTo : 'you'}` : ''}.` }[p.made_how];
+    if (how) d.access.who = how + ' ' + d.access.who;
+  }
+  if (admin) {
+    d.shares = shares;
+    // per link and track: plays, seconds heard, furthest point, finished, last time
+    d.listens = await c.all(`SELECT share, track_id, COUNT(*) AS plays, SUM(seconds) AS secs, MAX(CASE WHEN dur>0 THEN maxpos/dur ELSE 0 END) AS reach,
+      MAX(done) AS done, MAX(updated) AS last FROM listens WHERE playlist_id=? GROUP BY share, track_id`, p.id);
+    d.people = Object.fromEntries((await c.all(`SELECT id, name, color FROM users WHERE role != ? AND ('u:' || id IN (SELECT share FROM listens WHERE playlist_id=?)
+      OR id IN (SELECT user_id FROM shares WHERE playlist_id=?))`, FAN_ROLE, p.id, p.id)).map(u => [u.id, { name: u.name, color: u.color }]));
+  }
+  if (c._staleKey) d.stale_key = 1;
+  return json(d);
+}
+
+/* "Who sees this": two short lines on a release page, written for whoever is looking — who can open and play it,
+   and who can download. Team members and link holders get counts, never other people's names; you get the names. */
+async function accessNote(c, p, admin, canDl, forSale) {
+  const pl = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const [team, links] = await c.batch([
+    c.st(`SELECT u.id, u.name, u.role FROM user_access a JOIN users u ON u.id = a.user_id WHERE a.playlist_id=? AND u.role != ? ORDER BY u.name`, p.id, FAN_ROLE),
+    c.st('SELECT token, label, download, created_by FROM shares WHERE playlist_id=? AND (expires IS NULL OR expires > ?)', p.id, now())]);
+  const dlTeam = [];
+  for (const u of team) if ((await rightsOf(c, u.role)).download) dlTeam.push(u);
+  const dlLinks = links.filter(l => l.download);
+  const pubDl = p.download === 'free' ? 'Everyone can download it.' : p.download === 'promo' ? 'Promo-pool DJs can download it after leaving feedback.' : forSale ? 'Downloads are for sale.' : '';
+  const v = p.visibility;
+  if (admin) {
+    const who = { public: 'Public — on the home page, everyone can listen.', unlisted: 'Unlisted — anyone with the address can listen; not on the home page.',
+      teaser: 'Teaser — everyone sees the page, nobody else hears the music.', fan: 'Superfans can play it; everyone else sees it locked.',
+      private: 'Private — not on the site.' }[v] || '';
+    const extra = [team.length && `team: ${team.map(u => u.name).join(', ')}`, links.length && pl(links.length, 'private link')].filter(Boolean).join(' · ');
+    const dl = [p.download === 'free' ? 'everyone' : p.download === 'promo' ? 'the promo pool' : '', dlTeam.length && dlTeam.map(u => u.name).join(', '),
+      dlLinks.length && pl(dlLinks.length, 'link')].filter(Boolean);
+    return { who: who + (extra ? ` Also open to ${extra}.` : ''), dl: dl.length ? `Downloads: ${dl.join(', ')}.` : 'Nobody else can download it.', mode: v };
+  }
+  let who = '', dl = '';
+  const me = p._member, share = p._share;
+  if (me) {
+    const others = team.filter(u => u.id !== me.id).length, mine = links.filter(l => l.created_by === me.id).length, theirs = links.length - mine;
+    if (v === 'private') {
+      const rest = [others && `${pl(others, 'other team member')}`, mine && (mine === 1 ? 'the person you sent a link to' : `the ${mine} people you sent links to`), theirs && pl(theirs, 'other private link')].filter(Boolean);
+      who = rest.length ? `Not on the public site. Besides you and ${c.artist}, it is open to ${rest.join(', ')}.` : `Only you and ${c.artist} can open this. It is not on the public site.`;
+    } else who = { public: 'Everyone can listen to this — it is on the home page.', unlisted: 'Anyone with the address can listen; it is not listed on the site.',
+      teaser: 'The public only sees the announcement. You hear the music because you are on the team.',
+      fan: 'Superfans can play this; everyone else sees it locked. You have it through the team.' }[v] || '';
+    const otherTeam = dlTeam.filter(u => u.id !== me.id).length, myDl = dlLinks.filter(l => l.created_by === me.id).length, alsoN = otherTeam + dlLinks.length - myDl;
+    const pub = v === 'fan' ? ' Superfans can only listen.' : v === 'public' || v === 'unlisted' ? ' Visitors can only listen.' : '';
+    const and = xs => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
+    if (p.download === 'free') dl = 'Everyone can download it.';
+    else if (!canDl) dl = 'You can listen; your role does not include downloads.';
+    else if (!alsoN) dl = `Only ${and(['you', c.artist, ...(myDl ? [myDl === 1 ? 'the link you made with “can download”' : `the ${myDl} links you made with “can download”`] : [])])} can download it.` + pub;
+    else dl = `You can download it, and so can ${pl(alsoN, 'other person', 'others')} on the team or with a link.` + pub;
+  } else if (share) {
+    who = v === 'public' ? 'Everyone can listen to this.' : `This link was made for you${share.label ? ` (${share.label})` : ''}. ${v === 'private' ? 'This page is not on the public site.' : v === 'fan' ? 'Otherwise only superfans can play it.' : v === 'teaser' ? 'The public only sees the announcement.' : 'It is not listed on the site.'}`;
+    dl = canDl ? (p.download === 'free' ? 'Everyone can download it.' : 'Your link can download it — the public cannot.') : 'Your link is for listening; downloads are not included.';
+  } else if (p._fan) {
+    who = 'Only superfans can play this. Everyone else sees it locked.';
+    dl = canDl ? pubDl : 'Streaming only — no downloads.';
+  } else {
+    who = v === 'unlisted' ? 'You have the address — it is not listed on the site.' : '';
+    dl = canDl ? pubDl : forSale ? '' : '';
+  }
+  return who || dl ? { who, dl, mode: v } : null;
+}
+
+/* Feedback on a release. Three kinds, one table:
+   - a general message ("Leave feedback" on a public release);
+   - a timestamped note on a track ("at 3:10 in Gaza…");
+   - team chat: on a release opened through a private share link (or by you), messages go to a thread per track or
+     for the whole release, and everyone on the team sees them. The share link already says who they are, so there
+     is no bot check, and an email address is optional.
+   Notes and chat come in bursts, so they get a higher limit and only the first message from someone in half an hour
+   sends you an email. */
+async function apiFeedback(c) {
+  const b = await c.body();
+  const admin = await c.admin();
+  const p = await visible(c, String(b.slug || ''));
+  const team = admin || !!p._share || !!(p._member && p._member.rights.chat);
+  const track = String(b.track || '').slice(0, 40), at = b.at === '' || b.at == null || !Number.isFinite(+b.at) ? null : Math.max(0, +b.at);
+  const note = (!!track && at !== null) || (team && b.chat);
+  if (!admin) await guard(c, b, note ? 30 : 8, !team);
+  const email = admin ? '' : team && !b.email ? '' : normEmail(b.email);
+  const text = String(b.text || '').trim().slice(0, 5000);
+  if (text.length < 1 || (!note && text.length < 2)) throw new Err(400, note ? 'Please write the message.' : 'Please write a line of feedback.');
+  let t = null;
+  if (track) {
+    t = await c.first('SELECT t.title FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=? AND pt.track_id=?', p.id, track);
+    if (!t) throw new Err(400, 'That track is not on this release.');
+  }
+  const name = admin ? (String(b.name || '').trim() || c.artist) : p._me || p._member ? (p._me || p._member).name : String(b.name || '').trim().slice(0, 200) || (p._share && p._share.label) || '';
+  const [contact, recent] = await c.batch([
+    c.st('SELECT status FROM contacts WHERE email=?', email),
+    c.st("SELECT COUNT(*) AS n FROM feedback WHERE playlist_id=? AND email=? AND name=? AND (at IS NOT NULL OR track_id!='' OR ?) AND created>?", p.id, email, name, team ? 1 : 0, now() - 1800)]);
+  const row = b.website ? null : await c.first('INSERT INTO feedback(playlist_id, track_id, email, name, text, created, at, share) VALUES(?,?,?,?,?,?,?,?) RETURNING id, created',
+    p.id, track, email, name, text, now(), at, await tagOf(c, p));
+  const out = { status: contact[0] ? contact[0].status : 'unknown', id: row && row.id, created: row && row.created, name };
+  if (!note && out.status === 'promo' && p.download === 'promo') out.grant = await makeGrant(c.env, email, p.id, 'promo');
+  const who = `${name ? name + ' ' : ''}${email ? `<${email}>` : ''}`.trim() || 'Someone';
+  const where = t ? `${t.title}${at !== null ? ' @ ' + fmtSec(at) : ''}` : (team ? 'the whole release' : '');
+  if (row && !admin && !(note && recent[0].n > 0))
+    notify(c, note ? `${team ? 'Team chat' : 'Notes'} on “${p.title}”` : `Feedback on “${p.title}”`,
+      `${who}${team ? '' : ' — ' + (out.status === 'unknown' ? 'not in the promo pool' : out.status)}\n\n${where ? where + ':\n' : ''}${text}` +
+      (note ? '\n\nMore from them in the next half hour shows up on the release page without another email.' : ''),
+      note ? `New messages on “${p.title}”` : `New feedback on “${p.title}”`);
+  return json(out);
+}
+
+/* Listening stats. The player reports each play of a track on a release: seconds actually heard, how far in it got,
+   whether it reached the end. A report is updated as the play goes on (same random id). Plays through a private
+   link carry that link, so you see what "maya" played; a signed-in team member's plays carry their account
+   ('u:<id>'); other plays (visitors, superfans) count without any personal data. Your own listening is not recorded. */
+async function apiListen(c) {
+  const b = await c.body();
+  const w = await c.who();
+  if (w && w.owner) return json({ ok: true });   // your own listening isn't counted
+  const tag = w && w.id && w.role !== FAN_ROLE ? 'u:' + w.id : null;   // a team member: under their name (superfans count without one)
+  const id = String(b.id || ''), sec = Math.max(0, Math.min(+b.sec || 0, 7200)), max = Math.max(0, +b.max || 0), dur = Math.max(0, +b.dur || 0);
+  if (!/^[\w-]{12,40}$/.test(id) || sec < 3) return json({ ok: true });
+  const p = await visible(c, String(b.slug || ''));
+  await c.run(`INSERT INTO listens(id, playlist_id, track_id, share, seconds, maxpos, dur, done, created, updated)
+    SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM playlist_tracks WHERE playlist_id=? AND track_id=?)
+    ON CONFLICT(id) DO UPDATE SET seconds=max(seconds, excluded.seconds), maxpos=max(maxpos, excluded.maxpos), done=max(done, excluded.done), updated=excluded.updated`,
+    id, p.id, String(b.track || ''), p._share && !p._me ? p._share.token : tag || '', sec, Math.min(max, dur || max), dur, b.done ? 1 : 0, now(), now(), p.id, String(b.track || ''));
+  return json({ ok: true });
+}
+
+/* Supporters, as on Bandcamp: under a release, the people who bought it (or hold a superfan pass) and chose to be
+   shown there, with a line and a favourite track if they like, and a small picture or their initials. Nobody is shown
+   without asking: a row exists only once they add themselves, and they can take it away. They are known by email,
+   from their sign-in or from the order link in their browser (?o=); the email itself never leaves the server. */
+async function supporterOf(c, p) {
+  const w = await c.who(), o = c.q.get('o') ? await c.first("SELECT * FROM orders WHERE token=? AND status='paid'", c.q.get('o')) : null;
+  const email = (o && o.email || w && !w.owner && w.email || '').toLowerCase();
+  if (!email) return { email: '' };
+  const bought = await c.first(`SELECT token, kind, tier FROM orders WHERE status='paid' AND LOWER(email)=? AND kind != 'pass' AND kind != 'tip'
+    AND (playlist_id=? OR track_id IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)) ORDER BY kind='release' DESC, paid DESC LIMIT 1`, email, p.id, p.id);
+  const u = await c.first('SELECT fan_until, nick, name FROM users WHERE LOWER(email)=?', email);
+  const fan = !!(u && u.fan_until > now());
+  return { email, bought, fan, can: !!bought || fan, name: u && (u.nick || String(u.name || '').split(/\s+/)[0]) || (o && String(o.name || '').split(/\s+/)[0]) || '' };
+}
+async function apiSupporters(c, slug) {
+  const p = await visible(c, slug, true), admin = await c.admin(), me = await supporterOf(c, p);
+  const rows = await c.all('SELECT email, name, text, fav, pic, created FROM supporters WHERE playlist_id=? ORDER BY (text IS NOT NULL AND text != \'\') DESC, created', p.id);
+  const fans = new Set((await c.all('SELECT LOWER(email) AS e FROM users WHERE fan_until > ?', now())).map(r => r.e));
+  const mine = rows.find(r => r.email === me.email);
+  return json({ list: rows.map(r => ({ id: admin ? r.email : undefined, name: r.name, text: r.text || '', fav: r.fav || '', pic: r.pic ? '/media/sup/' + r.pic + '.jpg' : '',
+      fan: fans.has(r.email), me: r.email === me.email })),
+    me: { can: !!me.can, fan: !!me.fan, own: me.bought ? { order: me.bought.token, kind: me.bought.kind, tier: me.bought.tier } : null, name: mine?.name || me.name,
+      row: mine ? { text: mine.text || '', fav: mine.fav || '', pic: mine.pic ? '/media/sup/' + mine.pic + '.jpg' : '' } : null } }, 200, { 'cache-control': 'no-store' });
+}
+async function apiSupporterSet(c, slug) {
+  const p = await visible(c, slug, true), me = await supporterOf(c, p), b = await c.body();
+  if (!me.can) throw new Err(403, 'Only people who bought this, or superfans, can add themselves here.');
+  const old = await c.first('SELECT pic FROM supporters WHERE playlist_id=? AND email=?', p.id, me.email);
+  const dropPic = async () => { if (old?.pic) await c.env.BUCKET.delete('supporters/' + old.pic + '.jpg'); };
+  if (b.remove) { await dropPic(); await c.run('DELETE FROM supporters WHERE playlist_id=? AND email=?', p.id, me.email); return json({ ok: true }); }
+  const name = String(b.name || '').trim().slice(0, 40);
+  if (!name) throw new Err(400, 'Please give a name to show.');
+  const text = String(b.text || '').trim().slice(0, 300), fav = String(b.fav || '').slice(0, 40);
+  let pic = old?.pic || null;
+  if (b.pic === '') { await dropPic(); pic = null; }
+  else if (typeof b.pic === 'string' && b.pic.startsWith('data:image/jpeg;base64,')) {
+    const bytes = Uint8Array.from(atob(b.pic.slice(23)), ch => ch.charCodeAt(0));
+    if (bytes.length > 60000) throw new Err(400, 'That picture is too big.');
+    await dropPic(); pic = rid(16);
+    await c.env.BUCKET.put('supporters/' + pic + '.jpg', bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+  }
+  await c.run(`INSERT INTO supporters(playlist_id, email, name, text, fav, pic, created, updated) VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(playlist_id, email) DO UPDATE SET name=excluded.name, text=excluded.text, fav=excluded.fav, pic=excluded.pic, updated=excluded.updated`, p.id, me.email, name, text, fav, pic, now(), now());
+  return json({ ok: true });
+}
+/* you: take away someone's picture, or the whole entry */
+async function admSupporter(c, slug) {
+  const p = await c.first('SELECT id FROM playlists WHERE slug=?', slug), b = await c.body();
+  if (!p) throw new Err(404, 'Nothing here.');
+  const r = await c.first('SELECT pic FROM supporters WHERE playlist_id=? AND email=?', p.id, String(b.id || ''));
+  if (!r) throw new Err(404, 'Not found.');
+  if (r.pic) await c.env.BUCKET.delete('supporters/' + r.pic + '.jpg');
+  if (b.what === 'pic') await c.run('UPDATE supporters SET pic=NULL WHERE playlist_id=? AND email=?', p.id, b.id);
+  else await c.run('DELETE FROM supporters WHERE playlist_id=? AND email=?', p.id, b.id);
+  return json({ ok: true });
+}
+
+/* Search across tracks for the search box: titles and artists of tracks on public releases (you: on every release).
+   Releases, mixes, dates and merch the page already has and searches itself. */
+async function apiSearch(c) {
+  const q = String(c.q.get('q') || '').trim().toLowerCase().slice(0, 60);
+  if (q.length < 2) return json({ tracks: [] });
+  const admin = await c.admin(), like = '%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%';
+  const rows = await c.all(`SELECT t.id, t.title, t.artist, t.duration, t.cover, p.slug, p.title AS ptitle, p.cover AS pcover FROM tracks t
+    JOIN playlist_tracks pt ON pt.track_id = t.id JOIN playlists p ON p.id = pt.playlist_id
+    WHERE (LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.artist, '')) LIKE ? ESCAPE '\\')${admin ? '' : " AND p.visibility = 'public'"}
+    ORDER BY (LOWER(t.title) LIKE ? ESCAPE '\\') DESC, p.created DESC LIMIT 60`, like, like, q.replace(/[%_\\]/g, m => '\\' + m) + '%');
+  const seen = new Set();
+  return json({ tracks: rows.filter(r => !seen.has(r.id) && seen.add(r.id)).slice(0, 20) });
+}
+
+/* the team's threads for a release: everyone who opened it through a share link, and you */
+async function apiThread(c, slug) {
+  const p = await visible(c, slug);
+  const own = await tagOf(c, p);
+  if (own === null) return json({ team: false, messages: [] });
+  const rows = await c.all(`SELECT f.id, f.track_id, f.at, f.name, f.text, f.created, f.edited, COALESCE(s.color, u.color) AS color, s.avatar,
+    COALESCE(s.role, u.role) AS role, f.share = '' AS host, f.share IS NOT NULL AND f.share = ? AS mine
+    FROM feedback f LEFT JOIN shares s ON s.token = f.share LEFT JOIN users u ON f.share = 'u:' || u.id WHERE f.playlist_id=?
+    AND (f.track_id!='' OR f.at IS NOT NULL OR f.email='') ORDER BY f.created`, own, p.id);
+  const votes = await c.all(`SELECT v.track_id, v.v, v.voter, COALESCE(s.label, u.name) AS label, COALESCE(s.color, u.color) AS color FROM votes v
+    LEFT JOIN shares s ON 's:' || s.token = v.voter LEFT JOIN users u ON 'u:' || u.id = v.voter WHERE v.playlist_id=?`, p.id);
+  const me = await voterOf(c, p);
+  const sh = me === 'admin' || p._me ? null : p._share, mb = me === 'admin' ? null : p._me || p._member;
+  return json({ team: true, me: sh ? sh.label : mb ? mb.name : c.artist, meta: sh ? { color: sh.color, avatar: sh.avatar, role: sh.role } : mb ? { color: mb.color, role: mb.role } : { host: 1 }, messages: rows,
+    votes: votes.map(v => ({ track_id: v.track_id, v: v.v, who: v.voter === 'admin' ? c.artist : v.label || 'Someone', host: v.voter === 'admin' || undefined, color: v.color, mine: v.voter === me })) });
+}
+
+/* Superfan chat: one thread per superfan playlist (a message can point at one of its tracks). Superfans see each
+   other and the messages you mark for superfans; your messages marked "team only" are seen by you alone. Everyone
+   else gets only the thread's shape — how many messages, how long, whether yours, how old — so the locked page can
+   show it blurred; the text never leaves the server for them. The team chat of private links is a different table. */
+const fanName = u => (u.nick || String(u.name || '').trim().split(/\s+/)[0] || 'Superfan').slice(0, 40);
+async function fanChatOf(c, slug) {
+  const p = await visible(c, slug, true);
+  if (p.visibility !== 'fan') throw new Err(404, 'Nothing here.');
+  const admin = await c.admin(), w = await c.who();
+  return { p, admin, fan: !admin && !!p._fan && !!w && !!w.id ? w : null };
+}
+async function apiFanChat(c, slug) {
+  const { p, admin, fan } = await fanChatOf(c, slug);
+  const rows = await c.all(`SELECT m.id, m.track_id, m.user_id, m.aud, m.text, m.created, m.edited, u.nick, u.name FROM fan_msgs m
+    LEFT JOIN users u ON u.id = m.user_id WHERE m.playlist_id=?${admin ? '' : " AND m.aud='fans'"} ORDER BY m.created`, p.id);
+  if (!admin && !fan)
+    return json({ open: false, n: rows.length, shape: rows.slice(-12).map(m => ({ len: Math.min(240, m.text.length), host: !m.user_id, created: m.created })) });
+  const me = admin ? '' : fan.id;
+  return json({ open: true, admin, me: admin ? c.artist : fanName(fan), nick: admin ? '' : fan.nick || '',
+    messages: rows.map(m => ({ id: m.id, track_id: m.track_id || '', aud: admin ? m.aud : undefined, text: m.text, created: m.created, edited: m.edited,
+      name: m.user_id ? fanName(m) : c.artist, host: !m.user_id, mine: m.user_id === me })) });
+}
+async function apiFanPost(c) {
+  const b = await c.body();
+  const { p, admin, fan } = await fanChatOf(c, String(b.slug || ''));
+  if (!admin && !fan) throw new Err(403, 'The superfan chat is for superfans.');
+  const text = String(b.text || '').trim().slice(0, 2000);
+  if (!text) throw new Err(400, 'Please write the message.');
+  const track = String(b.track || '').slice(0, 40);
+  if (track && !await c.first('SELECT 1 AS x FROM playlist_tracks WHERE playlist_id=? AND track_id=?', p.id, track)) throw new Err(400, 'That track is not on this playlist.');
+  const uid = admin ? '' : fan.id, aud = admin && b.aud === 'team' ? 'team' : 'fans';
+  if (!admin) {
+    const r = await c.first('SELECT COUNT(*) AS n, MAX(created) AS last FROM fan_msgs WHERE user_id=? AND created>?', uid, now() - 600);
+    if (r.n >= 15) throw new Err(429, 'That’s a lot of messages at once — please wait a few minutes.');
+    if (r.last && now() - r.last < 3) throw new Err(429, 'One moment — that was quick.');
+  }
+  const recent = admin ? null : await c.first('SELECT COUNT(*) AS n FROM fan_msgs WHERE playlist_id=? AND user_id!=\'\' AND created>?', p.id, now() - 1800);
+  const row = await c.first('INSERT INTO fan_msgs(playlist_id, track_id, user_id, aud, text, created) VALUES(?,?,?,?,?,?) RETURNING id, created', p.id, track, uid, aud, text, now());
+  if (!admin && !recent.n) notify(c, `Superfan chat on “${p.title}”`, `${fanName(fan)} <${fan.email}>\n\n${text}\n\nMore from superfans in the next half hour shows up on the page without another email.`, `New superfan message on “${p.title}”`);
+  return json({ id: row.id, created: row.created, name: admin ? c.artist : fanName(fan), aud: admin ? aud : undefined });
+}
+/* change or delete a superfan chat message: your own; you can delete anyone's and switch your own between team only and superfans */
+async function apiFanMsg(c, id, del) {
+  const b = del ? {} : await c.body();
+  const { p, admin, fan } = await fanChatOf(c, String(del ? c.q.get('slug') || '' : b.slug || ''));
+  if (!admin && !fan) throw new Err(403, 'The superfan chat is for superfans.');
+  const m = await c.first('SELECT id, user_id FROM fan_msgs WHERE id=? AND playlist_id=?', +id, p.id);
+  if (!m) throw new Err(404, 'That message is gone.');
+  const own = admin ? m.user_id === '' : m.user_id === fan.id;
+  if (!own && !(del && admin)) throw new Err(403, 'You can only change your own messages.');
+  if (del) { await c.run('DELETE FROM fan_msgs WHERE id=?', m.id); return json({ ok: true }); }
+  if (admin && (b.aud === 'team' || b.aud === 'fans') && b.text == null) { await c.run('UPDATE fan_msgs SET aud=? WHERE id=?', b.aud, m.id); return json({ ok: true, aud: b.aud }); }
+  const text = String(b.text || '').trim().slice(0, 2000);
+  if (!text) throw new Err(400, 'Please write the message.');
+  const t = now();
+  await c.run('UPDATE fan_msgs SET text=?, edited=? WHERE id=?', text, t, m.id);
+  return json({ ok: true, text, edited: t });
+}
+/* a superfan's name in the chat (their PayPal name stays private) */
+async function apiFanName(c) {
+  const w = await c.who();
+  if (!w || !w.id || !await c.fan()) throw new Err(403, 'Only for superfans.');
+  const nick = String((await c.body()).name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (nick.length < 2) throw new Err(400, 'Please write a name with two letters or more.');
+  if (artistNames(await c.settings()).some(n => n.toLowerCase() === nick.toLowerCase())) throw new Err(400, 'Please pick another name.');
+  await c.run('UPDATE users SET nick=? WHERE id=?', nick, w.id);
+  return json({ ok: true, nick });
+}
+
+/* Edit or delete a chat message: everyone can change their own; you can also delete anyone's. */
+async function apiMsg(c, id, del) {
+  const b = del ? {} : await c.body();
+  const p = await visible(c, String(del ? c.q.get('slug') || '' : b.slug || ''));
+  const admin = await c.admin();
+  const m = await c.first('SELECT id, share FROM feedback WHERE id=? AND playlist_id=?', +id, p.id);
+  if (!m) throw new Err(404, 'That message is gone.');
+  const tag = await tagOf(c, p), own = m.share != null && tag !== null && m.share === tag;
+  if (!own && !(del && admin)) throw new Err(403, 'You can only change your own messages.');
+  if (del) { await c.run('DELETE FROM feedback WHERE id=?', m.id); return json({ ok: true }); }
+  const text = String(b.text || '').trim().slice(0, 5000);
+  if (!text) throw new Err(400, 'Please write the message.');
+  const t = now();
+  await c.run('UPDATE feedback SET text=?, edited=? WHERE id=?', text, t, m.id);
+  return json({ ok: true, text, edited: t });
+}
+
+/* Tracklist votes: everyone on the team (each private link, and you) says in / maybe / out per track. */
+const voterOf = async (c, p) => p._only ? null : await c.admin() ? 'admin' : p._me ? 'u:' + p._me.id : p._share ? 's:' + p._share.token : p._member && p._member.rights.vote ? 'u:' + p._member.id : null;
+async function apiVote(c) {
+  const b = await c.body();
+  const p = await visible(c, String(b.slug || ''));
+  if (!await voterOf(c, p)) throw new Err(403, 'Only the team can vote.');
+  const track = String(b.track || ''), v = String(b.v || '');
+  if (!['in', 'maybe', 'out', ''].includes(v)) throw new Err(400, 'bad vote');
+  if (!await c.first('SELECT 1 FROM playlist_tracks WHERE playlist_id=? AND track_id=?', p.id, track)) throw new Err(400, 'That track is not on this release.');
+  const voter = await voterOf(c, p);
+  await (v ? c.run('INSERT INTO votes VALUES(?,?,?,?,?) ON CONFLICT(playlist_id, track_id, voter) DO UPDATE SET v=excluded.v, updated=excluded.updated', p.id, track, voter, v, now())
+    : c.run('DELETE FROM votes WHERE playlist_id=? AND track_id=? AND voter=?', p.id, track, voter));
+  return json({ ok: true });
+}
+const fmtSec = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+async function apiRequest(c) {
+  const b = await c.body();
+  await guard(c, b);
+  const email = normEmail(b.email);
+  await c.batch([
+    c.st('INSERT OR IGNORE INTO contacts VALUES(?,?,?,?,?,?)', email, String(b.name || '').slice(0, 200), String(b.role || '').slice(0, 200),
+      'requested', String(b.note || '').slice(0, 1000), now()),
+    c.st("UPDATE contacts SET status='requested' WHERE email=? AND status='donor'", email)]);
+  notify(c, `Promo pool request: ${email}`, `${b.name || ''} <${email}> asked to join the promo pool.${b.role ? '\nRole: ' + b.role : ''}${b.note ? '\n\n' + b.note : ''}`, 'Someone asked to join the promo pool');
+  return json({ ok: true });
+}
+
+async function apiClaim(c) {
+  const b = await c.body();
+  await guard(c, b);
+  const p = await visible(c, String(b.slug || ''));
+  const email = normEmail(b.email);
+  if (p.download !== 'promo' || !(await c.settings()).donation_url) throw new Err(400, 'Not available.');
+  await c.batch([
+    c.st('INSERT OR IGNORE INTO contacts VALUES(?,?,?,?,?,?)', email, String(b.name || '').slice(0, 200), '', 'donor', '', now()),
+    c.st('INSERT INTO downloads(track_id, playlist_id, email, fmt, via, created) VALUES(?,?,?,?,?,?)', '', p.id, email, '', 'donation-claimed', now())]);
+  notify(c, `Download after donation: “${p.title}”`, `<${email}> said they donated and unlocked “${p.title}”.`, `Download unlocked after a donation: “${p.title}”`);
+  return json({ grant: await makeGrant(c.env, email, p.id, 'donation') });
+}
+
+/* ---------------------------------------------------------------- tags at download (A5)
+   Stored files keep whatever tags they came with (browser uploads have none). On the way out, the worker puts fresh tags
+   from the database in front of the stored audio: an ID3v2.3 block before an MP3's frames; "fLaC", the stored STREAMINFO,
+   a new comment block and the cover before a FLAC's frames. A title edited a minute ago is in the next download.
+   The worker never reads or loops over the audio (the free plan gives 10 ms of CPU per request). What it needs is found
+   once per stored file with a few small range reads and saved on the track: where the audio starts (`mp3_at`, `flac_at`;
+   -1 if the file can't be read that way, then it goes out as stored), the FLAC's STREAMINFO (`flac_info`) and the CRC-32
+   of the audio part alone (`mp3_acrc`, `flac_acrc`). A zip's CRC of header + audio is combined from the two CRCs. */
+
+/* CRC-32 arithmetic as zlib's crc32_combine does it: no reading of the data, a few hundred operations */
+const CRC_POLY = 0xedb88320;
+const crcMul = (a, b) => { let p = 0; for (let m = 0x80000000; m; m >>>= 1) { if (a & m) p ^= b; b = b & 1 ? (b >>> 1) ^ CRC_POLY : b >>> 1; } return p >>> 0; };
+const CRC_X2N = (() => { const t = [1 << 30]; for (let n = 1; n < 32; n++) t.push(crcMul(t[n - 1], t[n - 1])); return t; })();
+const crcShift = len => { let p = 0x80000000; for (let k = 3; len > 0; len = Math.floor(len / 2), k++) if (len % 2) p = crcMul(CRC_X2N[k & 31], p); return p; };
+/* CRC of A + B from CRC(A), CRC(B) and B's length; and CRC(B) back from CRC(A + B), CRC(A) and B's length */
+const crcJoin = (a, b, lenB) => (crcMul(crcShift(lenB), a) ^ b) >>> 0;
+const crcTail = (whole, a, lenB) => (whole ^ crcMul(crcShift(lenB), a)) >>> 0;
+
+const fromB64 = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+function cat(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+const be32 = n => new Uint8Array([n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255]);
+const le32 = n => new Uint8Array([n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24]);
+
+/* Where the audio starts in a stored file, and the CRC of the audio part; saved on the track. `budget` limits the range
+   reads and the bytes before the audio whose CRC this request may work out ({ reads, bytes }). → null: send the file as stored */
+const HEAD_READ = 65536;
+async function audioPart(c, t, fmt, budget, wantCrc) {
+  const size = t[fmt + '_size'], key = `audio/${t.id}.${fmt}`;
+  if (!size || t[fmt + '_at'] === -1) return null;
+  const known = t[fmt + '_at'] != null && (fmt === 'mp3' || t.flac_info);
+  if (known && (!wantCrc || t[fmt + '_acrc'] != null)) return { at: t[fmt + '_at'], acrc: t[fmt + '_acrc'], info: t.flac_info };
+  const read = async (offset, length) => {
+    if (budget.reads-- < 1) return null;
+    const o = await c.env.BUCKET.get(key, { range: { offset, length } });
+    return o && o.size === size ? new Uint8Array(await o.arrayBuffer()) : null;
+  };
+  const head = await read(0, Math.min(HEAD_READ, size));
+  if (!head) return null;
+  const at4 = async o => (o + 4 <= head.length ? head.subarray(o, o + 4) : await read(o, 4));
+  let at = 0, info = null, ok = true;
+  if (fmt === 'mp3') {   // ID3v2 tags at the front, maybe more than one; the LAME Info frame is part of the audio
+    for (let i = 0; i < 8; i++) {
+      const b = at + 10 <= head.length ? head.subarray(at, at + 10) : await read(at, 10);
+      if (!b) return null;
+      if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) break;
+      at += 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127)) + (b[5] & 16 ? 10 : 0);
+    }
+  } else if (String.fromCharCode(...head.subarray(0, 4)) === 'fLaC' && (head[4] & 127) === 0 && head.length >= 42) {
+    info = b64(head.subarray(8, 42));
+    let o = 4, last = 0;
+    for (let i = 0; i < 64 && !last; i++) {   // the header blocks, one after the other
+      const b = await at4(o);
+      if (!b) return null;
+      last = b[0] & 128;
+      o += 4 + (b[1] << 16 | b[2] << 8 | b[3]);
+    }
+    ok = !!last; at = o;
+  } else ok = false;
+  if (!ok || at >= size) { at = -1; info = null; }
+  let acrc = null;
+  if (at >= 0) {   // the bytes before the audio: already here if they are few, read only for a zip
+    const before = at <= head.length ? head.subarray(0, at) : wantCrc && at <= budget.bytes && budget.reads > 0 ? await read(0, at) : null;
+    if (before) { budget.bytes -= before.length; acrc = crcTail(t[fmt + '_crc'] >>> 0, crc32(before), size - at); }
+  }
+  if (acrc == null && t[fmt + '_acrc'] != null && t[fmt + '_at'] === at) acrc = t[fmt + '_acrc'];
+  const same = t[fmt + '_at'] === at && t[fmt + '_acrc'] === acrc && (fmt === 'mp3' || t.flac_info === info);
+  Object.assign(t, { [fmt + '_at']: at, [fmt + '_acrc']: acrc }, fmt === 'flac' && { flac_info: info });
+  if (!same) c.ex.waitUntil(c.run(`UPDATE tracks SET ${fmt}_at=?, ${fmt}_acrc=?${fmt === 'flac' ? ', flac_info=?' : ''} WHERE id=? AND ${fmt}_size=? AND ${fmt}_crc=?`,
+    at, acrc, ...(fmt === 'flac' ? [info] : []), t.id, size, t[fmt + '_crc']).catch(() => {}));
+  return at < 0 ? null : { at, acrc, info };
+}
+/* An original WAV or AIFF goes out as it was uploaded, with fresh tags as chunks at its end (origTail()). The size in bytes 4–7
+   changes, so the worker sends 8 new bytes, then the stored file from byte 8, then the tags. Tag chunks the file came with
+   (WAV: LIST/INFO, id3; AIFF: ID3, NAME, AUTH, ANNO, (c)) would be read before the fresh ones, so each goes out renamed to
+   "JUNK", which players skip: its own bytes stay as they are. That needs a file whose container says its own size truly
+   ("RIFF" … "WAVE" or "FORM" … "AIFF"/"AIFC") and whose chunks end where the file ends; anything else (RF64 above 4 GB, a
+   wrong size, more data after the end) goes out as stored: orig_at -1. Found once, saved on the track: orig_old (the places
+   of the old tag chunks) and orig_acrc (the CRC of the file from byte 8 as it goes out, with the renames). */
+const JUNK = enc.encode('JUNK'), OLD_TAGS = { wav: ['id3 ', 'ID3 ', 'LIST:INFO'], aiff: ['ID3 ', 'id3 ', 'NAME', 'AUTH', 'ANNO', '(c) '] };
+async function origPart(c, t, budget) {
+  const ext = origOf(t), size = t.orig_size, key = `originals/${t.id}.${ext}`;
+  if (!ext || t.orig_at === -1) return null;
+  if (t.orig_at != null && t.orig_acrc != null) return { at: t.orig_at, acrc: t.orig_acrc, old: JSON.parse(t.orig_old || '[]') };
+  const read = async (offset, length) => {
+    if (budget.reads-- < 1) return null;
+    const o = await c.env.BUCKET.get(key, { range: { offset, length } });
+    return o ? new Uint8Array(await o.arrayBuffer()) : null;
+  };
+  const head = await read(0, Math.min(HEAD_READ, size));
+  if (!head) return null;
+  const aiff = ext === 'aiff', str = (b, i) => String.fromCharCode(...b.subarray(i, i + 4));
+  const u32 = (b, i) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(i, !aiff);
+  let ok = t.orig_crc != null && head.length >= 12 && (aiff ? str(head, 0) === 'FORM' && ['AIFF', 'AIFC'].includes(str(head, 8)) : str(head, 0) === 'RIFF' && str(head, 8) === 'WAVE') && u32(head, 4) === size - 8;
+  const old = [];
+  let o = 12;
+  for (let i = 0; ok && o + 8 <= size; i++) {   // the chunks, one after the other: a header is 4 letters and a size
+    const b = o + 12 <= head.length ? head.subarray(o, o + 12) : await read(o, Math.min(12, size - o));
+    if (!b || b.length < 8 || i > 200) { ok = false; break; }
+    const id = str(b, 0), n = u32(b, 4), what = id === 'LIST' && b.length >= 12 ? 'LIST:' + str(b, 8) : id;
+    if (OLD_TAGS[ext].includes(what)) old.push(o);
+    o += 8 + n + (n % 2);
+  }
+  ok = ok && (o === size || o === size + 1);   // the last chunk may lack its pad byte
+  let acrc = null;
+  if (ok) {
+    acrc = crcTail(t.orig_crc >>> 0, crc32(head.subarray(0, 8)), size - 8);
+    for (const at of old) {   // CRC-32 is linear: renaming 4 bytes changes it by the CRC of the difference, moved to its place
+      const was = at + 4 <= head.length ? head.subarray(at, at + 4) : await read(at, 4);
+      if (!was) { ok = false; break; }
+      const diff = was.map((x, i) => x ^ JUNK[i]);
+      acrc = (acrc ^ crcMul(crcShift(size - at - 4), (crc32(diff) ^ crc32(new Uint8Array(4))) >>> 0)) >>> 0;
+    }
+  }
+  if (!ok && budget.reads < 0) return null;   // not enough reads in this request: try again another time
+  const at = ok ? 8 : -1, olds = ok && old.length ? JSON.stringify(old) : null;
+  if (!ok) acrc = null;
+  Object.assign(t, { orig_at: at, orig_acrc: acrc, orig_old: olds });
+  c.ex.waitUntil(c.run('UPDATE tracks SET orig_at=?, orig_acrc=?, orig_old=? WHERE id=? AND orig_size=? AND orig_crc=?', at, acrc, olds, t.id, size, t.orig_crc).catch(() => {}));
+  return ok ? { at, acrc, old } : null;
+}
+/* The tags at the end of an original: for a WAV a LIST/INFO chunk (what Windows Explorer shows; UTF-8, as ffmpeg writes it)
+   and an "id3 " chunk (iTunes, Traktor, Rekordbox, Serato), for an AIFF an "ID3 " chunk: the same as a WAV or AIFF made in the
+   browser (tagChunks() in app.js). A pad byte first if the stored file ends on an odd byte. → [bytes before the cover, the
+   cover's place, bytes after it]: the cover's own bytes are not copied */
+function origTail(f, cover, aiff, odd) {
+  const parts = odd ? [new Uint8Array(1)] : [];
+  const chunk = (id, len) => { const hd = new Uint8Array(8), v = new DataView(hd.buffer); hd.set(enc.encode(id)); v.setUint32(4, len, !aiff); return hd; };
+  if (!aiff) {
+    const info = [['INAM', f.title], ['IART', f.artist], ['IPRD', f.album], ['ITRK', f.n ? (f.total ? `${f.n}/${f.total}` : String(f.n)) : ''],
+      ['ICRD', (/^\d{4}/.exec(clean(f.date)) || [''])[0]], ['IGNR', f.genre], ['ICMT', f.comment]].map(([k, v]) => [k, clean(v)]).filter(([, v]) => v)
+      .flatMap(([k, v]) => { const t = enc.encode(v + '\0'); return [chunk(k, t.length), t, ...(t.length % 2 ? [new Uint8Array(1)] : [])]; });
+    if (info.length) { const body = cat([enc.encode('INFO'), ...info]); parts.push(chunk('LIST', body.length), body); }
+  }
+  const id3 = id3Head(f, cover), n = id3.length + (cover ? cover.length : 0);
+  parts.push(chunk(aiff ? 'ID3 ' : 'id3 ', n), id3);
+  return [cat(parts), cover, n % 2 ? new Uint8Array(1) : null];
+}
+
+/* a new file was registered: find its layout now, while nothing else is going on in this request */
+async function prepTrack(c, id) {
+  try {
+    const t = await c.first('SELECT * FROM tracks WHERE id=?', id), budget = { reads: 8, bytes: 2e6 };
+    if (t) for (const fmt of ['mp3', 'flac']) if (t[fmt + '_size']) await audioPart(c, t, fmt, budget, true);
+    if (t && origOf(t)) await origPart(c, t, budget);
+  } catch {}
+}
+const FRESH_LAYOUT = { mp3_at: null, mp3_acrc: null, flac_at: null, flac_acrc: null, flac_info: null, orig_at: null, orig_acrc: null, orig_old: null };
+
+/* The album each track is tagged with: the release being downloaded; from a playlist, the release the track first came out
+   on (as "Where your storage goes" counts it: the earliest date, without dates the one made first), else the playlist.
+   Only public releases count there, so a file never names a release that is not out yet.
+   Number and total count the release's tracks that have audio. → Map(track id → album) */
+async function albumsFor(c, ids, ctx) {
+  const rows = await c.all(`SELECT pt.track_id AS tid, p.id, p.kind, p.title, p.artist, p.label, p.catno, p.date, p.cover, p.credit, p.created,
+      (SELECT COUNT(*) FROM playlist_tracks x JOIN tracks y ON y.id=x.track_id WHERE x.playlist_id=p.id AND y.mp3_size>0 AND x.pos<pt.pos) + 1 AS n,
+      (SELECT COUNT(*) FROM playlist_tracks x JOIN tracks y ON y.id=x.track_id WHERE x.playlist_id=p.id AND y.mp3_size>0) AS total
+    FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id WHERE pt.track_id IN (SELECT value FROM json_each(?)) AND (p.id=? OR (p.kind='release' AND p.visibility='public'))`,
+  JSON.stringify(ids), ctx?.id || '');
+  const rank = r => [r.id === ctx?.id && r.kind === 'release' ? 0 : 1, r.kind === 'release' ? 0 : 1, r.date ? 0 : 1, r.date || '', r.created || 0];
+  const before = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+  const out = new Map();
+  for (const r of rows) if (!out.has(r.tid) || before(r, out.get(r.tid))) out.set(r.tid, r);
+  return out;
+}
+
+/* what goes into the tags, the same fields as `mycel.py tag` */
+function tagFields(t, a, s, home) {
+  a = a || {};
+  return { title: t.title, artist: t.artist || a.artist || s.artist, album: a.title, albumArtist: a.artist || s.artist, n: a.n, total: a.total,
+    date: t.year || a.date || '', label: a.label, catno: a.catno, isrc: t.isrc, bpm: t.bpm, key: t.key, remixer: t.remixer, genre: t.genre,
+    comment: a.credit, url: home };
+}
+const clean = v => (v == null ? '' : String(v).replace(/\0/g, '').trim());
+
+/* ID3v2.3 (read by Windows, Traktor, Serato and Rekordbox): text in Latin-1 when it is plain ASCII, else UTF-16 with a BOM.
+   The cover's bytes are not copied: the block is returned without them, they follow it. */
+function id3Head(f, cover) {
+  const plain = s => /^[\x20-\x7e]*$/.test(s);
+  const str = (s, wide) => (wide ? cat([new Uint8Array([0xff, 0xfe]), new Uint8Array(new Uint16Array([...s].flatMap(ch => { const x = ch.codePointAt(0); return x > 0xffff ? [0xd800 + ((x - 0x10000) >> 10), 0xdc00 + ((x - 0x10000) & 1023)] : [x]; })).buffer)]) : enc.encode(s));
+  const frame = (id, body, extra = 0) => cat([enc.encode(id), be32(body.length + extra), new Uint8Array(2), body]);
+  const frames = [];
+  const text = (id, v) => { v = clean(v); if (v) { const w = !plain(v); frames.push(frame(id, cat([new Uint8Array([w ? 1 : 0]), str(v, w)]))); } };
+  const txxx = (d, v) => { v = clean(v); if (v) { const w = !plain(v); frames.push(frame('TXXX', cat([new Uint8Array([w ? 1 : 0]), str(d, w), new Uint8Array(w ? 2 : 1), str(v, w)]))); } };
+  text('TIT2', f.title); text('TPE1', f.artist); text('TALB', f.album); text('TPE2', f.albumArtist);
+  if (f.n) text('TRCK', f.total ? `${f.n}/${f.total}` : f.n);
+  const d = /^(\d{4})(?:-(\d\d)-(\d\d))?/.exec(clean(f.date));
+  if (d) { text('TYER', d[1]); if (d[2]) text('TDAT', d[3] + d[2]); }
+  text('TPUB', f.label); txxx('CATALOGNUMBER', f.catno); text('TSRC', f.isrc); text('TBPM', f.bpm); text('TKEY', f.key);
+  text('TPE4', f.remixer); text('TCON', f.genre);
+  const note = clean(f.comment);
+  if (note) { const w = !plain(note); frames.push(frame('COMM', cat([new Uint8Array([w ? 1 : 0]), enc.encode('eng'), str('', w), new Uint8Array(w ? 2 : 1), str(note, w)]))); }
+  if (f.url) frames.push(frame('WOAR', enc.encode(f.url.replace(/[^\x21-\x7e]/g, ch => encodeURIComponent(ch)))));
+  if (cover) frames.push(frame('APIC', cat([new Uint8Array([0]), enc.encode('image/jpeg'), new Uint8Array([0, 3, 0])]), cover.length));
+  const body = cat(frames), n = body.length + (cover ? cover.length : 0);
+  return cat([enc.encode('ID3'), new Uint8Array([3, 0, 0, n >>> 21 & 127, n >>> 14 & 127, n >>> 7 & 127, n & 127]), body]);
+}
+
+/* FLAC: "fLaC", the stored STREAMINFO, Vorbis comments, and the cover as a PICTURE block (front cover) whose bytes follow */
+function flacHead(f, info, cover) {
+  const block = (type, last, len) => new Uint8Array([(last ? 128 : 0) | type, len >>> 16 & 255, len >>> 8 & 255, len & 255]);
+  const kv = Object.entries({ TITLE: f.title, ARTIST: f.artist, ALBUM: f.album, ALBUMARTIST: f.albumArtist, TRACKNUMBER: f.n, TRACKTOTAL: f.n && f.total,
+    DATE: f.date, LABEL: f.label, ORGANIZATION: f.label, CATALOGNUMBER: f.catno, ISRC: f.isrc, BPM: f.bpm, INITIALKEY: f.key, REMIXER: f.remixer,
+    GENRE: f.genre, COMMENT: f.comment, URL: f.url }).map(([k, v]) => [k, clean(v)]).filter(([, v]) => v).map(([k, v]) => enc.encode(`${k}=${v}`));
+  const vendor = enc.encode('Mycel');
+  const vc = cat([le32(vendor.length), vendor, le32(kv.length), ...kv.flatMap(b => [le32(b.length), b])]);
+  const parts = [enc.encode('fLaC'), block(0, false, 34), fromB64(info), block(4, !cover, vc.length), vc];
+  if (cover) {
+    const [w, h] = jpegSize(cover), mime = enc.encode('image/jpeg');
+    const pic = cat([be32(3), be32(mime.length), mime, be32(0), be32(w), be32(h), be32(24), be32(0), be32(cover.length)]);
+    parts.push(block(6, true, pic.length + cover.length), pic);
+  }
+  return cat(parts);
+}
+/* width and height from a JPEG's frame header: a walk over its markers, not over the picture */
+function jpegSize(b) {
+  for (let o = 2; o + 9 < b.length && b[o] === 0xff;) {
+    const m = b[o + 1];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [b[o + 7] << 8 | b[o + 8], b[o + 5] << 8 | b[o + 6]];
+    o += 2 + (b[o + 2] << 8 | b[o + 3]);
+  }
+  return [0, 0];
+}
+
+/* the CRC-32 of each cover, worked out once per cover (a cover's name never gets other bytes) → Map(name → crc) */
+async function coverCrcs(c, covers) {
+  const names = [...covers.keys()], out = new Map();
+  if (!names.length) return out;
+  for (const r of await c.all('SELECT name, crc FROM cover_crc WHERE name IN (SELECT value FROM json_each(?))', JSON.stringify(names))) out.set(r.name, r.crc >>> 0);
+  const fresh = names.filter(n => !out.has(n));
+  for (const n of fresh) out.set(n, crc32(covers.get(n)));
+  if (fresh.length) c.ex.waitUntil(c.batch(fresh.map(n => c.st('INSERT OR REPLACE INTO cover_crc(name, crc) VALUES(?, ?)', n, out.get(n)))).catch(() => {}));
+  return out;
+}
+
+/* Each file of a download: { key, from, head: [bytes, ...], size, crc }. `head` goes out first, then the stored file from
+   byte `from`. A file whose layout is not known (yet) goes out as stored: head empty, from 0. crc only with wantCrc (zips).
+   ctx: the release or playlist being downloaded. At most COVER_MAX covers per request; further tracks get none.
+   withId3: each entry also gets `id3` (the ID3 block and the cover after it), whatever the layout: for WAV and AIFF made in
+   the browser. */
+const COVER_MAX = 8;
+async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt }]
+  const s = await c.settings(), home = canonBase(c) + '/';
+  const albums = await albumsFor(c, [...new Set(list.map(x => x.t.id))], ctx);
+  const budget = { reads: wantCrc ? 8 : 6, bytes: 1e6 };
+  const parts = await Promise.all(list.map(x => (ORIG_EXTS.includes(x.fmt) ? origPart(c, x.t, budget) : audioPart(c, x.t, x.fmt, budget, wantCrc)).catch(() => null)));
+  const coverOf = x => { const a = albums.get(x.t.id); return a && a.kind === 'release' ? a.cover || x.t.cover : x.t.cover || a?.cover || ctx?.cover; };
+  const names = [...new Set(list.filter((x, i) => withId3 || parts[i] && (!wantCrc || parts[i].acrc != null)).map(coverOf).filter(Boolean))].slice(0, COVER_MAX);
+  const covers = new Map((await Promise.all(names.map(async n => {
+    const o = await c.env.BUCKET.get(`covers/${n}.jpg`);
+    return o && [n, new Uint8Array(await o.arrayBuffer())];
+  }))).filter(Boolean));
+  const crcs = wantCrc ? await coverCrcs(c, covers) : new Map();
+  const out = list.map((x, i) => {
+    const { t, fmt } = x, p = parts[i], stored = sizeOf(t, fmt);
+    const name = coverOf(x), cover = covers.get(name) || null, f = tagFields(t, albums.get(t.id), s, home);
+    if (ORIG_EXTS.includes(fmt)) {   // the original: 8 new bytes (its size), the stored file from byte 8 with old tag chunks renamed, the tags (origPart())
+      const key = `originals/${t.id}.${fmt}`, crc = t.orig_crc == null ? null : t.orig_crc >>> 0;
+      if (!p) return { key, segs: [{ offset: 0, length: stored }], size: stored, crc, tag: 'stored' };
+      const [t1, cv, t2] = origTail(f, cover, fmt === 'aiff', stored % 2), tail = [t1, cv, t2].filter(Boolean);
+      const tlen = tail.reduce((n, b) => n + b.length, 0), size = stored + tlen, top = cat([enc.encode(fmt === 'wav' ? 'RIFF' : 'FORM'), new Uint8Array(4)]);
+      new DataView(top.buffer).setUint32(4, size - 8, fmt === 'wav');
+      const segs = [top];
+      let at = 8;
+      for (const o of p.old) { if (o > at) segs.push({ offset: at, length: o - at }); segs.push(JUNK); at = o + 4; }
+      segs.push({ offset: at, length: stored - at }, ...tail);
+      const e = { key, segs, size, tag: `o${crc32(t1).toString(16)}${p.old.length ? 'j' + p.old.length : ''}-${cover ? name : ''}` };
+      if (wantCrc) {
+        let tc = crc32(t1);
+        if (cv) tc = crcJoin(tc, crcs.get(name), cv.length);
+        if (t2) tc = crcJoin(tc, crc32(t2), t2.length);
+        e.crc = crcJoin(crcJoin(crc32(top), p.acrc >>> 0, stored - 8), tc, tlen);
+      }
+      return e;
+    }
+    const key = `audio/${t.id}.${fmt}`;
+    const id3 = withId3 && (cover ? [id3Head(f, cover), cover] : [id3Head(f, null)]);
+    if (!p || (wantCrc && p.acrc == null)) return { key, segs: [{ offset: 0, length: stored }], size: stored, crc: t[fmt + '_crc'] >>> 0, id3, tag: 'stored' };
+    const pre = fmt === 'mp3' ? id3Head(f, cover) : flacHead(f, p.info, cover), head = cover ? [pre, cover] : [pre];
+    const hlen = pre.length + (cover ? cover.length : 0), alen = stored - p.at, pcrc = crc32(pre);
+    const e = { key, segs: [...head, { offset: p.at, length: alen }], size: hlen + alen, tag: `${pcrc.toString(16)}-${cover ? name : ''}`, id3 };
+    if (wantCrc) e.crc = crcJoin(cover ? crcJoin(pcrc, crcs.get(name), cover.length) : pcrc, p.acrc >>> 0, alen);
+    return e;
+  });
+  out.covers = covers; out.crcs = crcs;   // the zip's cover.jpg is usually one of them: no second read
+  return out;
+}
+
+/* One file with fresh tags, with range requests (resume) mapped onto tags + stored audio. ?as=retag gives the stored file
+   as it is (for `mycel.py tag`). ?tags=id3 (with a FLAC, for a WAV or AIFF made in the browser) puts the ID3 block the
+   page writes into that file in front of the FLAC; the page takes it off again before it decodes the FLAC. */
+async function serveTagged(c, t, fmt, ctx, name) {
+  const orig = ORIG_EXTS.includes(fmt), key = orig ? `originals/${t.id}.${fmt}` : `audio/${t.id}.${fmt}`;
+  const raw = () => serveObject(c, key, { name, cache: 'no-store' });
+  if (c.q.get('as') === 'retag') return raw();
+  const withId3 = fmt === 'flac' && c.q.get('tags') === 'id3';
+  const [e] = await tagEntries(c, [{ t, fmt }], ctx, false, withId3);
+  if (withId3) { e.size += e.id3.reduce((n, b) => n + b.length, 0); e.segs = [...e.id3, ...e.segs]; e.tag = 'id3-' + e.tag; }
+  if (e.tag === 'stored') return raw();   // nothing in front: R2's own answer
+  const total = e.size;
+  const type = withId3 ? 'application/octet-stream' : { flac: 'audio/flac', mp3: 'audio/mpeg', wav: 'audio/wav', aiff: 'audio/aiff' }[fmt];
+  const h = new Headers({ 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-store',
+    'content-disposition': disposition(name), etag: `"${e.tag}-${((orig ? t.orig_crc : t[fmt + '_crc']) >>> 0).toString(16)}"` });
+  if (c.req.method === 'HEAD') { h.set('content-length', String(total)); return new Response(null, { headers: h }); }
+  let start = 0, end = total - 1, status = 200;
+  const m = /^bytes=(\d*)-(\d*)$/.exec((c.req.headers.get('range') || '').trim());
+  if (m && (m[1] || m[2])) {
+    if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], total - 1); } else start = Math.max(0, total - +m[2]);
+    if (start >= total || end < start) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${total}` } });
+    status = 206; h.set('content-range', `bytes ${start}-${end}/${total}`);
+  }
+  /* the pieces of the asked range, in order: bytes made here, and ranges of the stored file */
+  const len = end - start + 1, pieces = [];
+  for (let o = 0, i = 0; i < e.segs.length && o <= end; i++) {
+    const g = e.segs[i], n = g.length, a = Math.max(start, o), z = Math.min(end + 1, o + n);
+    if (z > a) pieces.push(g instanceof Uint8Array ? g.subarray(a - o, z - o) : { offset: g.offset + a - o, length: z - a });
+    o += n;
+  }
+  h.set('content-length', String(len));
+  if (pieces.length === 1 && !(pieces[0] instanceof Uint8Array)) {   // only audio: R2's own stream, untouched
+    const o = await c.env.BUCKET.get(e.key, { range: pieces[0] });
+    if (!o) throw new Err(404, 'not found');
+    return new Response(o.body, { status, headers: h });
+  }
+  const { readable, writable } = new FixedLengthStream(len);
+  c.ex.waitUntil((async () => {
+    let w = writable.getWriter();
+    for (const p of pieces) {
+      if (p instanceof Uint8Array) { await w.write(p); continue; }
+      w.releaseLock();
+      const o = await c.env.BUCKET.get(e.key, { range: p });
+      if (!o) throw new Error('stored file missing');
+      await o.body.pipeTo(writable, { preventClose: true });
+      w = writable.getWriter();
+    }
+    await w.close();
+  })().catch(err => writable.abort(err).catch(() => {})));
+  return new Response(readable, { status, headers: h });
+}
+
+async function dlContext(c) {
+  const p = await visible(c, c.q.get('p') || '');
+  const via = await dlVia(c, p);
+  if (!via) throw new Err(403, 'Downloads for this release are locked.');
+  const tracks = (await c.all('SELECT t.* FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? AND t.mp3_size>0 ORDER BY pt.pos', p.id)).filter(t => !p._only || p._only.includes(t.id));
+  return { p, via, tracks, artist: p.artist || (await c.settings()).artist };
+}
+/* the format a download asks for, if this track has it: WAV or AIFF only as its stored original (else the page makes them
+   from the FLAC, see convertDownload() in app.js), FLAC where there is one, else MP3 */
+const pickFmt = (t, want) => (ORIG_EXTS.includes(want) && origOf(t) === want ? want : (want === 'flac' || ORIG_EXTS.includes(want)) && t.flac_size ? 'flac' : 'mp3');
+/* a zip in the originals' format: each track's original where it has one in that format (and its CRC is known), else its FLAC */
+const zipFmt = (t, want) => (ORIG_EXTS.includes(want) && origOf(t) === want && t.orig_crc != null ? want : pickFmt(t, want === 'mp3' ? 'mp3' : 'flac'));
+const logDownload = (c, track, p, via, fmt) => c.ex.waitUntil(c.run('INSERT INTO downloads(track_id, playlist_id, email, fmt, via, created) VALUES(?,?,?,?,?,?)',
+  track, p.id, via.email, fmt, via.via, now()));
+
+async function dlTrack(c, tid) {
+  const { p, via, tracks, artist } = await dlContext(c);
+  const t = tracks.find(t => t.id === tid);
+  if (!t) throw new Err(404, 'not found');
+  const fmt = pickFmt(t, c.q.get('fmt'));
+  if (!c.req.headers.get('range') && c.q.get('as') !== 'retag' && !await zipPassOk(c, 'p:' + p.id)) logDownload(c, tid, p, via, c.q.get('as') || fmt);
+  return serveTagged(c, t, fmt, p, safeName(`${t.artist || artist} - ${t.title}`) + '.' + fmt);
+}
+
+/* A stored (uncompressed) zip streamed straight from R2, each file with fresh tags in front (tagEntries). The CRCs are
+   combined from saved ones, so the Worker never reads the audio. */
+async function dlZip(c) {
+  const { p, via, tracks, artist } = await dlContext(c);
+  if (!tracks.length) throw new Err(404, 'Nothing to download yet.');
+  const fmt = ['flac', ...ORIG_EXTS].includes(c.q.get('fmt')) ? c.q.get('fmt') : 'mp3';  // FLAC (or the original) where the source was lossless, MP3 otherwise
+  const list = tracks.map((t, i) => ({ t, fmt: zipFmt(t, fmt), name: safeName(`${String(i + 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) }));
+  const filename = safeName(`${artist} - ${p.title}`) + '.zip';
+  if (c.q.has('list')) return zipList(c, 'p:' + p.id, list, p.cover, filename, () => logDownload(c, '*', p, via, fmt), (x, z) => {
+    const q = new URLSearchParams(c.q); q.delete('list'); q.set('fmt', x.fmt); q.set('z', z);
+    return `/dl/${x.t.id}?${q}`;
+  });
+  const tagged = await tagEntries(c, list, p, true);
+  const entries = list.map((x, i) => ({ ...tagged[i], name: x.name + '.' + x.fmt }));
+  logDownload(c, '*', p, via, fmt);
+  return zipResponse(c, entries, p.cover, filename, tagged);
+}
+
+/* The zip made in the visitor's browser (zipInPage() in app.js): each file is fetched like a single download, so the
+   worker's CPU stays per file, not per zip. ?list=1 gives names and sizes and counts nothing, so the page can choose (too big
+   for this device: the worker's zip below, as before). ?list=2 counts the download once, like the worker's zip, and gives
+   each file's address with a pass (z, signed, for this release or order only, ZIP_PASS_H hours), so the files themselves
+   are not counted again. Without a valid pass a file counts as always. */
+const ZIP_PASS_H = 6;
+async function zipPassOk(c, scope) {
+  const [exp, sig] = String(c.q.get('z') || '').split('.');
+  return +exp > now() && !!sig && await same(sig, await sign(c.env, 'zip', scope, exp));
+}
+async function zipList(c, scope, list, cover, filename, count, url) {   // list: [{ t, fmt, name }]
+  let z = null;
+  if (c.q.get('list') === '2') {
+    await count();
+    const exp = Math.floor(now()) + ZIP_PASS_H * 3600;
+    z = exp + '.' + await sign(c.env, 'zip', scope, exp);
+  }
+  return json({ file: filename, cover: cover ? `/media/c/${cover}.jpg` : null,
+    files: list.map(x => ({ name: x.name + '.' + x.fmt, size: sizeOf(x.t, x.fmt), ...(z && { url: url(x, z) }) })) });
+}
+
+async function zipResponse(c, entries, cover, filename, known) {
+  if (cover) {
+    let bytes = known?.covers.get(cover), crc = known?.crcs.get(cover);
+    if (!bytes) { const obj = await c.env.BUCKET.get(`covers/${cover}.jpg`); bytes = obj && new Uint8Array(await obj.arrayBuffer()); }
+    if (bytes && crc == null) crc = (await coverCrcs(c, new Map([[cover, bytes]]))).get(cover);
+    if (bytes) entries.push({ name: 'cover.jpg', bytes, size: bytes.length, crc });
+  }
+  /* Zip64 when the zip passes 4 GB (a release of originals can): then every entry carries its sizes and place as 64-bit
+     numbers in an extra field, and a zip64 end record comes before the usual one. Below 4 GB the bytes are as before. */
+  const total0 = entries.reduce((n, e) => n + 30 + 46 + 2 * enc.encode(e.name).length + e.size, 22);
+  const z64 = total0 > 0xfffffffe, M = 0xffffffff;
+  const u64 = (v, o, n) => { v.setUint32(o, n % 2 ** 32, true); v.setUint32(o + 4, Math.floor(n / 2 ** 32), true); };
+  let offset = 0;
+  const central = [];
+  for (const e of entries) {
+    const name = enc.encode(e.name), lx = z64 ? 20 : 0, cx = z64 ? 28 : 0;
+    e.header = new Uint8Array(30 + name.length + lx);
+    const v = new DataView(e.header.buffer);
+    v.setUint32(0, 0x04034b50, true); v.setUint16(4, z64 ? 45 : 20, true); v.setUint16(6, 0x0800, true); v.setUint16(12, 0x21, true);
+    v.setUint32(14, e.crc, true); v.setUint32(18, z64 ? M : e.size, true); v.setUint32(22, z64 ? M : e.size, true); v.setUint16(26, name.length, true);
+    v.setUint16(28, lx, true);
+    e.header.set(name, 30);
+    if (z64) { const o = 30 + name.length; v.setUint16(o, 1, true); v.setUint16(o + 2, 16, true); u64(v, o + 4, e.size); u64(v, o + 12, e.size); }
+    const cd = new Uint8Array(46 + name.length + cx), w = new DataView(cd.buffer);
+    w.setUint32(0, 0x02014b50, true); w.setUint16(4, z64 ? 45 : 20, true); w.setUint16(6, z64 ? 45 : 20, true); w.setUint16(8, 0x0800, true); w.setUint16(14, 0x21, true);
+    w.setUint32(16, e.crc, true); w.setUint32(20, z64 ? M : e.size, true); w.setUint32(24, z64 ? M : e.size, true); w.setUint16(28, name.length, true);
+    w.setUint16(30, cx, true);
+    w.setUint32(42, z64 ? M : offset, true);
+    cd.set(name, 46);
+    if (z64) { const o = 46 + name.length; w.setUint16(o, 1, true); w.setUint16(o + 2, 24, true); u64(w, o + 4, e.size); u64(w, o + 12, e.size); u64(w, o + 20, offset); }
+    central.push(cd);
+    offset += e.header.length + e.size;
+  }
+  const cdSize = central.reduce((n, b) => n + b.length, 0), ends = [];
+  if (z64) {
+    const r = new Uint8Array(56 + 20), rv = new DataView(r.buffer);
+    rv.setUint32(0, 0x06064b50, true); u64(rv, 4, 44); rv.setUint16(12, 45, true); rv.setUint16(14, 45, true);
+    u64(rv, 24, entries.length); u64(rv, 32, entries.length); u64(rv, 40, cdSize); u64(rv, 48, offset);
+    rv.setUint32(56, 0x07064b50, true); u64(rv, 64, offset + cdSize); rv.setUint32(72, 1, true);
+    ends.push(r);
+  }
+  const end = new Uint8Array(22), ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, z64 ? 0xffff : entries.length, true); ev.setUint16(10, z64 ? 0xffff : entries.length, true);
+  ev.setUint32(12, z64 ? M : cdSize, true); ev.setUint32(16, z64 ? M : offset, true);
+  ends.push(end);
+  const total = offset + cdSize + ends.reduce((n, b) => n + b.length, 0);
+  const { readable, writable } = new FixedLengthStream(total);
+  /* CPU per file counts on the free plan, not bytes: per file one writer for the bytes before the audio (written one after
+     the other, only the last one waited for), then R2's stream piped straight through (an original: a few ranges, with
+     bytes between them and its tags after them); the end of the zip in one write */
+  const put = async parts => {
+    const w = writable.getWriter();
+    for (let i = 0; i < parts.length - 1; i++) w.write(parts[i]).catch(() => {});
+    await w.write(parts[parts.length - 1]);
+    w.releaseLock();
+  };
+  c.ex.waitUntil((async () => {
+    for (const e of entries) {
+      let bytes = [e.header];
+      for (const g of e.bytes ? [e.bytes] : e.segs) {
+        if (g instanceof Uint8Array) { bytes.push(g); continue; }
+        await put(bytes); bytes = [];
+        const o = await c.env.BUCKET.get(e.key, g.offset ? { range: g } : {});
+        if (!o) throw new Error('stored file missing');
+        await o.body.pipeTo(writable, { preventClose: true });
+      }
+      if (bytes.length) await put(bytes);
+    }
+    const w = writable.getWriter(); await w.write(cat([...central, ...ends])); await w.close();
+  })().catch(err => writable.abort(err).catch(() => {})));
+  return new Response(readable, { headers: { 'content-type': 'application/zip', 'cache-control': 'no-store',
+    'content-disposition': disposition(filename) } });
+}
+
+/* ---------------------------------------------------------------- shop: digital downloads paid with PayPal
+   Admin → Shop switches it: off, only you (signed in as admin), or everyone; payments go to the PayPal sandbox or the
+   live account. Secrets (pasted into Cloudflare): PAYPAL_CLIENT_ID + PAYPAL_SECRET (live),
+   PAYPAL_SANDBOX_CLIENT_ID + PAYPAL_SANDBOX_SECRET (test money).
+   A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more.
+   Only tracks with the "for sale" tick are sold: preset on for the artist's own tracks and remixes (the name or an alias in
+   Admin → Your page → Profile), off for other
+   artists' tracks and their remixes. The buyer is sent to PayPal, comes back to /shop/return, and the Worker captures
+   the payment with PayPal itself before any download opens. Each order gets a personal link (/order/<token>). */
+const LOSSLESS_EXTRA = 100, ORDER_DAYS = 30, DL_MAX = 10;
+/* the artist's name and aliases (Admin → Your page → Profile), as one regex alternative for whole-word matches */
+const artistNames = s => [s.artist, ...String(s.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
+const namesRx = s => artistNames(s).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '(?!)';
+function autoSale(t, p, s) {   // yours: your track, or the release artist's own track (an alias of yours) unless it is a various-artists release
+  const title = t.title || '', who = t.artist || p.artist || s.artist, me = namesRx(s);
+  if (new RegExp(`\\b(?:${me})\\b[^()]*\\b(remix|rework|version|edit)\\b`, 'i').test(title)) return true;   // also (Name Other Remix)
+  if (new RegExp(`\\((?![^)]*\\b(?:${me})\\b)[^)]*\\b(remix|rework)\\b[^)]*\\)`, 'i').test(title)) return false;
+  return new RegExp(`\\b(?:${me})\\b`, 'i').test(who) || (!!p.artist && who === p.artist && !/^(various|va\b|v\.a\.)/i.test(p.artist));
+}
+const forSale = (t, p) => t.mp3_size > 0 && (t.sale == null ? autoSale(t, p, SITE) : !!t.sale);
+const softEmail = e => { try { return e ? normEmail(e) : ''; } catch { return ''; } };
+const hasLossless = t => !!(t.lossless && t.flac_size);
+const FMT_NAME = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3' };
+const euro = cents => (cents / 100).toFixed(2).replace('.', ',') + ' €';
+const orderNo = o => `${new Date(o.created * 1000).getUTCFullYear()}-${String(o.id).padStart(4, '0')}`;
+async function shopOpen(c) { const s = await c.settings(); return s.shop === 'on' || (s.shop === 'admin' && await c.admin()); }
+function offerOf(p, tracks, s) {
+  if (p.visibility === 'fan') return null;   // superfan playlists are unreleased music: streaming only, never sold (26 Nov)
+  const base = +s.shop_track_price || 0, items = {};
+  for (const t of tracks) {
+    const cents = t.price > 0 ? t.price : base;
+    if (forSale(t, p) && cents > 0) items[t.id] = { mp3: cents, lossless: hasLossless(t) ? cents + LOSSLESS_EXTRA : null };
+  }
+  const whole = p.price > 0 && tracks.length && tracks.every(t => forSale(t, p))
+    ? { mp3: p.price, lossless: tracks.some(hasLossless) ? p.price + LOSSLESS_EXTRA : null, count: tracks.length } : null;
+  return whole || Object.keys(items).length ? { currency: 'EUR', whole, tracks: items, test: s.shop_env !== 'live', tax: s.shop_tax_note || '' } : null;
+}
+const plTracks = (c, pid) => c.all('SELECT t.* FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', pid);
+
+const ppKeys = (env, mode) => (mode === 'live' ? [env.PAYPAL_CLIENT_ID, env.PAYPAL_SECRET] : [env.PAYPAL_SANDBOX_CLIENT_ID, env.PAYPAL_SANDBOX_SECRET]).map(v => String(v || '').trim());
+const ppBase = mode => mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+/* does PayPal accept a key pair? never returns the keys, only PayPal's verdict */
+async function ppToken(base, id, secret) {
+  const r = await fetch(base + '/v1/oauth2/token', { method: 'POST', body: 'grant_type=client_credentials',
+    headers: { authorization: 'Basic ' + btoa(id + ':' + secret), 'content-type': 'application/x-www-form-urlencoded' } }).catch(() => null);
+  if (!r) return { ok: false, error: 'unreachable' };
+  const d = await r.json().catch(() => ({}));
+  return { ok: !!d.access_token, status: r.status, error: d.access_token ? '' : String(d.error || '') + (d.error_description ? ': ' + d.error_description : '') };
+}
+async function ppCheck(env, mode) {
+  const [id, secret] = ppKeys(env, mode);
+  if (!id || !secret) return { ok: false, error: 'missing' };
+  const res = { ...await ppToken(ppBase(mode), id, secret), id_len: id.length, secret_len: secret.length };
+  if (!res.ok) {   // say what would have worked, so the mix-up is obvious
+    const other = mode === 'live' ? 'sandbox' : 'live';
+    if ((await ppToken(ppBase(mode), secret, id)).ok) res.hint = 'ID and secret are swapped';
+    else if ((await ppToken(ppBase(other), id, secret)).ok) res.hint = `these are ${other} keys`;
+    else if ((await ppToken(ppBase(other), secret, id)).ok) res.hint = `these are ${other} keys, and swapped`;
+  }
+  return res;
+}
+async function admShopCheck(c) { return json({ sandbox: await ppCheck(c.env, 'sandbox'), live: await ppCheck(c.env, 'live') }); }
+async function paypal(c, mode, path, body, reqId) {
+  const [id, secret] = ppKeys(c.env, mode);
+  if (!id || !secret) throw new Err(503, 'Payments are not set up yet.');
+  const base = ppBase(mode);
+  const tr = await fetch(base + '/v1/oauth2/token', { method: 'POST', body: 'grant_type=client_credentials',
+    headers: { authorization: 'Basic ' + btoa(id + ':' + secret), 'content-type': 'application/x-www-form-urlencoded' } });
+  const tok = (await tr.json().catch(() => ({}))).access_token;
+  if (!tok) { console.error('paypal token', tr.status); throw new Err(502, tr.status === 401 && await c.admin() ? 'PayPal rejects the shop’s keys — see Admin → Shop.' : 'PayPal did not answer — please try again.'); }
+  const r = await fetch(base + path, { method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,
+    headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json', 'paypal-request-id': reqId } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) console.error('paypal', path, r.status, JSON.stringify(d).slice(0, 600));
+  return { ok: r.ok, d };
+}
+
+/* what is being bought, priced on the server: { slug, track?, tier: 'mp3' | 'lossless' } */
+async function shopItem(c, b) {
+  const p = await c.first('SELECT * FROM playlists WHERE slug=?', String(b.slug || ''));
+  if (!p || (p.visibility !== 'public' && !await c.admin() && !(p.visibility === 'fan' && await c.fan()))) throw new Err(404, 'Nothing here.');
+  const offer = offerOf(p, await plTracks(c, p.id), await c.settings());
+  const tier = b.tier === 'lossless' ? 'lossless' : 'mp3';
+  const o = b.track ? offer?.tracks[b.track] : offer?.whole;
+  if (!o || !o[tier]) throw new Err(400, 'This is not for sale.');
+  const t = b.track ? await c.first('SELECT title, artist FROM tracks WHERE id=?', b.track) : null;
+  const artist = (t && t.artist) || p.artist || (await c.settings()).artist;
+  return { p, kind: b.track ? 'track' : 'release', track: b.track || null, tier, cents: o[tier],
+    title: b.track ? `${artist} – ${t.title}` : `${artist} – ${p.title}` };
+}
+const newOrder = (c, it, mode, status) => c.first(`INSERT INTO orders(token, status, env, kind, playlist_id, track_id, title, tier, cents, currency, dl, waiver, created)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`, rid(18), status, mode, it.kind, it.p.id, it.track, it.title, it.tier, it.cents, 'EUR', '{}', now(), now());
+
+/* "pay more if you like": the buyer may name a price, never below ours */
+function namedPrice(v, min) {
+  if (v == null || v === '') return min;
+  const n = Math.round(+v);
+  if (!(n >= min)) throw new Err(400, `The price is ${euro(min)} or more.`);
+  if (n > min + 100000) throw new Err(400, 'That is very generous, but more than this form takes. Write to us instead.');
+  return n;
+}
+async function shopOrder(c) {
+  const b = await c.body();
+  if (!await shopOpen(c)) throw new Err(403, 'The shop is closed.');
+  if (!b.waiver) throw new Err(400, 'Please tick the box about immediate delivery first.');
+  await guard(c, b, 12, false);
+  const it = await shopItem(c, b), mode = (await c.settings()).shop_env === 'live' ? 'live' : 'sandbox';
+  it.cents = namedPrice(b.cents, it.cents);
+  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
+  const o = await newOrder(c, it, mode, 'new'), origin = c.url.origin;
+  const { ok, d } = await paypal(c, mode, '/v2/checkout/orders', { intent: 'CAPTURE',
+    purchase_units: [{ custom_id: String(o.id), description: `${it.title} (${it.tier === 'lossless' ? 'lossless + MP3' : 'MP3'})`.slice(0, 127),
+      amount: { currency_code: 'EUR', value: (it.cents / 100).toFixed(2) } }],
+    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
+      return_url: `${origin}/shop/return?o=${o.token}`, cancel_url: `${origin}/p/${encodeURIComponent(it.p.slug)}` } } } }, 'new-' + o.token);
+  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
+  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
+  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
+  return json({ url });
+}
+
+/* a tip ("buy me a drink"): a PayPal payment with nothing to download */
+async function shopTip(c) {
+  const b = await c.body(), cents = Math.round(+b.cents || 0);
+  if (!await shopOpen(c)) throw new Err(403, 'The shop is closed.');
+  if (!(cents >= 100 && cents <= 100000)) throw new Err(400, 'Tips start at 1 € (up to 1000 €).');
+  await guard(c, b, 12, false);
+  const mode = (await c.settings()).shop_env === 'live' ? 'live' : 'sandbox', artist = c.artist;
+  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
+  const o = await newOrder(c, { kind: 'tip', p: { id: null }, track: null, title: `Support for ${artist}`, tier: '', cents }, mode, 'new'), origin = c.url.origin;
+  const { ok, d } = await paypal(c, mode, '/v2/checkout/orders', { intent: 'CAPTURE',
+    purchase_units: [{ custom_id: String(o.id), description: o.title.slice(0, 127), amount: { currency_code: 'EUR', value: (cents / 100).toFixed(2) } }],
+    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
+      return_url: `${origin}/shop/return?o=${o.token}`, cancel_url: `${origin}/` } } } }, 'new-' + o.token);
+  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
+  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
+  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
+  return json({ url });
+}
+
+/* ---- superfan pass: one payment, 12 months, no renewal. The pass sits on a user (role "superfan" unless they are on the team) */
+const FAN_ROLE = 'superfan', FAN_DAYS = 365;
+async function shopPass(c) {
+  const b = await c.body(), s = await c.settings(), ask = +s.fan_price || 0;
+  if (!await shopOpen(c) || !ask) throw new Err(403, 'The superfan pass is not on sale right now.');
+  const cents = namedPrice(b.cents, ask);
+  if (!b.waiver) throw new Err(400, 'Please tick the box about immediate access first.');
+  await guard(c, b, 12, false);
+  const mode = s.shop_env === 'live' ? 'live' : 'sandbox';
+  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
+  const o = await newOrder(c, { kind: 'pass', p: { id: null }, track: null, title: `${s.artist} superfan pass — 12 months`, tier: '', cents }, mode, 'new'), origin = c.url.origin;
+  const { ok, d } = await paypal(c, mode, '/v2/checkout/orders', { intent: 'CAPTURE',
+    purchase_units: [{ custom_id: String(o.id), description: o.title.slice(0, 127), amount: { currency_code: 'EUR', value: (cents / 100).toFixed(2) } }],
+    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
+      return_url: `${origin}/shop/return?o=${o.token}`, cancel_url: `${origin}/` } } } }, 'new-' + o.token);
+  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
+  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
+  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
+  return json({ url });
+}
+/* give (or lengthen) a pass for an address; a year is added on top of what is left */
+async function grantFan(c, email, name) {
+  email = softEmail(email);
+  if (!email) return null;
+  let u = await c.first('SELECT * FROM users WHERE email=?', email);
+  const until = Math.max(now(), u?.fan_until || 0) + FAN_DAYS * 86400;
+  if (u) await c.run('UPDATE users SET fan_until=? WHERE id=?', until, u.id);
+  else { u = { id: rid(), email, name: String(name || '').trim().slice(0, 80) || 'Superfan' };
+    await c.run('INSERT INTO users(id, email, name, role, color, created, fan_until) VALUES(?,?,?,?,?,?,?)', u.id, email, u.name, FAN_ROLE, '', now(), until); }
+  return { ...u, fan_until: until };
+}
+/* a paid pass order becomes a pass exactly once (orders.user_id marks it) */
+async function passOf(c, o) {
+  if (o.kind !== 'pass') return null;
+  o = await c.first('SELECT * FROM orders WHERE id=?', o.id);   // read it fresh: the copy in hand may predate the grant, and a year must be given once
+  if (!o || o.status !== 'paid') return null;
+  if (o.user_id) return c.first('SELECT * FROM users WHERE id=?', o.user_id);
+  const u = await grantFan(c, o.email, o.name);
+  if (u) await c.run('UPDATE orders SET user_id=? WHERE id=?', u.id, o.id);
+  return u;
+}
+/* a pass is for one person: at most FAN_DEVICES signed-in browsers, the oldest is signed out when one more signs in */
+const FAN_DEVICES = 5;
+const capSessions = (c, uid) => c.run('DELETE FROM sessions WHERE user_id=? AND token NOT IN (SELECT token FROM sessions WHERE user_id=? ORDER BY created DESC LIMIT ?)', uid, uid, FAN_DEVICES);
+async function fanSession(c, uid) {
+  const tok = rid(24);
+  await c.batch([c.st('INSERT INTO sessions(token, created, user_id, ua) VALUES(?,?,?,?)', tok, now(), uid, uaLabel(c)), c.st('UPDATE users SET last=? WHERE id=?', now(), uid)]);
+  await capSessions(c, uid);
+  return sessCookie(c, tok);
+}
+const sessCookie = (c, tok) => `${COOKIE}=${tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${tok ? 90 * 86400 : 0}${c.url.protocol === 'https:' ? '; Secure' : ''}`;
+/* "Firefox on Android": enough to tell your own devices apart, nothing more is kept of the browser */
+function uaLabel(c) {
+  const u = c.req.headers.get('user-agent') || '';
+  const b = /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'Browser';
+  const o = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac OS X/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : /Linux/.test(u) ? 'Linux' : 'a device';
+  return `${b} on ${o}`;
+}
+const sessId = async tok => hex(await crypto.subtle.digest('SHA-256', enc.encode('sess' + tok))).slice(0, 12);
+/* a superfan's signed-in devices: see them, sign one out (or all others). Signing in again is a new sign-in link. */
+async function apiFanDevices(c) {
+  const u = await c.member();
+  if (!u || !u.fan_until) throw new Err(401, 'Please sign in.');
+  const cur = c.sess() || '', rows = await c.all('SELECT token, created, ua FROM sessions WHERE user_id=? AND created>? ORDER BY created DESC', u.id, now() - 90 * 86400);
+  if (c.req.method === 'POST') {
+    const b = await c.body();
+    for (const r of rows) if (r.token !== cur && (b.others || await sessId(r.token) === b.id)) await c.run('DELETE FROM sessions WHERE token=?', r.token);
+    return json({ ok: true });
+  }
+  return json({ max: FAN_DEVICES, devices: await Promise.all(rows.map(async r => ({ id: await sessId(r.token), label: r.ua || 'A device', since: r.created, current: r.token === cur }))) });
+}
+/* a signed-in superfan corrects the address their sign-in links go to (PayPal addresses are often old ones) */
+async function apiFanEmail(c) {
+  const b = await c.body(), u = await c.member();
+  if (!u || !u.fan_until || u.role !== FAN_ROLE) throw new Err(401, 'Please sign in.');
+  await guard(c, b, 6, false);
+  const email = normEmail(b.email);
+  if (email === u.email) return json({ ok: true, email });
+  if (await c.first('SELECT 1 AS x FROM users WHERE email=?', email)) throw new Err(409, 'That address is already in use here.');
+  await c.run('UPDATE users SET email=? WHERE id=?', email, u.id);
+  return json({ ok: true, email });
+}
+async function admFan(c, id) {
+  const b = await c.body();
+  if (id === 'new') {   // a pass as a gift, or to try it out
+    const u = await grantFan(c, normEmail(b.email), b.name);
+    let mailed = false;
+    if (b.nomail) return json({ ok: true, mailed, id: u.id, until: u.fan_until, link: await signinLink(c, u.id, 30 * 1440) });   // you send it yourself: the link works once, for 30 days
+    if (mailer(c.env)) { const s = await c.settings(); mailed = true;
+      await sendMail(c, u.email, `Your ${s.artist} superfan pass`, `Hi ${u.name},\n\nYou have a superfan pass for the ${s.artist} site until ${dmy(u.fan_until)}.\n\nSign in here (the link works once, for 7 days):\n${await signinLink(c, u.id, 7 * 1440)}\n\nNew device or cleared cookies? Ask for a fresh link any time: ${canonBase(c)}/signin`); }
+    return json({ ok: true, mailed, id: u.id, ...(mailed ? {} : { link: await signinLink(c, u.id, 7 * 1440) }) });
+  }
+  const u = await c.first('SELECT * FROM users WHERE id=?', id);
+  if (!u || !u.fan_until) throw new Err(404, 'not found');
+  if (b.action === 'extend') await c.run('UPDATE users SET fan_until=? WHERE id=?', Math.max(now(), u.fan_until) + FAN_DAYS * 86400, u.id);
+  else if (b.action === 'set' && +b.until > 0) await c.run('UPDATE users SET fan_until=? WHERE id=?', +b.until, u.id);   // correct an end date by hand
+  else if (b.action === 'revoke') await c.batch([c.st('UPDATE users SET fan_until=? WHERE id=?', now() - 1, u.id), ...(u.role === FAN_ROLE ? [c.st('DELETE FROM sessions WHERE user_id=?', u.id)] : [])]);
+  else throw new Err(400, 'unknown action');
+  return json({ ok: true });
+}
+const dmy = t => new Date(t * 1000).toISOString().slice(0, 10).split('-').reverse().join('.');
+
+function receiptText(o, s, origin) {
+  const d = t => new Date(t * 1000).toISOString().slice(0, 10).split('-').reverse().join('.');
+  if (o.kind === 'pass') return ['Thank you — you are a superfan now.', '', `Order ${orderNo(o)} · ${d(o.paid || o.created)}`, '',
+    `${o.title}   ${euro(o.cents)}`, s.shop_tax_note || '', o.capture_id ? `Paid with PayPal (transaction ${o.capture_id}).` : '', '',
+    o._until ? `Your pass runs until ${d(o._until)}. It does not renew by itself and nothing more is charged.` : '', '',
+    o._link ? `Sign in on this or any other device (the link works once, for 7 days):\n${o._link}` : '', '',
+    `New phone or cleared cookies? Ask for a fresh sign-in link with this address: ${origin}/signin`, '',
+    'You asked for access right away and agreed that your right of withdrawal ends once access is given.', '',
+    'Seller:', s.legal_name, s.legal_address, s.legal_email || s.contact].filter(x => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
+  if (o.kind === 'tip') return ['Thank you for your support — it goes straight into the music.', '', `Receipt ${orderNo(o)} · ${d(o.paid || o.created)}`, '',
+    `${o.title} (voluntary payment)   ${euro(o.cents)}`, s.shop_tax_note || '', o.capture_id ? `Paid with PayPal (transaction ${o.capture_id}).` : '', '',
+    'Received by:', s.legal_name, s.legal_address, s.legal_email || s.contact].filter(x => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
+  const what = `${o.title} (${o.kind === 'release' ? 'release' : 'track'}, ${o.tier === 'lossless' ? 'lossless + MP3' : 'MP3 320'})`;
+  return ['Thank you for your purchase.', '', `Order ${orderNo(o)} · ${d(o.paid || o.created)}`, '', `${what}   ${euro(o.cents)}`, `Total   ${euro(o.cents)}`,
+    s.shop_tax_note || '', o.capture_id ? `Paid with PayPal (transaction ${o.capture_id}).` : '', '',
+    `Your download (works until ${d(o.expires)}, up to ${DL_MAX} downloads per file and format):`, `${origin}/order/${o.token}`, '',
+    'You asked for delivery right away and agreed that your right of withdrawal ends once the download is provided.', '',
+    'Seller:', s.legal_name, s.legal_address, s.legal_email || s.contact].filter(x => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
+}
+async function sendReceipt(c, o) {
+  if (!o.email || !mailer(c.env)) return false;
+  const s = await c.settings();
+  if (o.kind === 'pass') { const u = await passOf(c, o); if (!u) return false;
+    o = { ...o, email: u.email, _until: u.fan_until, _link: await signinLink(c, u.id, 7 * 1440) }; }
+  await sendMail(c, o.email, o.kind === 'pass' ? `Your ${s.artist} superfan pass` : o.kind === 'tip' ? `Thank you — your support for ${s.artist}` : `Your ${s.artist} download — order ${orderNo(o)}`, receiptText(o, s, canonBase(c)));
+  return true;
+}
+
+/* back from PayPal: take the money (capture) and only then open the download */
+async function shopReturn(c) {
+  const o = await c.first('SELECT * FROM orders WHERE token=?', c.q.get('o') || '');
+  const to = q => new Response(null, { status: 302, headers: { location: `/order/${o ? o.token : 'none'}${q}`, 'cache-control': 'no-store' } });
+  if (!o || !o.paypal_id) return to('?e=1');
+  if (o.status === 'paid') return to('');
+  if (c.q.get('token') && c.q.get('token') !== o.paypal_id) return to('?e=1');
+  if (!(await settle(c, o)).ok) return to('?e=1');
+  const done = await c.first('SELECT * FROM orders WHERE id=?', o.id), u = await passOf(c, done);
+  if (!u || u.role !== FAN_ROLE) return to('');   // a team member who bought a pass keeps signing in the usual way
+  const res = to(''); res.headers.append('set-cookie', await fanSession(c, u.id));
+  return res;
+}
+/* capture an approved PayPal order and open the download; says why when it cannot */
+async function settle(c, o) {
+  const { ok, d } = await paypal(c, o.env, `/v2/checkout/orders/${o.paypal_id}/capture`, {}, 'cap-' + o.token);
+  const cap = d.purchase_units?.[0]?.payments?.captures?.[0];
+  const right = cap && cap.amount?.currency_code === 'EUR' && Math.round(+cap.amount.value * 100) === o.cents;
+  if (!ok || !right || !['COMPLETED', 'PENDING'].includes(cap.status))
+    return { ok: false, why: d.details?.[0]?.issue || d.name || (cap ? `capture ${cap.status} ${cap.amount?.value} ${cap.amount?.currency_code}` : 'no capture'), text: d.details?.[0]?.description || d.message || '' };
+  const paid = cap.status === 'COMPLETED', t = now();
+  const name = [d.payer?.name?.given_name, d.payer?.name?.surname].filter(Boolean).join(' ');
+  await c.run('UPDATE orders SET status=?, email=?, name=?, country=?, capture_id=?, paid=?, expires=? WHERE id=?', paid ? 'paid' : 'pending',
+    softEmail(d.payer?.email_address), name, d.payer?.address?.country_code || '', cap.id, t, t + ORDER_DAYS * 86400, o.id);
+  const fresh = await c.first('SELECT * FROM orders WHERE id=?', o.id);
+  if (paid) await passOf(c, fresh);
+  if (paid) c.ex.waitUntil(sendReceipt(c, fresh).catch(e => console.error('receipt', e)));
+  notify(c, `${o.kind === 'tip' ? 'Tip' : 'Sale'}: ${o.title} — ${euro(o.cents)}${o.env === 'live' ? '' : ' (sandbox)'}`, `${name || 'Someone'} ${o.kind === 'pass' ? `became a superfan (${euro(o.cents)})` : o.kind === 'tip' ? `sent a tip of ${euro(o.cents)}` : `bought ${o.title} (${o.tier}) for ${euro(o.cents)}`}.${paid ? '' : '\nPayPal marks the payment as pending: the download opens once you set the order to paid in Admin → Shop.'}`, 'New sale');
+  return { ok: true, status: paid ? 'paid' : 'pending' };
+}
+
+async function orderOf(c, token, paidOnly = true) {
+  const o = await c.first('SELECT * FROM orders WHERE token=?', token);
+  if (!o) throw new Err(404, 'No such order.');
+  if (paidOnly && o.status !== 'paid') throw new Err(403, 'This order is not paid.');
+  if (paidOnly && o.expires && o.expires < now()) throw new Err(410, 'This download link has expired. Write to us and we send a new one.');
+  return o;
+}
+async function orderTracks(c, o) {
+  const p = await c.first('SELECT * FROM playlists WHERE id=?', o.playlist_id);
+  const all = p ? await plTracks(c, p.id) : [];
+  const tracks = o.kind === 'track' ? (all.find(t => t.id === o.track_id) ? all.filter(t => t.id === o.track_id) : await c.all('SELECT * FROM tracks WHERE id=?', o.track_id))
+    : all.filter(t => forSale(t, p));
+  return { p: p || { title: o.title, artist: '' }, tracks: tracks.filter(t => t.mp3_size > 0), pos: Object.fromEntries(all.map((t, i) => [t.id, i + 1])) };
+}
+async function apiOrder(c, token) {
+  const o = await orderOf(c, token, false), s = await c.settings();
+  const d = { no: orderNo(o), status: o.status, title: o.title, kind: o.kind, tier: o.tier, cents: o.cents, test: o.env !== 'live', created: o.created,
+    paid: o.paid, expires: o.expires, expired: !!(o.expires && o.expires < now()), email: o.email ? o.email.replace(/^(.).*(@.*)$/, '$1…$2') : '', max: DL_MAX, contact: s.legal_email || s.contact };
+  if (o.kind === 'pass') { d.expired = false;
+    const u = o.user_id ? await c.first('SELECT email, fan_until FROM users WHERE id=?', o.user_id) : null, me = await c.member();
+    d.pass = u ? { until: u.fan_until, mine: !!(me && me.id === o.user_id), email: me && me.id === o.user_id ? u.email : '' } : null;
+    return json(d, 200, { 'cache-control': 'no-store' }); }
+  if (o.status === 'paid' && !d.expired && o.kind !== 'tip') {
+    const { p, tracks } = await orderTracks(c, o);
+    d.playlist = { title: p.title, slug: p.slug, artist: p.artist, cover: p.cover };
+    d.tracks = tracks.map(t => ({ ...trackJson(t, false), formats: o.tier === 'lossless' ? formatsFor(t) : ['mp3'] }));
+  }
+  return json(d, 200, { 'cache-control': 'no-store' });
+}
+async function countDl(c, o, key) {
+  const dl = JSON.parse(o.dl || '{}');
+  if ((dl[key] || 0) >= DL_MAX) throw new Err(429, `This file was already downloaded ${DL_MAX} times. Write to us if you need it again.`);
+  dl[key] = (dl[key] || 0) + 1;
+  await c.run('UPDATE orders SET dl=? WHERE id=?', JSON.stringify(dl), o.id);
+}
+const orderFmt = (c, o, t) => o.tier !== 'lossless' ? 'mp3' : !t ? (['flac', ...ORIG_EXTS].includes(c.q.get('fmt')) ? c.q.get('fmt') : 'mp3')
+  : ORIG_EXTS.includes(c.q.get('fmt')) || c.q.get('fmt') === 'flac' ? pickFmt(t, c.q.get('fmt')) : 'mp3';
+async function dlOrderTrack(c, token, tid) {
+  const o = await orderOf(c, token), { p, tracks } = await orderTracks(c, o);
+  const t = tracks.find(t => t.id === tid);
+  if (!t) throw new Err(404, 'not found');
+  const fmt = orderFmt(c, o, t), as = ['wav', 'aiff'].includes(c.q.get('as')) && fmt === 'flac' ? c.q.get('as') : fmt;
+  if (!c.req.headers.get('range') && !await zipPassOk(c, 'o:' + o.token)) await countDl(c, o, `${tid}:${as}`);
+  return serveTagged(c, t, fmt, p, safeName(`${t.artist || p.artist || c.artist} - ${t.title}`) + '.' + fmt);
+}
+/* the bought release as one zip: MP3s, or FLAC + MP3 + cover for a lossless order */
+async function dlOrderZip(c, token) {
+  const o = await orderOf(c, token), { p, tracks, pos } = await orderTracks(c, o);
+  if (!tracks.length) throw new Err(404, 'Nothing to download.');
+  const fmt = orderFmt(c, o), artist = p.artist || (await c.settings()).artist;
+  const entry = (t, f, dir) => ({ t, fmt: f, name: dir + safeName(`${String(pos[t.id] || 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) });
+  const lossless = fmt !== 'mp3', LL = FMT_NAME[fmt];
+  let list = tracks.map(t => entry(t, 'mp3', lossless ? 'MP3/' : ''));
+  if (lossless) {   // FLAC, or the originals (each track's FLAC where it has none)
+    const flac = tracks.map(t => entry(t, hasLossless(t) ? zipFmt(t, fmt) : 'mp3', LL + '/'));
+    const both = [...flac, ...list];   // a Worker may open about 50 files per request, and a zip holds 4 GB
+    list = both.length <= 44 && both.reduce((n, e) => n + sizeOf(e.t, e.fmt), 0) < 3.9e9 ? both : flac;
+  }
+  const filename = safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${lossless ? ` (${LL} + MP3)` : ' (MP3)'}`) + '.zip';
+  if (c.q.has('list')) return zipList(c, 'o:' + o.token, list, p.cover, filename, () => countDl(c, o, 'zip:' + fmt), (x, z) => `/dl/order/${token}/t/${x.t.id}?fmt=${x.fmt}&z=${z}`);
+  const tagged = await tagEntries(c, list, p, true), entries = list.map((x, i) => ({ ...tagged[i], name: x.name + '.' + x.fmt }));
+  await countDl(c, o, 'zip:' + fmt);
+  return zipResponse(c, entries, p.cover, filename, tagged);
+}
+
+async function admShop(c) {
+  const [pls, tracks, orders] = await c.batch([
+    c.st("SELECT id, slug, title, kind, artist, visibility, cover, price, date FROM playlists ORDER BY COALESCE(NULLIF(date,''),'0') DESC, created DESC"),
+    c.st('SELECT pt.playlist_id, t.id, t.title, t.artist, t.sale, t.price, t.lossless, t.flac_size, t.mp3_size, t.mp3_at, t.flac_at FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id ORDER BY pt.pos'),
+    c.st('SELECT * FROM orders ORDER BY id DESC LIMIT 300')]);
+  const s = await c.settings(), e = c.env;
+  // abandoned checkouts (never approved at PayPal) drop out after two days
+  await c.run("DELETE FROM orders WHERE status='new' AND created < ?", now() - 2 * 86400);
+  const [ks, kl] = await Promise.all([ppCheck(e, 'sandbox'), ppCheck(e, 'live')]);
+  const key = k => k.ok ? 'ok' : k.error === 'missing' ? 'missing' : k.error === 'unreachable' ? 'unreachable' : 'rejected' + (k.hint ? ' (' + k.hint + ')' : '');
+  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, tip_after: s.tip_after, fan_price: s.fan_price, fan_text: s.fan_text },
+    fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
+    ready: { live: kl.ok, sandbox: ks.ok, keys: { live: key(kl), sandbox: key(ks) }, mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
+    extra: LOSSLESS_EXTRA,
+    playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), auto: t.sale == null, notag: noTags(t) })) })),
+    orders: orders.map(o => ({ ...o, no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
+}
+const toCents = v => v === '' || v == null ? null : Math.max(0, Math.round(parseFloat(String(v).replace(',', '.')) * 100)) || 0;
+async function admShopItem(c) {
+  const b = await c.body(), tbl = b.kind === 'track' ? 'tracks' : 'playlists', set = {};
+  if ('price' in b) set.price = toCents(b.price);
+  if ('sale' in b && tbl === 'tracks') set.sale = b.sale == null ? null : b.sale ? 1 : 0;
+  if ('tags_ok' in b && tbl === 'playlists') set.tags_ok = b.tags_ok ? 1 : 0;   // no longer shown ("Tags OK" is worked out in Shop); older laptop tools still send it
+  if (!Object.keys(set).length) throw new Err(400, 'nothing to change');
+  await c.run(`UPDATE ${tbl} SET ${Object.keys(set).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(set), String(b.id || ''));
+  return json({ ok: true });
+}
+/* a paid order without PayPal, to try the download page and the receipt mail */
+async function admShopTest(c) {
+  const b = await c.body(), it = await shopItem(c, b), t = now();
+  const o = await newOrder(c, it, 'test', 'paid');
+  await c.run('UPDATE orders SET email=?, name=?, paid=?, expires=? WHERE id=?', softEmail(b.email), 'Test order', t, t + ORDER_DAYS * 86400, o.id);
+  const fresh = await c.first('SELECT * FROM orders WHERE id=?', o.id);
+  const mailed = await sendReceipt(c, fresh).catch(e => (console.error('receipt', e), false));
+  return json({ token: o.token, mailed });
+}
+async function admOrder(c, id) {
+  const b = await c.body(), o = await c.first('SELECT * FROM orders WHERE id=?', +id);
+  if (!o) throw new Err(404, 'not found');
+  // your own test purchase: real money, but left out of the sales figures (it stays in the list and your tax records)
+  if (b.action === 'own') { await c.run('UPDATE orders SET own=? WHERE id=?', b.own ? 1 : 0, o.id); return json({ ok: true }); }
+  if (b.action === 'renew') await c.run("UPDATE orders SET dl='{}', expires=? WHERE id=?", now() + ORDER_DAYS * 86400, o.id);
+  else if (b.action === 'paid') await c.run("UPDATE orders SET status='paid', paid=COALESCE(paid, ?), expires=? WHERE id=?", now(), now() + ORDER_DAYS * 86400, o.id);
+  else if (b.action === 'check') {   // ask PayPal where this order stands; finish it if the buyer had approved
+    if (!o.paypal_id || !['sandbox', 'live'].includes(o.env)) return json({ ok: true, paypal: 'none' });
+    const { d } = await paypal(c, o.env, `/v2/checkout/orders/${o.paypal_id}`, null, 'chk-' + o.token);
+    const res = { ok: true, paypal: d.status || d.name || 'unknown', ours: o.status, payer_is_seller: !!(d.payer?.payer_id && d.payer.payer_id === d.purchase_units?.[0]?.payee?.merchant_id) };
+    if (b.capture && d.status === 'APPROVED' && o.status === 'new') Object.assign(res, { settle: await settle(c, o) });
+    return json(res);
+  }
+  else if (b.action === 'void') { await c.run("UPDATE orders SET status='void' WHERE id=?", o.id);
+    if (o.kind === 'pass' && o.user_id) await c.run('UPDATE users SET fan_until=fan_until-? WHERE id=?', FAN_DAYS * 86400, o.user_id); }
+  else if (b.action === 'delete') { if (o.env === 'live' && o.status === 'paid') throw new Err(400, 'Paid orders are kept for your tax records.'); await c.run('DELETE FROM orders WHERE id=?', o.id); }
+  if (b.action === 'resend' || b.action === 'renew' || b.action === 'paid') {
+    const fresh = await c.first('SELECT * FROM orders WHERE id=?', o.id);
+    if (fresh.status === 'paid' && !await sendReceipt(c, fresh)) return json({ ok: true, mailed: false });
+  }
+  return json({ ok: true, mailed: true });
+}
+async function toolRetag(c) {   // the tag tool replaced the stored files: take over their new sizes and checksums
+  const b = await c.body(), id = /^[\w-]{4,40}$/.test(b.id || '') ? b.id : null;
+  if (!id) throw new Err(400, 'bad id');
+  const [flac, mp3] = await Promise.all([c.env.BUCKET.head(`audio/${id}.flac`), c.env.BUCKET.head(`audio/${id}.mp3`)]);
+  if (!mp3) throw new Err(400, 'MP3 missing');
+  await c.run(`UPDATE tracks SET flac_size=?, flac_crc=?, mp3_size=?, mp3_crc=?, updated=?, ${Object.keys(FRESH_LAYOUT).map(k => k + '=NULL').join(', ')} WHERE id=?`, flac ? flac.size : 0, flac ? (b.flac_crc >>> 0) : 0, mp3.size, b.mp3_crc >>> 0, now(), id);
+  await prepTrack(c, id);
+  return json({ ok: true });
+}
+
+/* ---------------------------------------------------------------- handlers: auth */
+async function apiLogin(c) {
+  const b = await c.body();
+  if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
+  if (!await same(String(b.password || ''), c.env.ADMIN_PASSWORD)) {
+    await new Promise(r => setTimeout(r, 800));
+    throw new Err(401, 'Wrong password.');
+  }
+  const tok = rid(24);
+  await c.run('INSERT INTO sessions(token, created) VALUES(?, ?)', tok, now());
+  const secure = c.url.protocol === 'https:' ? '; Secure' : '';
+  return json({ ok: true }, 200, { 'set-cookie': sessCookie(c, tok) });
+}
+
+async function apiLogout(c) {
+  const w = await c.who();
+  if (w && w.owner) await c.run('DELETE FROM sessions WHERE user_id IS NULL');   // you: every device
+  else await c.run('DELETE FROM sessions WHERE token=?', c.sess() || '');
+  return json({ ok: true }, 200, { 'set-cookie': sessCookie(c, '') });
+}
+
+/* Team: people who get their own sign-in (an agent, a label, management). No passwords — they sign in with a
+   one-time link sent by email (or one you copy and send them), then stay signed in for 90 days on that device.
+   A member sees only the releases you gave them; there they can make and revoke their own private links, see who
+   listened to those, join the team chat and download. They can't edit anything else. Removing them signs them out. */
+const TEAM_ROLES = ['agent', 'label', 'management', 'press', 'other'];   // the starting set; edit them in Admin → Team → Roles
+const RIGHTS = ['listen', 'download', 'share', 'stats', 'chat', 'vote', 'stems', 'playlists'];
+const RIGHT_DEFAULT = { listen: 1, download: 1, share: 1, stats: 1, chat: 1, vote: 1, stems: 0, playlists: 0 };
+const roleNames = async c => (await c.all('SELECT name FROM roles ORDER BY created, name')).map(r => r.name);
+async function signinLink(c, uid, minutes) {
+  const t = rid(24);
+  await c.run('INSERT INTO signins(token, user_id, expires) VALUES(?,?,?)', t, uid, now() + minutes * 60);
+  return `${c.url.origin}/signin?t=${t}`;
+}
+async function admTeam(c) {
+  const [users, access, pls] = await c.batch([c.st("SELECT * FROM users WHERE role != 'superfan' ORDER BY created"), c.st('SELECT * FROM user_access'),
+    c.st(`SELECT p.id, p.slug, p.title, p.visibility, p.kind, p.cover, p.date, p.owner, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS n
+      FROM playlists p ORDER BY CASE p.visibility WHEN 'public' THEN 1 ELSE 0 END, COALESCE(NULLIF(p.date,''),'0') DESC, p.created DESC`)]);
+  const roles = (await c.all('SELECT name, rights, releases FROM roles ORDER BY created, name')).map(r => ({ name: r.name, rights: JSON.parse(r.rights || '{}'), releases: relsOf(r) }));
+  return json({ roles: roles.map(r => r.name), role_rights: roles, rights: RIGHTS, users: users.map(u => ({ ...u, access: access.filter(a => a.user_id === u.id).map(a => a.playlist_id) })), playlists: pls });
+}
+/* A role's default releases: who gets added with that role can open these from the start. */
+const relsOf = r => { try { const v = JSON.parse(r && r.releases || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+async function admRoleReleases(c) {
+  const b = await c.body(), name = String(b.name || '');
+  if (!await c.first('SELECT 1 AS x FROM roles WHERE name=?', name)) throw new Err(404, 'No such role.');
+  const ids = Array.isArray(b.releases) ? [...new Set(b.releases.map(String))].slice(0, 300) : [];
+  const ok = new Set((await c.all('SELECT id FROM playlists WHERE owner IS NULL')).map(r => r.id));
+  await c.run('UPDATE roles SET releases=? WHERE name=?', JSON.stringify(ids.filter(id => ok.has(id))), name);
+  return json({ ok: true });
+}
+async function admTeamAdd(c) {
+  const b = await c.body();
+  const email = normEmail(b.email), name = String(b.name || '').trim().slice(0, 100);
+  if (!name) throw new Err(400, 'Add their name.');
+  if (await c.first('SELECT 1 AS ok FROM users WHERE email=?', email)) throw new Err(400, 'They are already on the team.');
+  const id = rid(8), n = (await c.first('SELECT COUNT(*) AS n FROM users')).n;
+  const role = (await roleNames(c)).includes(b.role) ? b.role : 'other';
+  const rels = relsOf(await c.first('SELECT releases FROM roles WHERE name=?', role));
+  await c.batch([c.st('INSERT INTO users(id, email, name, role, color, created) VALUES(?,?,?,?,?,?)', id, email, name, role, PALETTE[(n + 3) % PALETTE.length], now()),
+    ...rels.map(pid => c.st('INSERT OR IGNORE INTO user_access(user_id, playlist_id) SELECT ?, id FROM playlists WHERE id=?', id, pid))]);
+  return admTeamInvite(c, id);
+}
+async function admTeamInvite(c, id) {
+  const u = await c.first('SELECT * FROM users WHERE id=?', id);
+  if (!u) throw new Err(404, 'not found');
+  const link = await signinLink(c, u.id, 7 * 24 * 60), s = await c.settings();
+  let sent = false;
+  if (mailer(c.env)) {
+    await sendMail(c, u.email, `Your access to the ${s.artist} site`,
+      `Hi ${u.name},\n\n${s.artist} added you to the team on ${c.url.host} as ${u.role}.\n\nSign in with this link (it works once, for 7 days):\n${link}\n\n` +
+      `After that you stay signed in for 90 days on that device. Later, ask for a new link at ${c.url.origin}/admin with this email address.`);
+    sent = true;
+  }
+  return json({ ok: true, id: u.id, link, sent });
+}
+async function admTeamEdit(c, id) {
+  const b = await c.body();
+  if (!await c.first('SELECT 1 AS ok FROM users WHERE id=?', id)) throw new Err(404, 'not found');
+  const st = [];
+  if ('name' in b && String(b.name).trim()) st.push(c.st('UPDATE users SET name=? WHERE id=?', String(b.name).trim().slice(0, 100), id),
+    c.st('UPDATE shares SET label=? WHERE user_id=?', String(b.name).trim().slice(0, 100), id));   // their links carry their name
+  if ('role' in b && (await roleNames(c)).includes(b.role)) st.push(c.st('UPDATE users SET role=? WHERE id=?', b.role, id));
+  if ('color' in b && /^#[0-9a-f]{6}$/i.test(b.color)) st.push(c.st('UPDATE users SET color=? WHERE id=?', b.color, id));
+  if (Array.isArray(b.access)) {
+    st.push(c.st('DELETE FROM user_access WHERE user_id=?', id));
+    for (const pid of b.access.slice(0, 200)) st.push(c.st('INSERT OR IGNORE INTO user_access(user_id, playlist_id) SELECT ?, id FROM playlists WHERE id=?', id, String(pid)));
+    st.push(c.st('INSERT OR IGNORE INTO user_access(user_id, playlist_id) SELECT ?, id FROM playlists WHERE owner=?', id, id));   // their own playlists stay theirs
+  }
+  if (st.length) await c.batch(st);
+  return json({ ok: true });
+}
+async function admRoleSave(c) {
+  const b = await c.body(), name = String(b.name || '').trim().toLowerCase().slice(0, 40);
+  if (!/^[\p{L}\p{N} _-]+$/u.test(name)) throw new Err(400, 'Give the role a name (letters, numbers, spaces).');
+  const rights = Object.fromEntries(RIGHTS.map(k => [k, b.rights && b.rights[k] ? 1 : 0]));
+  await c.run('INSERT INTO roles(name, rights, created) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET rights=excluded.rights', name, JSON.stringify(rights), now());
+  return json({ ok: true });
+}
+async function admRoleDel(c, name) {
+  name = decodeURIComponent(name);
+  const n = (await c.first('SELECT COUNT(*) AS n FROM users WHERE role=?', name)).n;
+  if (n) throw new Err(400, `${n} team member${n > 1 ? 's have' : ' has'} this role. Give them another role first.`);
+  await c.run('DELETE FROM roles WHERE name=?', name);
+  return json({ ok: true });
+}
+async function admTeamDel(c, id) {
+  await c.batch([c.st('DELETE FROM users WHERE id=?', id), c.st('DELETE FROM user_access WHERE user_id=?', id), c.st('UPDATE shares SET user_id=NULL WHERE user_id=?', id),
+    c.st('DELETE FROM sessions WHERE user_id=?', id), c.st('DELETE FROM signins WHERE user_id=?', id)]);
+  return json({ ok: true });
+}
+/* signing in with a link: ask for one by email, then open it (a page with a button, so mail scanners that open
+   links can't use it up) */
+async function apiSigninRequest(c) {
+  const b = await c.body();
+  await guard(c, b, 5, false);
+  const u = await c.first('SELECT * FROM users WHERE email=?', normEmail(b.email));
+  if (u && mailer(c.env)) {
+    const s = await c.settings();
+    await sendMail(c, u.email, `Sign in to the ${s.artist} site`, `Hi ${u.name},\n\nHere is your sign-in link (it works once, for 30 minutes):\n${await signinLink(c, u.id, 30)}\n\nIf you didn't ask for it, ignore this mail.`);
+  }
+  return json({ ok: true });   // the same answer either way, so nobody can test which addresses are on the team
+}
+async function signinRow(c, t) {
+  return /^[\w-]{20,40}$/.test(t || '') ? c.first('SELECT s.user_id, u.name, u.role FROM signins s JOIN users u ON u.id = s.user_id WHERE s.token=? AND s.expires>?', t, now()) : null;
+}
+async function apiSigninPeek(c) {
+  const r = await signinRow(c, c.q.get('t'));
+  if (!r) throw new Err(410, 'This sign-in link has expired or was already used.');
+  return json({ name: r.name, fan: r.role === FAN_ROLE });
+}
+async function apiSignin(c) {
+  const b = await c.body();
+  const r = await signinRow(c, String(b.t || ''));
+  if (!r) throw new Err(410, 'This sign-in link has expired or was already used.');
+  const tok = rid(24), first = !(await c.first('SELECT last FROM users WHERE id=?', r.user_id)).last;
+  await c.batch([c.st('DELETE FROM signins WHERE token=?', String(b.t)), c.st('INSERT INTO sessions(token, created, user_id, ua) VALUES(?,?,?,?)', tok, now(), r.user_id, uaLabel(c)),
+    c.st('UPDATE users SET last=? WHERE id=?', now(), r.user_id)]);
+  const isFan = !!(await c.first('SELECT 1 AS x FROM users WHERE id=? AND role=?', r.user_id, FAN_ROLE));
+  if (isFan) await capSessions(c, r.user_id);
+  if (first && !isFan) notify(c, `${r.name} joined the team`, `${r.name} signed in to the site for the first time.`);
+  const secure = c.url.protocol === 'https:' ? '; Secure' : '';
+  return json({ ok: true, name: r.name }, 200, { 'set-cookie': sessCookie(c, tok) });
+}
+/* a team member's start page: the releases they can share, with their links */
+async function apiTeamHome(c) {
+  const u = await c.member();
+  if (!u || u.role === FAN_ROLE) throw new Err(401, 'Please sign in.');
+  const rel = await c.all(`SELECT p.id, p.slug, p.title, p.cover, p.visibility, p.kind, p.date, p.owner = ? AS own,
+      (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS n,
+      (SELECT COUNT(*) FROM shares s WHERE s.playlist_id = p.id AND s.created_by = ?) AS links
+    FROM user_access a JOIN playlists p ON p.id = a.playlist_id WHERE a.user_id=? ORDER BY p.created DESC`, u.id, u.id, u.id);
+  const sent = await sentOf(c, u, false, 30);
+  if (sent.some(x => !x.seen)) c.ex.waitUntil(c.run('UPDATE sends SET seen=? WHERE user_id=? AND seen IS NULL', now(), u.id));
+  const archived = (await c.first('SELECT COUNT(*) AS n FROM sends WHERE user_id=? AND archived IS NOT NULL AND gone IS NULL', u.id)).n;
+  return json({ name: u.name, role: u.role, color: u.color, rights: await rightsOf(c, u.role), releases: rel, sent, archived });
+}
+/* what the artist sent a team member: the inbox (not archived) or the archive; deleted ones never come back */
+const sentOf = (c, u, archived, n) => c.all(`SELECT s.id, s.track_id, s.note, s.created, s.seen, s.read, s.archived, s.token, p.slug, p.title AS playlist, t.title, t.cover, p.cover AS pcover
+  FROM sends s JOIN playlists p ON p.id = s.playlist_id JOIN tracks t ON t.id = s.track_id
+  WHERE s.user_id=? AND s.gone IS NULL AND s.archived IS ${archived ? 'NOT ' : ''}NULL ORDER BY ${archived ? 's.archived' : 's.created'} DESC LIMIT ${n}`, u.id);
+async function teamMember(c) { const u = await c.member(); if (!u || u.role === FAN_ROLE) throw new Err(401, 'Please sign in.'); return u; }
+const apiSentArchive = async c => json({ sent: await sentOf(c, await teamMember(c), true, 200) });
+/* the recipient files a message: read or unread, archived or back in the inbox, or deleted for good (for them; you keep your record) */
+async function apiSentEdit(c, id) {
+  const u = await teamMember(c), b = await c.body(), t = now();
+  const s = await c.first('SELECT id FROM sends WHERE id=? AND user_id=? AND gone IS NULL', Number(id), u.id);
+  if (!s) throw new Err(404, 'That message is gone.');
+  const set = [];
+  if ('read' in b) set.push(['read', b.read ? t : null]);
+  if ('archived' in b) set.push(['archived', b.archived ? t : null]);
+  if (b.gone) set.push(['gone', t]);
+  if (set.length) await c.run(`UPDATE sends SET ${set.map(([k]) => k + '=?').join(', ')} WHERE id=?`, ...set.map(x => x[1]), s.id);
+  return json({ ok: true });
+}
+
+/* ---------------------------------------------------------------- handlers: admin */
+async function admAll(c) {
+  const [tracks, member, contacts, feedback, shows, merch, downloads] = await c.batch([
+    c.st(`SELECT id, title, artist, remixer, bpm, key, isrc, year, genre, notes, lyrics, links, duration, src_ext, codec, lossless, bits, rate, cover, path,
+          flac_size, mp3_size, orig_ext, orig_size, plays, stage, audio_at, created FROM tracks ORDER BY created DESC`),
+    c.st('SELECT pt.track_id, p.slug, p.title FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id'),
+    c.st("SELECT * FROM contacts ORDER BY status='requested' DESC, created DESC"),
+    c.st(`SELECT f.*, p.title AS playlist, p.slug, ct.status, tr.title AS track FROM feedback f LEFT JOIN playlists p ON p.id=f.playlist_id
+          LEFT JOIN contacts ct ON ct.email=f.email LEFT JOIN tracks tr ON tr.id=f.track_id ORDER BY f.created DESC`),
+    c.st('SELECT * FROM shows ORDER BY date DESC'), c.st('SELECT * FROM merch ORDER BY id DESC'),
+    c.st(`SELECT d.*, p.title AS playlist, t.title AS track FROM downloads d LEFT JOIN playlists p ON p.id=d.playlist_id
+          LEFT JOIN tracks t ON t.id=d.track_id ORDER BY d.created DESC LIMIT 200`)]);
+  const s = await c.settings();
+  const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.map(k => [k, s[k]])));
+  settings.socials = JSON.parse(settings.socials || '[]');
+  /* real sales this month (UTC, like Money → Sales), for the Overview: from the site's own orders, PayPal is not asked */
+  const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0 AND COALESCE(paid, created) >= ?", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
+  const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), 0);
+  return json({
+    tracks: tracks.map(t => ({ ...trackJson(t, true), appears: member.filter(m => m.track_id === t.id).map(({ slug, title }) => ({ slug, title })) })),
+    settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
+    // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
+    notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
+    // Set-up → Address: where the site is open now, and whether its main address is fixed in the config (SITE_URL)
+    address: { here: c.url.origin, main: canonBase(c), fixed: !!c.env.SITE_URL, own: ownAddress(c.url.hostname) },
+  });
+}
+
+/* a copy of a playlist: same tracks, order, cover and texts; private, not for sale, without share links or chat */
+async function admPlaylistDup(c, pid) {
+  const p = await c.first('SELECT * FROM playlists WHERE id=?', pid);
+  if (!p) throw new Err(404, 'not found');
+  const id = rid(), t = now(), title = `${p.title} (copy)`.slice(0, 300);
+  const row = { ...p, id, slug: await uniqueSlug(c, title), title, visibility: 'private', created: t, updated: t };
+  if ('price' in row) row.price = null;
+  if ('tags_ok' in row) row.tags_ok = 0;
+  const k = Object.keys(row);
+  await c.batch([c.st(`INSERT INTO playlists(${k.join(',')}) VALUES(${k.map(() => '?').join(',')})`, ...Object.values(row)),
+    c.st('INSERT INTO playlist_tracks(playlist_id, track_id, pos) SELECT ?, track_id, pos FROM playlist_tracks WHERE playlist_id=?', id, pid)]);
+  return json({ slug: row.slug });
+}
+async function admPlaylistNew(c) {
+  const b = await c.body();
+  const id = rid(), t = now(), title = String(b.title || 'Untitled').slice(0, 300);
+  const kind = b.kind === 'release' ? 'release' : 'playlist';
+  await c.run(`INSERT INTO playlists(id, slug, title, kind, artist, links, visibility, download, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    id, await uniqueSlug(c, title), title, kind, (await c.settings()).artist, '[]', 'private', 'off', t, t);
+  return json(plBrief(await c.first(PL_AGG + ' WHERE p.id=? GROUP BY p.id', id)));
+}
+
+/* Track links follow their track. After tracks leave a playlist (moved, removed, the playlist deleted), its track
+   links move to another playlist that still has the track: one of yours before a team member's own list, the most
+   recently changed first (so a "Move to…" lands them where the track went). Sends to team members follow too. The
+   old address forwards (see apiPlaylist and shell). A link only ends when its track is nowhere anymore. */
+async function rehomeTrackLinks(c, pid) {
+  const here = new Set((await c.all('SELECT track_id FROM playlist_tracks WHERE playlist_id=?', pid)).map(r => r.track_id));
+  /* a link with several tracks moves when none of them is here anymore, to the playlist that has the most of them */
+  const gone = (await c.all(`SELECT token, track_id FROM shares WHERE playlist_id=? AND COALESCE(track_id, '') != ''`, pid))
+    .filter(s => !String(s.track_id).split(',').some(id => here.has(id)));
+  const lost = await c.all(`SELECT id, user_id, track_id FROM sends s WHERE s.playlist_id=? AND s.token IS NULL
+    AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.playlist_id = s.playlist_id AND pt.track_id = s.track_id)`, pid);
+  const homeOf = tids => { const ids = String(tids).split(','); return c.first(`SELECT p.id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id
+    WHERE pt.track_id IN (${ids.map(() => '?').join(',')}) AND p.id != ? GROUP BY p.id ORDER BY COUNT(*) DESC, p.owner IS NOT NULL, p.updated DESC LIMIT 1`, ...ids, pid); };
+  const st = [];
+  for (const g of gone) {
+    const home = await homeOf(g.track_id); if (!home) continue;
+    st.push(c.st('UPDATE shares SET playlist_id=? WHERE token=?', home.id, g.token), c.st('UPDATE sends SET playlist_id=? WHERE token=?', home.id, g.token),
+      c.st('UPDATE listens SET playlist_id=? WHERE share=?', home.id, g.token));
+  }
+  for (const l of lost) {   // a send without a link: follow the track to a playlist this person can open
+    const home = await c.first(`SELECT p.id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id JOIN user_access a ON a.playlist_id = p.id AND a.user_id = ?
+      WHERE pt.track_id=? AND p.id != ? ORDER BY p.updated DESC LIMIT 1`, l.user_id, l.track_id, pid);
+    if (home) st.push(c.st('UPDATE sends SET playlist_id=? WHERE id=?', home.id, l.id));
+  }
+  if (st.length) await c.batch(st);
+  return gone.length;
+}
+async function setTracks(c, pid, ids) {
+  const seen = [...new Set(ids.map(String))];
+  /* the ids go in as one JSON value: D1 takes at most 100 values per query, and a playlist can be longer */
+  const exist = new Set((await c.all('SELECT id FROM tracks WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(seen))).map(r => r.id));
+  const list = seen.filter(id => exist.has(id));
+  await c.batch([c.st('DELETE FROM playlist_tracks WHERE playlist_id=?', pid),
+    ...list.map((tid, i) => c.st('INSERT INTO playlist_tracks VALUES(?,?,?)', pid, tid, i + 1)),
+    c.st('UPDATE playlists SET updated=? WHERE id=?', now(), pid)]);
+  await rehomeTrackLinks(c, pid);
+}
+
+async function admPlaylist(c, pid) {
+  const b = await c.body();
+  const p = await c.first('SELECT * FROM playlists WHERE id=?', pid);
+  if (!p) throw new Err(404, 'not found');
+  const upd = {};
+  for (const k of P_FIELDS) {
+    if (!(k in b)) continue;
+    let v = b[k];
+    if (k === 'links') v = cleanLinks(v);
+    else if (k === 'slug') v = await uniqueSlug(c, String(v), pid);
+    else if ((k === 'visibility' && !['private', 'unlisted', 'teaser', 'fan', 'public'].includes(v)) || (k === 'download' && !['off', 'promo', 'free'].includes(v)) ||
+             (k === 'kind' && !['release', 'playlist'].includes(v))) continue;
+    upd[k] = String(v).slice(0, 20000);
+  }
+  if ('title' in upd && !('slug' in upd) && /^new-(release|playlist)(-\d+)?$/.test(p.slug)) upd.slug = await uniqueSlug(c, upd.title, pid);
+  if (Object.keys(upd).length) {
+    upd.updated = now();
+    await c.run(`UPDATE playlists SET ${Object.keys(upd).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(upd), pid);
+  }
+  if (Array.isArray(b.tracks)) await setTracks(c, pid, b.tracks);
+  return json(plBrief(await c.first(PL_AGG + ' WHERE p.id=? GROUP BY p.id', pid)));
+}
+
+async function admPlaylistDel(c, pid) {
+  await c.run('DELETE FROM playlist_tracks WHERE playlist_id=?', pid);
+  await rehomeTrackLinks(c, pid);   // its track links live on where their tracks are; the rest of its links end
+  await c.batch([c.st('DELETE FROM shares WHERE playlist_id=?', pid),
+    c.st('DELETE FROM user_access WHERE playlist_id=?', pid), c.st('DELETE FROM playlists WHERE id=?', pid)]);
+  return json({ ok: true });
+}
+
+/* Team members' own playlists (right "Make playlists"): private, made from the tracks of the releases they were
+   given, never anything else from the library. They can rename, write notes, order, share and delete them; only you
+   can make them public. Your own changes go through the normal admin editor. */
+async function teamMaker(c) {
+  const u = await c.member();
+  if (!u || u.role === FAN_ROLE || !(await rightsOf(c, u.role)).playlists) throw new Err(403, 'Your role can’t make playlists.');
+  return u;
+}
+/* the tracks a member may put into their playlists: everything on the releases they can open (own playlists included) */
+const TEAM_TRACKS = `SELECT DISTINCT pt.track_id FROM playlist_tracks pt JOIN user_access a ON a.playlist_id = pt.playlist_id WHERE a.user_id=?`;
+async function teamLibrary(c) {
+  const u = await teamMaker(c);
+  const rows = await c.all(`SELECT p.id AS pid, p.title AS ptitle, p.owner, t.id, t.title, t.artist, t.remixer, t.duration FROM user_access a
+    JOIN playlists p ON p.id = a.playlist_id JOIN playlist_tracks pt ON pt.playlist_id = p.id JOIN tracks t ON t.id = pt.track_id
+    WHERE a.user_id=? ORDER BY p.created DESC, pt.pos`, u.id);
+  const out = new Map();
+  for (const r of rows) {
+    if (r.owner === u.id) continue;   // their own playlists only hold tracks from the others
+    if (!out.has(r.pid)) out.set(r.pid, { id: r.pid, title: r.ptitle, tracks: [] });
+    out.get(r.pid).tracks.push({ id: r.id, title: r.title, artist: r.artist, remixer: r.remixer, duration: r.duration });
+  }
+  return json({ releases: [...out.values()] });
+}
+async function teamMine(c) {
+  const u = await teamMaker(c), tid = String(c.q.get('track') || '');
+  return json({ playlists: await c.all(`SELECT p.id, p.slug, p.title, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS n,
+    EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.playlist_id = p.id AND pt.track_id = ?) AS has FROM playlists p WHERE p.owner=? ORDER BY p.updated DESC`, tid, u.id) });
+}
+async function teamPlaylistNew(c) {
+  const u = await teamMaker(c), b = await c.body();
+  const title = String(b.title || '').trim().slice(0, 300) || 'Untitled playlist';
+  if ((await c.first('SELECT COUNT(*) AS n FROM playlists WHERE owner=?', u.id)).n >= 100) throw new Err(400, 'That’s a lot of playlists — delete a few old ones first.');
+  const id = rid(), t = now(), slug = await uniqueSlug(c, title);
+  await c.batch([
+    c.st(`INSERT INTO playlists(id, slug, title, kind, artist, links, visibility, download, created, updated, owner, made_by, made_how) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, slug, title, 'playlist', (await c.settings()).artist, '[]', 'private', 'off', t, t, u.id, u.id, 'team'),
+    c.st('INSERT OR IGNORE INTO user_access(user_id, playlist_id) VALUES(?,?)', u.id, id)]);
+  if (b.add && await c.first(TEAM_TRACKS + ' AND a.playlist_id != ? AND pt.track_id=?', u.id, id, String(b.add)))
+    await c.run('INSERT INTO playlist_tracks(playlist_id, track_id, pos) VALUES(?,?,0)', id, String(b.add));
+  return json({ id, slug, title });
+}
+async function teamOwned(c, pid) {
+  const u = await teamMaker(c);
+  const p = await c.first('SELECT * FROM playlists WHERE id=? AND owner=?', pid, u.id);
+  if (!p) throw new Err(404, 'That is not one of your playlists.');
+  return { u, p };
+}
+async function teamPlaylistEdit(c, pid) {
+  const { u, p } = await teamOwned(c, pid), b = await c.body(), st = [];
+  if ('title' in b) {
+    const title = String(b.title || '').trim().slice(0, 300);
+    if (!title) throw new Err(400, 'Give it a name.');
+    st.push(c.st('UPDATE playlists SET title=?, slug=?, updated=? WHERE id=?', title, title === p.title ? p.slug : await uniqueSlug(c, title, p.id), now(), p.id));
+  }
+  if ('notes' in b) st.push(c.st('UPDATE playlists SET notes=?, updated=? WHERE id=?', String(b.notes || '').slice(0, 5000), now(), p.id));
+  if (b.add) {   // the quick way: one track onto the end
+    const tid = String(b.add);
+    if (!await c.first(TEAM_TRACKS + ' AND a.playlist_id != ? AND pt.track_id=?', u.id, p.id, tid)) throw new Err(403, 'That track isn’t on a release you were given.');
+    const n = (await c.first('SELECT COUNT(*) AS n, MAX(pos) AS m FROM playlist_tracks WHERE playlist_id=?', p.id));
+    if (n.n >= 300) throw new Err(400, 'This playlist is full (300 tracks).');
+    st.push(c.st('INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, pos) VALUES(?,?,?)', p.id, tid, (n.m ?? -1) + 1), c.st('UPDATE playlists SET updated=? WHERE id=?', now(), p.id));
+  }
+  if (b.remove) st.push(c.st('DELETE FROM playlist_tracks WHERE playlist_id=? AND track_id=?', p.id, String(b.remove)));
+  if (Array.isArray(b.tracks)) {
+    const ids = [...new Set(b.tracks.map(String))].slice(0, 300);
+    const ok = new Set((await c.all(TEAM_TRACKS + ' AND a.playlist_id != ?', u.id, p.id)).map(r => r.track_id));
+    const have = new Set((await c.all('SELECT track_id FROM playlist_tracks WHERE playlist_id=?', p.id)).map(r => r.track_id));
+    const bad = ids.filter(id => !ok.has(id) && !have.has(id));
+    if (bad.length) throw new Err(403, 'Some of those tracks aren’t on a release you were given.');
+    st.push(c.st('DELETE FROM playlist_tracks WHERE playlist_id=?', p.id));
+    ids.forEach((id, i) => st.push(c.st('INSERT INTO playlist_tracks(playlist_id, track_id, pos) VALUES(?,?,?)', p.id, id, i)));
+    st.push(c.st('UPDATE playlists SET updated=? WHERE id=?', now(), p.id));
+  }
+  if (st.length) await c.batch(st);
+  if (b.remove || Array.isArray(b.tracks)) await rehomeTrackLinks(c, p.id);
+  const r = await c.first('SELECT slug, title FROM playlists WHERE id=?', p.id);
+  return json({ ok: true, slug: r.slug, title: r.title });
+}
+async function teamPlaylistDel(c, pid) {
+  const { p } = await teamOwned(c, pid);
+  if (p.visibility !== 'private') throw new Err(403, `${c.artist} has published this one, so only ${c.artist} can delete it.`);
+  await c.run('DELETE FROM playlist_tracks WHERE playlist_id=?', p.id);
+  await rehomeTrackLinks(c, p.id);
+  await c.batch([c.st('DELETE FROM share_devs WHERE token IN (SELECT token FROM shares WHERE playlist_id=?)', p.id), c.st('DELETE FROM shares WHERE playlist_id=?', p.id),
+    c.st('DELETE FROM user_access WHERE playlist_id=?', p.id), c.st('DELETE FROM playlists WHERE id=?', p.id)]);
+  return json({ ok: true });
+}
+
+async function admTrack(c, tid) {
+  const b = await c.body();
+  const upd = {};
+  for (const k of T_FIELDS) if (k in b) upd[k] = k === 'links' ? cleanLinks(b[k]) : String(b[k]).slice(0, 50000);
+  if (Object.keys(upd).length) {
+    upd.updated = now();
+    await c.run(`UPDATE tracks SET ${Object.keys(upd).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(upd), tid);
+  }
+  const t = await c.first('SELECT * FROM tracks WHERE id=?', tid);
+  if (!t) throw new Err(404, 'not found');
+  return json(trackJson(t, true));
+}
+
+/* Deleting a track removes its audio and every trace on the site, and writes it into the "removed" log: what it was,
+   where it came from, why. The sync tool reads that log and never uploads the same file (by fingerprint or by path)
+   again — until you click "Allow again" in Admin → Removed. */
+async function admTrackDel(c, tid) {
+  const t = await c.first('SELECT title, artist, path, fingerprint FROM tracks WHERE id=?', tid);
+  await c.env.BUCKET.delete([`audio/${tid}.flac`, `audio/${tid}.mp3`, ...originalKeys(tid)]);
+  const st = [c.st('DELETE FROM playlist_tracks WHERE track_id=?', tid), c.st('DELETE FROM tracks WHERE id=?', tid),
+    c.st('DELETE FROM votes WHERE track_id=?', tid), c.st('DELETE FROM listens WHERE track_id=?', tid)];
+  if (t) st.push(c.st('INSERT INTO removed(fingerprint, path, title, reason, removed) VALUES(?,?,?,?,?)', t.fingerprint || '', t.path || '',
+    [t.artist && t.artist !== c.artist ? t.artist : '', t.title].filter(Boolean).join(' – '), String(c.q.get('reason') || '').slice(0, 300), now()));
+  await c.batch(st);
+  return json({ ok: true });
+}
+
+/* covers: the browser (or sync tool) makes both sizes and stores them here, then links one to a playlist / track / merch item */
+async function admImg(c, name) {
+  if (!/^[\w-]{6,40}(_s)?\.jpg$/.test(name)) throw new Err(400, 'bad name');
+  const n = +c.req.headers.get('content-length');
+  if (!(n > 0 && n < 8e6)) throw new Err(400, 'Image missing or too large.');
+  await c.env.BUCKET.put('covers/' + name, c.req.body, { httpMetadata: { contentType: 'image/jpeg' } });
+  return json({ ok: true });
+}
+
+async function admCover(c) {
+  const b = await c.body();
+  if (!/^[\w-]{6,40}$/.test(b.name || '')) throw new Err(400, 'bad name');
+  const [table, col] = { playlist: ['playlists', 'cover'], track: ['tracks', 'cover'], merch: ['merch', 'image'] }[b.kind] || [];
+  if (!table) throw new Err(400, 'bad kind');
+  await c.run(`UPDATE ${table} SET ${col}=?${b.kind === 'merch' ? '' : ', updated=' + now()} WHERE id=?`, b.name, b.kind === 'merch' ? +b.id : b.id);
+  return json({ cover: b.name });
+}
+
+async function admContacts(c) {
+  const b = await c.body();
+  const status = ['promo', 'requested', 'donor', 'blocked'].includes(b.status) ? b.status : 'promo';
+  const st = [];
+  for (const line of String(b.text || '').split(/[\n;]+/)) {
+    const m = /[^\s<>,"]+@[^\s<>,"]+\.[^\s<>,"]+/.exec(line);
+    if (!m) continue;
+    st.push(c.st(`INSERT INTO contacts VALUES(?,?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET status=excluded.status,
+      name=CASE WHEN excluded.name!='' THEN excluded.name ELSE contacts.name END`,
+      m[0].toLowerCase(), line.slice(0, m.index).replace(/[<>",]/g, ' ').trim().slice(0, 200), String(b.role || '').slice(0, 200), status, '', now()));
+  }
+  if (st.length) await c.batch(st);
+  return json({ added: st.length });
+}
+
+async function admContact(c) {
+  const b = await c.body();
+  const email = normEmail(b.email);
+  const sets = ['name', 'role', 'status', 'note'].filter(k => k in b);
+  if (sets.length) await c.run(`UPDATE contacts SET ${sets.map(k => k + '=?').join(', ')} WHERE email=?`, ...sets.map(k => String(b[k]).slice(0, 1000)), email);
+  return json({ ok: true });
+}
+
+async function admRow(c, table) {
+  const b = await c.body();
+  const [name, cols] = { show: ['shows', ['date', 'venue', 'city', 'url', 'note']], merch: ['merch', ['title', 'price', 'url']] }[table];
+  const vals = cols.map(k => String(b[k] || '').slice(0, 1000));
+  if (b.id) {
+    await c.run(`UPDATE ${name} SET ${cols.map(k => k + '=?').join(', ')} WHERE id=?`, ...vals, +b.id);
+    return json({ id: +b.id });
+  }
+  const r = await c.first(`INSERT INTO ${name}(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')}) RETURNING id`, ...vals);
+  return json({ id: r.id });
+}
+
+/* Admin → Look: the artist's own background picture, a JPEG the page made (brand/back.jpg, served as /back.jpg) */
+async function admLookBack(c) {
+  const n = +c.req.headers.get('content-length');
+  if (!(n > 0 && n < 8e6)) throw new Err(400, 'Image missing or too large.');
+  const buf = await c.req.arrayBuffer(), head = new Uint8Array(buf, 0, Math.min(3, buf.byteLength));
+  if (buf.byteLength >= 8e6 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) throw new Err(400, 'That is not a JPEG picture, or it is too large.');
+  await c.env.BUCKET.put('brand/back.jpg', buf, { httpMetadata: { contentType: 'image/jpeg' } });
+  const v = String(Date.now());
+  await c.batch([['look_back_v', v], ['look_back', 'picture']].map(([k, x]) => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, x)));
+  return json({ ok: true, v });
+}
+async function admSettings(c) {
+  const b = await c.body();
+  for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
+  if (!creditOn(c.env)) for (const k of CREDIT_KEYS) delete b[k];
+  if ('credit_url' in b && b.credit_url && !/^https?:\/\/[^\s]+$/i.test(String(b.credit_url).trim())) throw new Err(400, 'The credit link must start with https://.');
+  if ('site_url' in b) {   // empty, or one https address without a path
+    const t = String(b.site_url || '').trim();
+    let u = null;
+    try { u = t && new URL(/^https?:\/\//i.test(t) ? t : 'https://' + t); } catch {}
+    if (t && (!u || !u.hostname.includes('.') || u.username || u.password)) throw new Err(400, 'That doesn’t look like an address. Write it like music.example.com.');
+    b.site_url = u ? 'https://' + u.host : '';
+  }
+  const st = PUBLIC_SETTINGS.filter(k => k in b).map(k => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
+    k, k === 'socials' ? JSON.stringify(b[k]) : String(b[k]).slice(0, 20000)));
+  if (st.length) await c.batch(st);
+  return json({ ok: true });
+}
+
+async function canShare(c, pid) {
+  if (!await c.first('SELECT 1 AS ok FROM playlists WHERE id=?', pid)) throw new Err(404, 'not found');
+  if (await c.admin()) return { owner: true };
+  const u = await memberOf(c, pid);
+  if (!u || !u.rights.share) throw new Err(403, 'You can’t make links for this release.');
+  return u;
+}
+async function canEditShare(c, tok) {
+  const sh = await c.first('SELECT playlist_id, created_by FROM shares WHERE token=?', tok);
+  if (!sh) throw new Err(404, 'That link is gone.');
+  const who = await canShare(c, sh.playlist_id);
+  if (!who.owner && sh.created_by !== who.id) throw new Err(403, 'Only the person who made a link can change it.');
+  return who;
+}
+/* the team member a link is for, when its name is a team member's name */
+const personOf = async (c, label) => String(label || '').trim() ? (await c.first('SELECT id FROM users WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND role != ? LIMIT 1', String(label), FAN_ROLE))?.id || null : null;
+async function admShare(c) {
+  const b = await c.body();
+  const who = await canShare(c, b.playlist);
+  const tok = rid(9), role = ROLES.includes(b.role) ? b.role : 'other';
+  const n = (await c.first('SELECT COUNT(*) AS n FROM shares WHERE playlist_id=?', b.playlist)).n;
+  await c.run('INSERT INTO shares(token, playlist_id, label, download, created, role, color, avatar, stems, expires, created_by, user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', tok, b.playlist,
+    String(b.label || '').slice(0, 200), b.download && (who.owner || who.rights.download) ? 1 : 0, now(), role, PALETTE.includes(b.color) ? b.color : PALETTE[n % PALETTE.length], '', who.owner && role === 'mastering' ? 1 : 0, expiry(b.expires),
+    who.owner ? null : who.id, await personOf(c, b.label));
+  return json({ token: tok });
+}
+/* People you have made private links for (a team member: the ones they made), newest first, with the role and
+   colour of their latest link and the releases they have links to; plus the team, for you. For "Who is it for?". */
+async function teamPeople(c) {
+  const admin = await c.admin(), u = admin ? null : await c.member();
+  if (!admin && (!u || u.role === FAN_ROLE)) throw new Err(401, 'Please sign in.');
+  const rows = await c.all(`SELECT s.label, s.role, s.color, s.created, p.title FROM shares s JOIN playlists p ON p.id = s.playlist_id
+    WHERE TRIM(COALESCE(s.label, '')) != ''${admin ? '' : ' AND s.created_by = ?'} ORDER BY s.created DESC LIMIT 500`, ...(admin ? [] : [u.id]));
+  const people = new Map();
+  for (const r of rows) {
+    const k = r.label.trim().toLowerCase();
+    if (!people.has(k)) people.set(k, { label: r.label.trim(), role: r.role || 'other', color: r.color, on: [] });
+    const pr = people.get(k); if (!pr.on.includes(r.title) && pr.on.length < 4) pr.on.push(r.title);
+  }
+  const team = admin ? (await c.all("SELECT id, name, role FROM users WHERE role != ? ORDER BY name", FAN_ROLE)) : [];
+  return json({ people: [...people.values()], team });
+}
+
+/* Everything this person may hear, release by release in the home page's order: for "keep playing" (the next
+   release when one ends) and "shuffle" (random across all of it). Visitors get the public music, superfans also the
+   superfan playlists, team members also what they were given; you get everything. Only playable tracks. */
+async function apiRadio(c) {
+  const admin = await c.admin(), w = await c.who(), fan = await c.fan();
+  const team = w && !w.owner && w.role !== FAN_ROLE && (await rightsOf(c, w.role)).listen;
+  const given = team ? new Set((await c.all('SELECT playlist_id FROM user_access WHERE user_id=?', w.id)).map(r => r.playlist_id)) : new Set();
+  const pls = (await c.all(`SELECT id, slug, title, artist, cover, kind, visibility, tracklist FROM playlists
+      ORDER BY CASE kind WHEN 'release' THEN 0 ELSE 1 END, COALESCE(NULLIF(date,''),'0') DESC, created DESC`))
+    .filter(p => admin || given.has(p.id) || p.visibility === 'public' || (p.visibility === 'fan' && fan));
+  const ids = new Set(pls.map(p => p.id)), by = new Map(pls.map(p => [p.id, []]));
+  for (const t of await c.all(`SELECT pt.playlist_id, t.id, t.title, t.artist, t.remixer, t.duration, t.cover FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
+      WHERE t.mp3_size > 0 ORDER BY pt.pos`)) if (ids.has(t.playlist_id)) by.get(t.playlist_id).push({ id: t.id, title: t.title, artist: t.artist, remixer: t.remixer, duration: t.duration, cover: t.cover });
+  return json({ playlists: pls.map(p => ({ slug: p.slug, id: p.id, title: p.title, artist: p.artist, cover: p.cover, kind: p.kind, tracklist: p.tracklist || '', tracks: by.get(p.id) })).filter(p => p.tracks.length) });
+}
+
+/* Once: the one-track pages that "Share this track" and "Send to the team" used to make become track links on the
+   release the track came from. Their links keep their token, so links already sent still work (the old address
+   moves to the release). Then the pages go. */
+async function foldTrackPages(db) {
+  const pages = (await db.prepare(`SELECT p.id, p.notes FROM playlists p WHERE ((p.title LIKE '% – for %' AND p.owner IS NULL) OR p.made_how IN ('share', 'send'))
+    AND (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) = 1
+    AND (EXISTS (SELECT 1 FROM shares s WHERE s.playlist_id = p.id) OR EXISTS (SELECT 1 FROM sends s WHERE s.playlist_id = p.id))`).all()).results;
+  for (const pg of pages) {
+    const tid = (await db.prepare('SELECT track_id FROM playlist_tracks WHERE playlist_id=?').bind(pg.id).first()).track_id;
+    const home = await db.prepare(`SELECT p.id FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id = p.id WHERE pt.track_id=? AND p.id != ?
+      AND NOT ((p.title LIKE '% – for %' OR p.made_how IN ('share', 'send')) AND (SELECT COUNT(*) FROM playlist_tracks x WHERE x.playlist_id = p.id) = 1) ORDER BY p.owner IS NOT NULL, p.created LIMIT 1`).bind(tid, pg.id).first();
+    if (!home) continue;
+    const st = [db.prepare("UPDATE shares SET playlist_id=?, track_id=?, note=COALESCE(NULLIF(note, ''), ?) WHERE playlist_id=?").bind(home.id, tid, pg.notes || '', pg.id),
+      db.prepare('UPDATE listens SET playlist_id=? WHERE playlist_id=?').bind(home.id, pg.id)];
+    for (const sd of (await db.prepare('SELECT s.id, s.user_id, s.note, u.name, u.color FROM sends s JOIN users u ON u.id = s.user_id WHERE s.playlist_id=?').bind(pg.id).all()).results) {
+      const has = await db.prepare('SELECT 1 AS x FROM user_access WHERE user_id=? AND playlist_id=?').bind(sd.user_id, home.id).first();
+      const tok = has ? null : rid(9);
+      if (tok) st.push(db.prepare('INSERT INTO shares(token, playlist_id, label, download, created, role, color, avatar, stems, expires, created_by, track_id, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(tok, home.id, sd.name, 0, now(), 'other', sd.color || PALETTE[0], '', 0, null, null, tid, sd.note || ''));
+      st.push(db.prepare('UPDATE sends SET playlist_id=?, token=? WHERE id=?').bind(home.id, tok, sd.id));
+    }
+    st.push(db.prepare('DELETE FROM playlist_tracks WHERE playlist_id=?').bind(pg.id), db.prepare('DELETE FROM user_access WHERE playlist_id=?').bind(pg.id),
+      db.prepare('DELETE FROM playlists WHERE id=?').bind(pg.id));
+    await db.batch(st);
+  }
+  await db.prepare("INSERT OR REPLACE INTO settings(k, v) VALUES('mig_trackpages', ?)").bind(String(pages.length)).run();
+}
+
+/* One track for one person: a private link to that track on its release. The person sees only that track and the
+   line you wrote for them; nothing else from the release, no chat. No new playlist is made: the link sits in the
+   release's share panel, marked with its track. */
+async function trackShare(c) {
+  const b = await c.body();
+  const who = await canShare(c, String(b.playlist || ''));
+  const src = await c.first('SELECT * FROM playlists WHERE id=?', String(b.playlist));
+  const want = [...new Set((Array.isArray(b.tracks) ? b.tracks : [b.track]).map(String))].slice(0, 100);
+  const on = new Set((await c.all('SELECT track_id FROM playlist_tracks WHERE playlist_id=?', src.id)).map(r => r.track_id));
+  if (!want.length || want.some(id => !on.has(id))) throw new Err(400, want.length > 1 ? 'Some of those tracks are not on this playlist.' : 'That track is not on this playlist.');
+  const t = { id: want.join(',') };
+  const label = String(b.label || '').trim().slice(0, 200);
+  if (!label) throw new Err(400, 'Who is it for? Write a name.');
+  const tok = rid(9), n = (await c.first('SELECT COUNT(*) AS n FROM shares WHERE playlist_id=?', src.id)).n;
+  await c.run('INSERT INTO shares(token, playlist_id, label, download, created, role, color, avatar, stems, expires, created_by, track_id, note, user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    tok, src.id, label, b.download && (who.owner || who.rights.download) ? 1 : 0, now(), ROLES.includes(b.role) ? b.role : 'other', PALETTE.includes(b.color) ? b.color : PALETTE[n % PALETTE.length], '', 0,
+    expiry(b.expires), who.owner ? null : who.id, t.id, String(b.note || '').trim().slice(0, 4000), await personOf(c, label));
+  return json({ slug: src.slug, token: tok, url: `${c.url.origin}/p/${src.slug}?k=${tok}` });
+}
+/* "Hey, look at this": you send one track to someone on the team. If they can already open its release, the
+   message points there; if not, they get a track link to just that track (never the whole release, no new page). They
+   get a mail with a sign-in link that lands on the track, and it waits under "Sent to you" on their team page. */
+async function admSend(c) {
+  const b = await c.body();
+  const p = await c.first('SELECT * FROM playlists WHERE id=?', String(b.playlist || ''));
+  const t = p && await c.first('SELECT t.id, t.title, t.cover FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id WHERE pt.playlist_id=? AND pt.track_id=?', p.id, String(b.track || ''));
+  if (!t) throw new Err(400, 'That track is not on this playlist.');
+  const u = await c.first('SELECT * FROM users WHERE id=? AND role != ?', String(b.to || ''), FAN_ROLE);
+  if (!u) throw new Err(404, 'Who should get it? That person is not on the team.');
+  if (!(await rightsOf(c, u.role)).listen) throw new Err(400, `${u.name}’s role can’t open releases. Change it in Team → Roles first.`);
+  const note = String(b.note || '').trim().slice(0, 2000);
+  let tok = null, own = false;
+  if (!await c.first('SELECT 1 AS x FROM user_access WHERE user_id=? AND playlist_id=?', u.id, p.id)) {
+    own = true; tok = rid(9);
+    const n = (await c.first('SELECT COUNT(*) AS n FROM shares WHERE playlist_id=?', p.id)).n;
+    await c.run('INSERT INTO shares(token, playlist_id, label, download, created, role, color, avatar, stems, expires, created_by, track_id, note, user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      tok, p.id, u.name, (await rightsOf(c, u.role)).download ? 1 : 0, now(), 'other', u.color || PALETTE[n % PALETTE.length], '', 0, null, null, t.id, note, u.id);
+  }
+  await c.run('INSERT INTO sends(user_id, playlist_id, track_id, note, created, token) VALUES(?,?,?,?,?,?)', u.id, p.id, t.id, note, now(), tok);
+  const slug = p.slug, path = `/p/${slug}?${tok ? `k=${tok}&` : ''}play=${t.id}`;
+  let mailed = false;
+  if (b.mail !== false && mailer(c.env) && u.email) {
+    const s = await c.settings(), first = String(u.name || '').trim().split(/\s+/)[0] || 'there';
+    const link = (await signinLink(c, u.id, 7 * 1440)) + '&next=' + encodeURIComponent(path);
+    await sendMail(c, u.email, `${s.artist} sent you “${t.title}”`,
+      `Hi ${first},\n\n${s.artist} sent you a track: “${t.title}”${own ? '' : ` from “${p.title}”`}.\n\n${note ? `“${note}”\n\n` : ''}` +
+      `Listen here (it also signs you in on this device; the link works once, for 7 days):\n${link}\n\n` +
+      `Already signed in? It waits under “Sent to you” on ${c.url.origin}/admin`);
+    mailed = true;
+  }
+  return json({ ok: true, mailed, own, slug, path, name: u.name });
+}
+async function admShareDel(c, tok) {
+  await canEditShare(c, tok);
+  await c.batch([c.st('DELETE FROM shares WHERE token=?', tok), c.st('DELETE FROM share_devs WHERE token=?', tok)]);
+  return json({ ok: true });
+}
+/* who a link is for: role, colour (from a palette that reads in dark and light mode), avatar (one character; initials when empty) */
+/* a link can stop working after a date: the admin page sends the end of that day in your time zone */
+const expiry = v => Number.isFinite(+v) && +v > 0 ? +v : null;
+const ROLES = ['agent', 'label', 'mastering', 'press', 'promoter', 'friend', 'other'];
+const PALETTE = ['#d0694a', '#5b9bd5', '#7fb069', '#b07cc6', '#d4a53c', '#4fb3a6', '#d9738f', '#8a9a5b'];
+async function admShareEdit(c, tok) {
+  const who = await canEditShare(c, tok);
+  const b = await c.body(), upd = {};
+  if ('label' in b) { upd.label = String(b.label || '').slice(0, 200); upd.user_id = await personOf(c, upd.label); }
+  if ('download' in b) upd.download = b.download ? 1 : 0;
+  if ('stems' in b && who.owner) upd.stems = b.stems ? 1 : 0;   // only you hand out the stems
+  if ('role' in b && ROLES.includes(b.role)) upd.role = b.role;
+  if ('color' in b && /^#[0-9a-f]{6}$/i.test(b.color)) upd.color = b.color;
+  if ('expires' in b) upd.expires = expiry(b.expires);
+  if ('avatar' in b) upd.avatar = [...String(b.avatar || '').trim()].slice(0, 2).join('');
+  if (Object.keys(upd).length) await c.run(`UPDATE shares SET ${Object.keys(upd).map(k => k + '=?').join(', ')} WHERE token=?`, ...Object.values(upd), tok);
+  return json({ ok: true });
+}
+
+async function admCsv(c, what) {
+  const rows = what === 'contacts'
+    ? await c.all('SELECT email, name, role, status, note FROM contacts ORDER BY email')
+    : (await c.all('SELECT f.created, p.title AS release, f.email, f.name, f.text FROM feedback f LEFT JOIN playlists p ON p.id=f.playlist_id ORDER BY f.created DESC'))
+      .map(r => ({ date: new Date(r.created * 1000).toISOString().slice(0, 16).replace('T', ' '), release: r.release, email: r.email, name: r.name, text: r.text }));
+  const cell = v => /[",\n]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '');
+  const csv = rows.length ? [Object.keys(rows[0]), ...rows.map(Object.values)].map(r => r.map(cell).join(',')).join('\r\n') : '';
+  return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${fileSlug(c)}-${what}.csv"`, 'cache-control': 'no-store' } });
+}
+
+/* ---------------------------------------------------------------- mixes, videos, press (external links) */
+// A pasted link is recognised as YouTube / SoundCloud / Mixcloud (played through the site's own player bar via their
+// embed players) or a plain link (press). Title, author and thumbnail come from the platform's oEmbed when not given.
+function detect(url) {
+  const u = String(url || '').trim();
+  let m;
+  if ((m = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([\w-]{11})/.exec(u)))
+    return { provider: 'youtube', embed: m[1], url: `https://www.youtube.com/watch?v=${m[1]}`, oembed: 'https://www.youtube.com/oembed?format=json&url=' };
+  if ((m = /^https?:\/\/(?:www\.|m\.)?soundcloud\.com\/([^?#]+)/.exec(u))) {
+    const clean = `https://soundcloud.com/${m[1].replace(/\/$/, '')}`;
+    return { provider: 'soundcloud', embed: clean, url: clean, oembed: 'https://soundcloud.com/oembed?format=json&url=' };
+  }
+  if ((m = /^https?:\/\/(?:www\.)?mixcloud\.com(\/[^/?#]+\/[^/?#]+\/?)/.exec(u))) {
+    const path = m[1].endsWith('/') ? m[1] : m[1] + '/';
+    return { provider: 'mixcloud', embed: path, url: 'https://www.mixcloud.com' + path, oembed: 'https://www.mixcloud.com/oembed/?format=json&url=' };
+  }
+  if (!/^https?:\/\//.test(u)) throw new Err(400, 'Paste a full link starting with https://');
+  return { provider: 'link', embed: '', url: u };
+}
+
+async function admMedia(c) {
+  const b = await c.body();
+  let d = detect(b.url);
+  if (d.provider === 'link') {   // a short link (on.soundcloud.com/…, share links): follow one redirect to see where it really points
+    try {
+      const loc = (await fetch(d.url, { redirect: 'manual', headers: { 'user-agent': 'mycel-site' } })).headers.get('location');
+      const real = loc && detect(new URL(loc, d.url).href);
+      if (real && real.provider !== 'link') d = real;
+    } catch {}
+  }
+  let title = String(b.title || '').trim(), by = String(b.by || '').trim(), thumb = /^https:\/\//.test(b.thumb || '') ? String(b.thumb).slice(0, 500) : '';
+  if (d.oembed) {
+    try {
+      const r = await fetch(d.oembed + encodeURIComponent(d.url), { headers: { 'user-agent': 'mycel-site' } });
+      if (r.ok) {
+        const o = await r.json();
+        by = by || o.author_name || '';
+        title = title || String(o.title || '').replace(new RegExp(` by ${(o.author_name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '');
+        thumb = thumb || o.thumbnail_url || '';
+      }
+    } catch {}
+  }
+  if (!title) throw new Err(400, 'Could not read a title for this link — please type one.');
+  const kind = b.kind === 'press' || d.provider === 'link' ? 'press' : 'listen';
+  const row = { kind, title: title.slice(0, 300), by: by.slice(0, 200), date: String(b.date || '').slice(0, 10), url: d.url, provider: d.provider,
+    embed: d.embed, thumb, note: String(b.note || '').slice(0, 2000), artist: String(b.artist || '').trim().slice(0, 80) || c.artist };   // the artist or an alias, or another act a mix is under
+  if (b.id) {   // keep the old picture only if the link is the same and it had one
+    const old = await c.first('SELECT url, thumb FROM media WHERE id=?', +b.id);
+    if (b.keep_thumb && old && old.thumb && old.url === d.url) delete row.thumb;
+    await c.run(`UPDATE media SET ${Object.keys(row).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(row), +b.id);
+    return json({ id: +b.id, ...row });
+  }
+  const r = await c.first(`INSERT INTO media(${Object.keys(row).join(',')}, created) VALUES(${Object.keys(row).map(() => '?').join(',')}, ?) RETURNING id`,
+    ...Object.values(row), now());
+  return json({ id: r.id, ...row });
+}
+
+/* ---------------------------------------------------------------- handlers: sync tool (tools/mycel.py) */
+const AUDIO_KEY = /^audio\/[\w-]{4,40}\.(flac|mp3)$/;
+const KEY_OK = k => AUDIO_KEY.test(k) || /^covers\/[\w-]{6,40}(_s)?\.jpg$/.test(k) || /^brand\/(favicon\.(svg|ico)|apple-touch-icon\.png|icon-(192|512|maskable-512)\.png|og\.png|qr\/[\w.-]{1,60}\.(svg|pdf|png))$/.test(k);
+
+async function toolKnown(c) {   // removed files come back as { removed: 1 } so the sync skips them
+  const [tracks, gone] = await c.batch([c.st('SELECT id, path, fingerprint, mp3_size FROM tracks WHERE path IS NOT NULL'),
+    c.st('SELECT path, fingerprint FROM removed')]);
+  return json([...tracks, ...gone.map(g => ({ id: null, path: g.path, fingerprint: g.fingerprint, mp3_size: 0, removed: 1 }))]);
+}
+
+async function toolPut(c) {
+  const key = c.q.get('key') || '';
+  if (!KEY_OK(key)) throw new Err(400, 'bad key');
+  if (!c.req.headers.get('content-length')) throw new Err(411, 'length required');
+  await c.env.BUCKET.put(key, c.req.body, { httpMetadata: { contentType: c.req.headers.get('content-type') || 'application/octet-stream' } });
+  return json({ ok: true });
+}
+
+async function toolMpu(c, step) {
+  const key = c.q.get('key') || '';
+  if (!AUDIO_KEY.test(key)) throw new Err(400, 'bad key');
+  if (step === 'create') {
+    const ct = key.endsWith('.flac') ? 'audio/flac' : 'audio/mpeg';
+    const u = await c.env.BUCKET.createMultipartUpload(key, { httpMetadata: { contentType: ct } });
+    return json({ uploadId: u.uploadId });
+  }
+  const u = c.env.BUCKET.resumeMultipartUpload(key, c.q.get('uploadId'));
+  if (step === 'part') {
+    if (!c.req.headers.get('content-length')) throw new Err(411, 'length required');
+    const part = await u.uploadPart(+c.q.get('n'), c.req.body);
+    return json(part);
+  }
+  if (step === 'abort') { await u.abort(); return json({ ok: true }); }
+  await u.complete((await c.body()).parts || []);
+  return json({ ok: true });
+}
+
+/* where a synced track goes: onto a release page (b.release = its slug), or into a private playlist named after its folder */
+async function addToPlaylist(c, b, id, t) {
+  let p = null;
+  const st = [];
+  if (b.release) {
+    p = await c.first('SELECT id FROM playlists WHERE slug=?', String(b.release));
+    if (!p) throw new Err(400, `No release with the address "${b.release}".`);
+  } else if (b.folder) {
+    p = await c.first("SELECT id FROM playlists WHERE title=? AND kind='playlist'", String(b.folder));
+    if (!p) {
+      p = { id: rid() };
+      st.push(c.st(`INSERT INTO playlists(id, slug, title, kind, artist, links, visibility, download, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        p.id, await uniqueSlug(c, String(b.folder)), String(b.folder), 'playlist', (await c.settings()).artist, '[]', 'private', 'off', t, t));
+    }
+  }
+  if (!p) return st;
+  st.push(c.st('INSERT OR IGNORE INTO playlist_tracks VALUES(?, ?, (SELECT COALESCE(MAX(pos), 0) + 1 FROM playlist_tracks WHERE playlist_id=?))', p.id, id, p.id));
+  st.push(c.st('UPDATE playlists SET updated=? WHERE id=?', t, p.id));
+  return st;
+}
+
+/* register a processed file, or a new version of one: { id?, path, fingerprint, folder, title, ..., flac_crc, mp3_crc } */
+async function toolTrack(c) {
+  const b = await c.body();
+  const id = /^[\w-]{4,40}$/.test(b.id || '') ? b.id : null;
+  if (!id) throw new Err(400, 'bad id');
+  const [flac, mp3] = await Promise.all([c.env.BUCKET.head(`audio/${id}.flac`), c.env.BUCKET.head(`audio/${id}.mp3`)]);
+  if (!mp3) throw new Err(400, 'MP3 not uploaded');
+  const t = now();
+  const audio = { duration: +b.duration || 0, src_ext: String(b.src_ext || ''), codec: String(b.codec || ''), lossless: flac ? 1 : 0, bits: +b.bits || 0,
+    rate: +b.rate || 0, peaks: JSON.stringify((b.peaks || []).slice(0, 1000)), path: String(b.path || ''), fingerprint: String(b.fingerprint || ''),
+    flac_size: flac ? flac.size : 0, flac_crc: flac ? (b.flac_crc >>> 0) : 0, mp3_size: mp3.size, mp3_crc: b.mp3_crc >>> 0, updated: t, audio_at: t, ...FRESH_LAYOUT,
+    // the original, checked by upTrack(); new audio from anywhere else (the sync tool) no longer matches an earlier one
+    orig_ext: c.orig?.ext || null, orig_size: c.orig?.size || null, orig_crc: c.orig ? c.orig.crc : null };
+  const old = await c.first('SELECT id, cover, orig_ext FROM tracks WHERE id=?', id);
+  if (old?.orig_ext && !c.orig) await c.env.BUCKET.delete(originalKeys(id));
+  if (old) {  // new bounce of a known file: swap the audio, keep the title, notes and everything you edited on the site
+    if (b.cover && !old.cover) audio.cover = b.cover;
+    await c.run(`UPDATE tracks SET ${Object.keys(audio).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(audio), id);
+    if (b.release) await c.batch(await addToPlaylist(c, b, id, t));
+    await prepTrack(c, id);
+    return json({ id, updated: true });
+  }
+  const meta = Object.fromEntries(['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'lyrics', 'stage'].map(k => [k, b[k] ? String(b[k]).slice(0, 50000) : null]));
+  const row = { id, ...meta, links: '[]', cover: b.cover || null, plays: 0, created: t, ...audio };
+  const st = [c.st(`INSERT INTO tracks(${Object.keys(row).join(',')}) VALUES(${Object.keys(row).map(() => '?').join(',')})`, ...Object.values(row))];
+  st.push(...await addToPlaylist(c, b, id, t));
+  await c.batch(st);
+  await prepTrack(c, id);
+  return json({ id, created: true });
+}
+
+/* ---------------------------------------------------------------- handlers: upload in the browser (static/upload.js)
+   The same steps as the sync tool, but for the signed-in owner's browser. The tool's key is never in the page, so these
+   have their own addresses and checks: the owner's session and X-Site: 1 (for reading too), and never a key. */
+const UP_PART = 10 * 1024 * 1024;   // the engine's part size, and the most one request may carry
+const ORIG_KEY = /^originals\/[\w-]{4,40}\.(wav|aiff)$/;
+const UP_TYPES = { flac: 'audio/flac', mp3: 'audio/mpeg', wav: 'audio/wav', aiff: 'audio/aiff', jpg: 'image/jpeg' };
+const originalKeys = id => ['wav', 'aiff'].map(x => `originals/${id}.${x}`);
+const fromBrowser = fn => (c, ...a) => {
+  const h = c.req.headers, site = h.get('sec-fetch-site');   // browsers set this themselves, a page cannot change it
+  if (h.get('authorization') || h.get('x-site') !== '1' || (site && site !== 'same-origin')) throw new Err(403, 'forbidden');
+  return fn(c, ...a);
+};
+function upKey(c, cover) {
+  const key = c.q.get('key') || '';
+  if (!AUDIO_KEY.test(key) && !ORIG_KEY.test(key) && !(cover && /^covers\/[\w-]{6,40}(_s)?\.jpg$/.test(key))) throw new Err(400, 'bad key');
+  return key;
+}
+function upLength(c) {
+  const n = +c.req.headers.get('content-length');
+  if (!(n > 0)) throw new Err(411, 'length required');
+  if (n > UP_PART) throw new Err(413, 'too large');
+}
+const upMeta = (c, key) => ({ httpMetadata: { contentType: UP_TYPES[key.split('.').pop()] }, customMetadata: { up: String(c.q.get('up') || '').slice(0, 40) } });
+
+async function upPut(c) {
+  const key = upKey(c, true);
+  upLength(c);
+  await c.env.BUCKET.put(key, c.req.body, upMeta(c, key));
+  return json({ ok: true });
+}
+
+/* An upload R2 no longer knows (finished, aborted or older than a week) answers 410: the browser starts that file again. */
+async function upMpu(c, step) {
+  const key = upKey(c);
+  if (step === 'create') return json({ uploadId: (await c.env.BUCKET.createMultipartUpload(key, upMeta(c, key))).uploadId });
+  const id = c.q.get('uploadId'), n = +c.q.get('n'), up = c.q.get('up');
+  if (!id) throw new Err(400, 'bad upload');
+  if (step === 'part') {
+    upLength(c);
+    if (!(Number.isInteger(n) && n > 0 && n <= 10000)) throw new Err(400, 'bad part');
+  }
+  const u = c.env.BUCKET.resumeMultipartUpload(key, id);
+  try {
+    if (step === 'part') return json(await u.uploadPart(n, c.req.body));
+    if (step === 'abort') await u.abort();
+    else await u.complete((await c.body()).parts || []);
+  } catch (e) {
+    if (e instanceof Err || !/10024|does not exist|NoSuchUpload/i.test(String(e && e.message))) throw e;
+    if (step === 'abort') return json({ ok: true });
+    // the answer to an earlier "complete" may have been lost: it is done if the stored file carries this upload's mark
+    const have = step === 'complete' && up && await c.env.BUCKET.head(key);
+    if (!have || have.customMetadata?.up !== up) throw new Err(410, 'This upload has expired.');
+  }
+  return json({ ok: true });
+}
+
+/* registers like the sync tool, after checking that what is stored is what the browser made; files of an older version that
+   this one does not replace (a FLAC when the new file is an MP3, an earlier original) would no longer match, so they go */
+async function upTrack(c) {
+  const b = await c.body(), id = /^[\w-]{4,40}$/.test(b.id || '') ? b.id : null;
+  if (!id) throw new Err(400, 'bad id');
+  const orig = b.original && originalKeys(id).find(k => k.endsWith('.' + b.original.ext));
+  if (b.original && !orig) throw new Err(400, 'bad original');
+  // its CRC-32 comes from the browser, like the FLAC's and the MP3's (a page from before A8 sends none: then it goes out as stored)
+  if (orig) c.orig = { ext: b.original.ext, size: +b.original.size, crc: Number.isInteger(b.original.crc) ? b.original.crc >>> 0 : null };
+  const want = [[`audio/${id}.mp3`, b.mp3_size], ...(b.flac_size ? [[`audio/${id}.flac`, b.flac_size]] : []), ...(orig ? [[orig, b.original.size]] : [])];
+  const have = await Promise.all(want.map(([k]) => c.env.BUCKET.head(k)));
+  if (want.some(([, size], i) => !have[i] || have[i].size !== size)) throw new Err(409, 'A file is missing or not complete.');
+  const keep = new Set(want.map(([k]) => k));
+  await c.env.BUCKET.delete([`audio/${id}.flac`, ...originalKeys(id)].filter(k => !keep.has(k)));
+  return toolTrack(c);
+}
+
+/* ---------------------------------------------------------------- the page shell, with search and link-preview tags
+   One public address counts for search engines: every page names it as canonical, and the same pages on any other
+   address (the …workers.dev one, which old share links use) are marked noindex. It is SITE_URL when the config has one,
+   else the setting site_url, else the address the request came to. The setting fills itself (fetch()): a request can
+   only arrive under a name that the owner added to this Worker in Cloudflare, so the first one that is not a
+   workers.dev name or a local one is the site's own domain. Admin → Set-up → Address changes it. */
+const canonBase = c => (c.env.SITE_URL || c._settings?.site_url || c.url.origin).replace(/\/$/, '');
+const ownAddress = host => host.includes('.') && !/(\.workers\.dev|\.localhost|\.local|\.test)$|^[\d.]+$|:/.test(host);
+const fileSlug = c => slugify(c.artist);
+const isCanon = c => c.url.hostname === new URL(canonBase(c)).hostname || /^(localhost|127\.0\.0\.1)$/.test(c.url.hostname);
+const esc = v => String(v ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, t.lastIndexOf(' ', n - 1)) + '…'; };
+
+/* What crawlers get before JavaScript runs: schema.org data (Google's rich results for the band, releases and
+   upcoming gigs) and the same facts as plain HTML inside <main>, which the app replaces as soon as it starts. */
+const iso = sec => { sec = Math.round(sec || 0); return `PT${Math.floor(sec / 60)}M${sec % 60}S`; };
+const ldScript = o => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
+function band(s, base) {
+  const socials = (() => { try { return JSON.parse(s.socials || '[]'); } catch { return []; } })();
+  return { '@type': 'MusicGroup', '@id': base + '/#band', name: s.artist, url: base + '/', genre: String(s.genres || '').split(',').map(g => g.trim()).filter(Boolean),
+    description: clip(s.bio, 300) || s.tagline, image: base + '/icon-512.png', sameAs: socials.map(x => x.url).filter(Boolean),
+    ...(s.contact ? { contactPoint: { '@type': 'ContactPoint', contactType: 'booking', email: s.contact, name: s.contact_name || undefined } } : {}) };
+}
+/* a written tracklist (mixes and sets): one line per track, leading numbers dropped */
+const tlLines = t => String(t || '').split('\n').map(l => l.replace(/^\s*\d+[.)]?\s+/, '').trim()).filter(Boolean);
+const tlHtml = t => tlLines(t).length ? `<ol>${tlLines(t).map(l => `<li>${esc(l)}</li>`).join('')}</ol>` : '';
+async function crawlerView(c, s, base, p) {
+  const fmtDate = d => d ? d.split('-').reverse().join('.') : '';
+  if (p && p.visibility === 'teaser') {   // coming soon: metadata and blurb, never the tracklist
+    const ld = { '@context': 'https://schema.org', '@type': 'MusicAlbum', name: p.title, url: `${base}/p/${encodeURIComponent(p.slug)}`,
+      byArtist: { '@type': 'MusicGroup', name: p.artist || s.artist, '@id': base + '/#band' }, image: p.cover ? `${base}/media/c/${p.cover}.jpg` : undefined,
+      recordLabel: p.label ? { '@type': 'Organization', name: p.label } : undefined };
+    const html = `<div class="ssr wrap"><h1>${esc(p.title)}</h1><p>${esc(p.artist || s.artist)}${p.label ? ' · ' + esc(p.label) : ''}${p.soon ? ' · ' + esc(p.soon) : ''}</p>` +
+      (p.blurb ? `<p>${esc(p.blurb)}</p>` : '') + tlHtml(p.tracklist) + `<p><a href="/">${esc(s.artist)}</a></p></div>`;
+    return { ld: ldScript(ld), html };
+  }
+  if (p) {   // a public release
+    const tracks = await c.all(`SELECT t.title, t.duration FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
+      WHERE pt.playlist_id = ? ORDER BY pt.pos`, p.id);
+    const ld = { '@context': 'https://schema.org', '@type': 'MusicAlbum', name: p.title, url: `${base}/p/${encodeURIComponent(p.slug)}`,
+      byArtist: !p.artist || p.artist === s.artist ? { '@type': 'MusicGroup', name: s.artist, '@id': base + '/#band' } : { '@type': 'MusicGroup', name: p.artist }, datePublished: p.date || undefined,
+      image: p.cover ? `${base}/media/c/${p.cover}.jpg` : undefined, numTracks: tracks.length || undefined,
+      recordLabel: p.label ? { '@type': 'Organization', name: p.label } : undefined,
+      track: tracks.map((t, i) => ({ '@type': 'MusicRecording', position: i + 1, name: t.title, duration: t.duration ? iso(t.duration) : undefined })) };
+    const html = `<div class="ssr wrap"><h1>${esc(p.title)}</h1><p>${esc(p.artist || s.artist)}${p.label ? ' · ' + esc(p.label) : ''}${p.catno ? ' · ' + esc(p.catno) : ''}${p.date ? ' · ' + fmtDate(p.date) : ''}</p>` +
+      (p.notes ? `<p>${esc(p.notes)}</p>` : '') + tlHtml(p.tracklist) + (tracks.length ? `<ol>${tracks.map(t => `<li>${esc(t.title)}</li>`).join('')}</ol>` : '') +
+      `<p><a href="/">${esc(s.artist)}</a></p></div>`;
+    return { ld: ldScript(ld), html };
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const [rels, shows] = await c.batch([
+    c.st("SELECT slug, title, artist, label, date, soon, visibility FROM playlists WHERE visibility IN ('public', 'teaser') ORDER BY COALESCE(NULLIF(date,''),'0') DESC"),
+    c.st('SELECT date, venue, city, url, note FROM shows WHERE date >= ? ORDER BY date LIMIT 10', today)]);
+  const events = shows.map(g => ({ '@type': 'MusicEvent', name: `${s.artist} at ${g.venue}`, startDate: g.date,
+    eventStatus: 'https://schema.org/EventScheduled', eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+    location: { '@type': 'Place', name: g.venue, address: { '@type': 'PostalAddress', addressLocality: g.city } },
+    performer: { '@id': base + '/#band' }, url: g.url || base + '/#live', image: base + '/og.png' }));
+  const ld = { '@context': 'https://schema.org', '@graph': [band(s, base),
+    { '@type': 'WebSite', '@id': base + '/#site', name: s.artist, url: base + '/' }, ...events] };
+  /* the same sections in the same order as the page people see (Admin → Look); a hidden one is left out here too */
+  const parts = { live: (shows.length ? `<h2>Live</h2><ul>${shows.map(g => `<li>${fmtDate(g.date)} — ${esc(g.city)} — ${g.url ? `<a href="${esc(g.url)}">${esc(g.venue)}</a>` : esc(g.venue)}</li>`).join('')}</ul>` : ''),
+    music: (rels.length ? `<h2>Releases</h2><ul>${rels.map(r => `<li><a href="/p/${encodeURIComponent(r.slug)}">${esc(r.title)}</a>${r.label ? ' — ' + esc(r.label) : ''}${r.visibility === 'teaser' ? ' (' + esc(r.soon || 'coming soon') + ')' : r.date ? ' (' + r.date.slice(0, 4) + ')' : ''}</li>`).join('')}</ul>` : ''),
+    bio: (s.bio ? `<p>${esc(s.bio)}</p>` : '') + (s.contact ? `<h2>Booking</h2><p>${esc(s.contact_name || '')} <a href="mailto:${esc(s.contact)}">${esc(s.contact)}</a></p>` : '') };
+  const html = `<div class="ssr wrap"><h1>${esc(s.artist)}</h1>${s.tagline ? `<p>${esc(s.tagline)}</p>` : ''}` + sectionsOf(s).map(k => parts[k] || '').join('') + '</div>';
+  return { ld: ldScript(ld), html };
+}
+
+async function shell(c) {
+  const s = await c.settings(), base = canonBase(c), path = c.url.pathname;
+  const onCanon = isCanon(c);
+  let title = s.tagline ? `${s.artist} — ${s.tagline}` : s.artist, desc = clip(s.bio, 160) || s.tagline, type = 'website';
+  let img = `${base}/og.png`, imgWH = [1200, 630], index = true, status = 200, extra = '';
+  const m = /^\/p\/([^/]+)\/?$/.exec(path);
+  let view = null;
+  if (m) {
+    const p = await c.first('SELECT * FROM playlists WHERE slug=?', decodeURIComponent(m[1]));
+    if (c.q.get('k')) {   // a link that lives on another playlist now (its track moved, or an old one-track page): send it there
+      const mv = await c.first('SELECT p.slug FROM shares s JOIN playlists p ON p.id = s.playlist_id WHERE s.token=?', c.q.get('k'));
+      if (mv && mv.slug !== decodeURIComponent(m[1])) return new Response(null, { status: 302, headers: { location: `/p/${mv.slug}${c.url.search}` } });
+    }
+    const teaser = p && p.visibility === 'teaser' && !c.q.get('k');   // with a share link it previews like a private release
+    if (p && (p.visibility === 'public' || teaser)) view = await crawlerView(c, s, base, p);
+    if (p && p.visibility !== 'private' && (p.visibility !== 'teaser' || teaser)) {
+      title = `${p.title} — ${p.artist || s.artist}`;
+      desc = p.visibility === 'fan' ? clip(p.blurb, 160) || `For superfans of ${s.artist}.` : teaser ? clip([p.soon, p.blurb].filter(Boolean).join(' — '), 160) || `New music from ${s.artist}, coming soon.`
+        : clip(p.notes, 160) || [p.kind === 'album' ? 'Album' : '', p.label, p.catno, p.date].filter(Boolean).join(' · ') || desc;
+      type = 'music.album';
+      if (p.cover) { img = `${base}/media/c/${p.cover}_s.jpg`; imgWH = [480, 480]; }   // the 480 px cover: WhatsApp drops images over ~600 KB
+      extra = `<meta property="music:musician" content="${base}/">` + (/^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? `<meta property="music:release_date" content="${p.date}">` : '');
+    }
+    else if (p && c.q.get('k')) {   // a private link: a friendly preview that gives nothing away without the link
+      const sh = await c.first('SELECT label FROM shares WHERE token=? AND playlist_id=? AND (expires IS NULL OR expires > ?)', c.q.get('k'), p.id, now());
+      if (sh) {
+        title = `Private listening — ${p.artist || s.artist}`;
+        desc = `${sh.label ? `Shared with ${sh.label}. ` : ''}A private link to unreleased music — please don't forward it.`;
+      }
+    }
+    if (!p) status = 404;
+    if (!p || !(p.visibility === 'public' || teaser)) index = false;
+  } else if (path === '/legal') title = `Impressum & privacy — ${s.artist}`;
+  else if (path === '/why' && s.why !== 'off') { title = `Why this page exists — ${s.artist}`; desc = `Everything ${s.artist} has released streams here, free and in full. Buy the download to own it. No platform in between.`; }
+  else if (path.startsWith('/admin') || path === '/signin' || path.startsWith('/order/')) index = false;
+  else if (path !== '/') { status = 404; index = false; }
+  else if (path === '/') view = await crawlerView(c, s, base, null);
+  const url = base + (m || path === '/legal' || path === '/why' ? path : '/');
+  const meta = (k, v, attr = 'property') => v ? `<meta ${attr}="${k}" content="${esc(v)}">` : '';
+  const head = [
+    meta('description', desc, 'name'),
+    index && onCanon ? `<link rel="canonical" href="${esc(url)}">` : '<meta name="robots" content="noindex">',
+    meta('og:site_name', s.artist), meta('og:type', type), meta('og:title', title), meta('og:description', desc), meta('og:url', url),
+    meta('og:image', img), imgWH ? meta('og:image:width', imgWH[0]) + meta('og:image:height', imgWH[1]) : '', meta('og:image:alt', img.endsWith('/og.png') ? `${s.artist} logo` : `Cover of ${title}`),
+    meta('twitter:card', img.endsWith('/og.png') ? 'summary_large_image' : 'summary', 'name'), extra, view ? view.ld : '',
+  ].join('');
+  // Cloudflare Web Analytics: cookie-free, no personal profiles; only when a token is set in Admin → Activity → Visitors
+  const beacon = /^[\w-]{10,64}$/.test(s.analytics_token || '') ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${s.analytics_token}"}'></script>` : '';
+  /* the look: its colours are in the page itself, after the stylesheet, so no visitor sees the standard colours first */
+  const look = lookOf(s), css = lookCss(look), [tl, td] = themeColors(look);
+  return new Response(TEMPLATE.replace("'#e9e8e0':'#121311'", `'${tl}':'${td}'`).replace('</head>', `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', head).replace('<main id="app"></main>', `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', `<title>${esc(title)}</title>`).replace('content="Mycel"', `content="${esc(s.artist)}"`).replace('</body>', beacon + '</body>'),
+    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
+}
+
+/* QR stickers point at /q (or /q/<batch>, e.g. /q/fest, for a separate count). A scan adds one to today's count
+   for that batch and forwards to the home page. Nothing about the person is stored: no IP, no cookie, no device.
+   Bots and link previews are forwarded without counting. */
+const BOTS = /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|telegram|slack|discord|curl|wget|python|headless/i;
+async function qrScan(c, tag) {
+  tag = String(tag || 'sticker').toLowerCase().slice(0, 30);
+  if (await c.on('qr') && !BOTS.test(c.req.headers.get('user-agent') || '')) c.ex.waitUntil(c.run(
+    'INSERT INTO scans(day, tag, n) VALUES(?,?,1) ON CONFLICT(day, tag) DO UPDATE SET n = n + 1', new Date().toISOString().slice(0, 10), tag).catch(() => {}));
+  return new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } });
+}
+/* Every play of a release for its stats panel: when, which track, who (a team member or a link holder by name,
+   everyone else as visitors), seconds heard, how far, finished. The page groups and charts these itself. */
+async function admPlays(c, slug) {
+  const p = await c.first('SELECT id FROM playlists WHERE slug=?', slug);
+  if (!p) throw new Err(404, 'Nothing here.');
+  const rows = await c.all(`SELECT l.created AS t, l.track_id AS k, CASE WHEN s.user_id IS NOT NULL AND s.user_id != '' THEN 'u:' || s.user_id ELSE l.share END AS w,
+    l.seconds AS sec, CASE WHEN l.dur > 0 THEN l.maxpos / l.dur ELSE 0 END AS r, l.done AS f
+    FROM listens l LEFT JOIN shares s ON s.token = l.share WHERE l.playlist_id=? ORDER BY l.created`, p.id);
+  const who = {};
+  for (const u of await c.all(`SELECT id, name, color FROM users WHERE 'u:' || id IN (SELECT DISTINCT CASE WHEN s.user_id IS NOT NULL AND s.user_id != '' THEN 'u:' || s.user_id ELSE l.share END
+    FROM listens l LEFT JOIN shares s ON s.token = l.share WHERE l.playlist_id=?)`, p.id)) who['u:' + u.id] = { name: u.name, color: u.color, team: 1 };
+  for (const s of await c.all('SELECT token, label FROM shares WHERE token IN (SELECT DISTINCT share FROM listens WHERE playlist_id=?)', p.id)) who[s.token] ||= { name: s.label || 'Untitled link' };
+  return json({ rows, who });
+}
+
+async function admScans(c) {
+  const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
+  const [total, days, tags] = await c.batch([c.st('SELECT COALESCE(SUM(n), 0) AS n FROM scans'),
+    c.st('SELECT day, SUM(n) AS n FROM scans WHERE day >= ? GROUP BY day ORDER BY day', since),
+    c.st('SELECT tag, SUM(n) AS n, MAX(day) AS last FROM scans GROUP BY tag ORDER BY n DESC')]);
+  return json({ total: total[0].n, since, days, tags });
+}
+
+/* Site numbers for dashboards: totals only, no emails, names or link holders. Sales count paid live orders that
+   aren't marked as your own test purchase; plays are the player's listen reports (your own listening isn't recorded);
+   scans are QR sticker scans (/q). Days run on Berlin time. */
+async function siteStats(c) {
+  const DAYS = 30, t = now(), since = t - DAYS * 86400;
+  const day = s => new Date(s * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+  const keys = Array.from({ length: DAYS }, (_, i) => day(t - (DAYS - 1 - i) * 86400));
+  const [orders, ls, lsAll, users, subs, rels, scanAll, scanDays, scanTags] = await c.batch([
+    c.st("SELECT kind, tier, cents, COALESCE(paid, created) AS at, title, country FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0"),
+    c.st(`SELECT l.created AS at, l.seconds, l.done, l.share, p.title AS rel, tr.title AS trk FROM listens l
+      LEFT JOIN playlists p ON p.id = l.playlist_id LEFT JOIN tracks tr ON tr.id = l.track_id WHERE l.created >= ?`, since),
+    c.st('SELECT COUNT(*) AS n FROM listens'),
+    c.st("SELECT role, fan_until, id IN (SELECT user_id FROM orders WHERE own=1 AND kind='pass' AND user_id IS NOT NULL) AS own_pass FROM users"),
+    c.st('SELECT status, COUNT(*) AS n FROM subscribers GROUP BY status'),
+    c.st("SELECT COUNT(*) AS n FROM playlists WHERE kind='release' AND visibility='public'"),
+    c.st('SELECT COALESCE(SUM(n), 0) AS n FROM scans'),
+    c.st('SELECT day, SUM(n) AS n FROM scans WHERE day >= ? GROUP BY day', keys[0]),
+    c.st('SELECT tag, SUM(n) AS n FROM scans GROUP BY tag ORDER BY n DESC')]);
+  const eur = cents => { const v = cents / 100; return (Number.isInteger(v) ? String(v) : v.toFixed(2)) + ' €'; };
+  const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const sum = (list, kinds) => list.filter(o => !kinds || kinds.includes(o.kind)).reduce((a, o) => a + (o.cents || 0), 0);
+  const music = ['release', 'track'], recent = orders.filter(o => o.at >= since), sold = orders.filter(o => music.includes(o.kind));
+  const count = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, n]) => ({ label, n })); };
+  const perDay = (list, val) => { const m = Object.fromEntries(keys.map(k => [k, 0])); for (const x of list) { const k = day(x.at); if (k in m) m[k] += val(x); } return keys.map(d => ({ d, n: Math.round(m[d] * 100) / 100 })); };
+  const fans = users.filter(u => (u.fan_until || 0) > t && !u.own_pass).length, team = users.filter(u => u.role !== 'superfan').length;
+  const sub = Object.fromEntries(subs.map(s => [s.status, s.n])), scans30 = scanDays.reduce((a, x) => a + x.n, 0);
+  const scanMap = Object.fromEntries(scanDays.map(x => [x.day, x.n]));
+  const me = (await c.settings()).artist, clean = s => String(s || '?').replace(me + ' – ', '');
+  return {
+    updatedAt: new Date().toISOString(),
+    source: new URL(canonBase(c)).host + ' · live sales without your test purchases · your own listening is not recorded',
+    kpis: [
+      { k: 'Revenue', v: eur(sum(orders)), sub: many(orders.length, 'live order') + ', all time' },
+      { k: `Revenue · ${DAYS} d`, v: eur(sum(recent)), sub: many(recent.length, 'order') },
+      { k: 'Music sales', v: eur(sum(orders, music)), sub: many(sold.length, 'order') },
+      { k: 'Passes · tips', v: `${eur(sum(orders, ['pass']))} · ${eur(sum(orders, ['tip']))}`, sub: `${fans} active superfan${fans === 1 ? '' : 's'}` },
+      { k: `Plays · ${DAYS} d`, v: String(ls.length), sub: `${ls.filter(x => x.done).length} finished · ${ls.filter(x => x.share).length} via private links` },
+      { k: `Heard · ${DAYS} d`, v: (ls.reduce((a, x) => a + (x.seconds || 0), 0) / 3600).toFixed(1) + ' h', sub: many(lsAll[0].n, 'play') + ' all time' },
+      { k: 'QR scans', v: String(scanAll[0].n), sub: `${scans30} in ${DAYS} d · stickers → /q` },
+      { k: 'Mailing list', v: String(sub.confirmed || 0), sub: `confirmed · ${sub.pending || 0} pending · ${team} team, ${rels[0].n} public releases` },
+    ],
+    charts: [
+      { title: `Plays per day · ${DAYS} d`, unit: 'plays', days: perDay(ls, () => 1) },
+      { title: `Sales per day · ${DAYS} d`, unit: '€', days: perDay(recent, o => (o.cents || 0) / 100) },
+      { title: `QR scans per day · ${DAYS} d`, unit: 'scans', days: keys.map(d => ({ d, n: scanMap[d] || 0 })) },
+    ],
+    tops: [
+      { title: `Most played releases · ${DAYS} d`, rows: count(ls, x => x.rel || 'Other') },
+      { title: `Most played tracks · ${DAYS} d`, rows: count(ls, x => x.trk || '?') },
+      { title: 'Best sellers · all time', rows: count(sold, o => clean(o.title)) },
+      { title: 'Buyers by country', rows: count(orders, o => o.country || '?') },
+      { title: 'QR scans by sticker batch', rows: scanTags.slice(0, 6).map(x => ({ label: x.tag === 'sticker' ? 'sticker (first batch)' : x.tag, n: x.n })) },
+    ],
+  };
+}
+
+/* A small MCP server (Streamable HTTP, stateless, JSON answers) so a connected dashboard can read siteStats:
+   add https://<your site>/mcp/<key> as a custom connector. GET /api/admin/statslink (admin) gives the address.
+   The key is derived from SECRET, so changing SECRET changes the address. */
+const statsKey = env => sign(env, 'mcp-stats');
+async function mcpStats(c, key) {
+  if (!await same(key, await statsKey(c.env))) throw new Err(404, 'not found');
+  if (c.req.method !== 'POST') return new Response('Use POST (MCP Streamable HTTP).', { status: 405, headers: { allow: 'POST' } });
+  let body; try { body = await c.req.json(); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
+  const tools = [{ name: 'site_stats', title: `${c.artist} site stats`,
+    description: `Totals for ${new URL(canonBase(c)).host}: sales and revenue (live, without test purchases), plays and hours heard, QR sticker scans, mailing list, superfans and catalogue, with 30-day charts and top lists. No personal data.`,
+    inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true, openWorldHint: false } }];
+  const answer = async m => {
+    if (m.method === 'initialize') return { protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mycel-site', version: '1.0.0' } };
+    if (m.method === 'ping') return {};
+    if (m.method === 'tools/list') return { tools };
+    if (m.method === 'tools/call') {
+      if (m.params?.name !== 'site_stats') throw Object.assign(new Error('Unknown tool'), { rpc: -32602 });
+      const s = await siteStats(c);
+      return { content: [{ type: 'text', text: JSON.stringify(s) }], structuredContent: s };
+    }
+    throw Object.assign(new Error('Method not found'), { rpc: -32601 });
+  };
+  const one = async m => {
+    if (!m || m.id === undefined || m.id === null) return null;   // notifications get no answer
+    try { return { jsonrpc: '2.0', id: m.id, result: await answer(m) }; }
+    catch (e) { if (!e.rpc) console.error(e); return { jsonrpc: '2.0', id: m.id, error: { code: e.rpc || -32603, message: e.rpc ? e.message : 'Internal error' } }; }
+  };
+  const out = Array.isArray(body) ? (await Promise.all(body.map(one))).filter(Boolean) : await one(body);
+  if (!out || (Array.isArray(out) && !out.length)) return new Response(null, { status: 202 });
+  return json(out);
+}
+
+/* robots.txt and sitemap.xml: only the canonical address is open to crawlers */
+async function robots(c) {
+  const base = canonBase(c);
+  const body = !isCanon(c) ? 'User-agent: *\nDisallow: /\n'
+    : `User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /dl/\nDisallow: /media/s/\n\nSitemap: ${base}/sitemap.xml\n`;
+  return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+}
+/* "I am a Mycel site": the one answer any other page may read (it allows every origin). Mycel's setup guide asks it from
+   the artist's own browser, to see that the new address answers, so the address never passes through Mycel. It says only
+   what the home page already shows: that this is a Mycel site, and its name. No cookies are read, nothing is counted. */
+async function mycelHello(c) {
+  const s = await c.settings();
+  return json({ mycel: 1, name: s.artist || DEFAULTS.artist }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' });
+}
+async function sitemap(c) {
+  const base = canonBase(c);
+  const rows = await c.all("SELECT slug, updated, created FROM playlists WHERE visibility IN ('public', 'teaser') ORDER BY date DESC");
+  const day = t => t ? new Date(t * 1000).toISOString().slice(0, 10) : '';
+  const newest = Math.max(0, ...rows.map(r => r.updated || r.created || 0));
+  const u = (loc, mod) => `<url><loc>${esc(loc)}</loc>${mod ? `<lastmod>${mod}</lastmod>` : ''}</url>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    [u(base + '/', day(newest)), ...rows.map(r => u(`${base}/p/${encodeURIComponent(r.slug)}`, day(r.updated || r.created)))].join('\n') + '\n</urlset>\n';
+  return new Response(xml, { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+}
+
+/* ---------------------------------------------------------------- the artist's brand files
+   Icons, the link-preview image and QR sticker files come from R2 (brand/<name>), put there by
+   `tools/mycel.py brand`; until then the neutral ones in public/ are served. The app manifest is made from settings. */
+const BRAND_FILES = /^\/(back\.jpg|favicon\.(svg|ico)|apple-touch-icon\.png|icon-(192|512|maskable-512)\.png|og\.png|manifest\.webmanifest|qr\/[\w.-]+\.(svg|pdf|png))$/;
+async function brandFile(c, path) {
+  const name = path.slice(1);
+  if (name === 'manifest.webmanifest') {
+    const s = await c.settings(), short = s.artist.length > 12 ? s.artist.split(/\s+/)[0].slice(0, 12) : s.artist, dark = themeColors(lookOf(s))[1];
+    return new Response(JSON.stringify({ name: s.artist, short_name: short, description: s.tagline || undefined, start_url: '/', scope: '/', display: 'standalone',
+      background_color: dark, theme_color: dark, icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+        { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] }, null, 1),
+      { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' } });
+  }
+  /* sent like the covers, with their size and in parts if asked: apps that show link previews may look at the size first */
+  if (c.env.BUCKET) try { return await serveObject(c, 'brand/' + name, { cache: 'public, max-age=3600' }); } catch (e) { if (e.code !== 404) throw e; }
+  if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req);
+  throw new Err(404, 'not found');
+}
+/* a session still under the site's old cookie name (LEGACY_COOKIE) moves to the new one on its next request */
+function renameCookie(c, res) {
+  const old = c.env.LEGACY_COOKIE, tok = old && !c.cookie(COOKIE) && c.cookie(old);
+  if (!tok || !(res instanceof Response) || res.headers.has('set-cookie')) return res;
+  const r = new Response(res.body, res);
+  r.headers.append('set-cookie', sessCookie(c, tok));
+  r.headers.append('set-cookie', `${old}=; Path=/; Max-Age=0`);
+  return r;
+}
+
+/* ---------------------------------------------------------------- routing */
+const R = (method, pattern, fn, admin = false) => [method, new RegExp('^' + pattern + '$'), fn, admin];
+const ROUTES = [
+  R('GET', '/robots\\.txt', robots),
+  R('GET', '/\\.well-known/mycel', mycelHello),
+  R('GET', '/sitemap\\.xml', sitemap),
+  R('GET', '/[qQ](?:/([\\w-]{1,30}))?/?', qrScan),
+  R('GET', '/api/admin/scans', async c => { const r = await admScans(c), d = await r.json();
+    const ls = c.env.BUCKET ? await c.env.BUCKET.list({ prefix: 'brand/qr/' }) : { objects: [] };
+    return json({ ...d, files: ls.objects.map(o => o.key.slice('brand/qr/'.length)).filter(Boolean) }); }, true),
+  R('GET', '/api/admin/stats', async c => json(await siteStats(c)), true),
+  R('GET', '/api/admin/statslink', async c => json({ url: `${c.url.origin}/mcp/${await statsKey(c.env)}` }), true),
+  R('GET', '/api/admin/plays/([^/]+)', (c, s) => admPlays(c, decodeURIComponent(s)), true),
+  R('GET', '/api/site', apiSite),
+  R('GET', '/api/p/([^/]+)', (c, s) => apiPlaylist(c, decodeURIComponent(s))),
+  R('POST', '/api/feedback', apiFeedback),
+  R('POST', '/api/listen', apiListen),
+  R('POST', '/api/vote', apiVote),
+  R('GET', '/api/thread/([^/]+)', (c, s) => apiThread(c, decodeURIComponent(s))),
+  R('POST', '/api/msg/(\\d+)', (c, id) => apiMsg(c, id, false)),
+  R('DELETE', '/api/msg/(\\d+)', (c, id) => apiMsg(c, id, true)),
+  R('POST', '/api/request', apiRequest),
+  R('POST', '/api/claim', apiClaim),
+  R('POST', '/api/subscribe', apiSubscribe),
+  R('POST', '/api/apply', apiApply),
+  R('POST', '/api/mycel', apiMycel),
+  R('GET', '/api/(confirm|unsubscribe)', apiConfirm),
+  R('GET', '/api/admin/subscribers', async c => json(await c.all("SELECT email, status, source, created, confirmed, token FROM subscribers ORDER BY created DESC")), true),
+  R('DELETE', '/api/admin/subscriber', async c => { await c.run('DELETE FROM subscribers WHERE email=?', c.q.get('email') || ''); return json({ ok: true }); }, true),
+  R('GET', '/api/admin/subscribers\\.csv', async c => {
+    const rows = await c.all("SELECT email, confirmed, token FROM subscribers WHERE status='confirmed' ORDER BY confirmed");
+    const csv = ['email,confirmed,unsubscribe_link', ...rows.map(r => `${r.email},${new Date(r.confirmed * 1000).toISOString().slice(0, 10)},${c.url.origin}/api/unsubscribe?t=${r.token}`)].join('\r\n');
+    return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="${fileSlug(c)}-mailing-list.csv"' } });
+  }, true),
+  R('POST', '/api/play/([\\w-]+)', async (c, id) => { c.ex.waitUntil(c.run('UPDATE tracks SET plays=plays+1 WHERE id=?', id)); return json({ ok: true }); }),
+  R('GET', '/media/s/([\\w-]+)', async (c, id) => { if (!await canStream(c, id)) throw new Err(404, 'not found'); return serveObject(c, `audio/${id}.mp3`, { type: 'audio/mpeg' }); }),
+  R('GET', '/media/sup/([\\w-]+)\\.jpg', (c, n) => serveObject(c, `supporters/${n}.jpg`, { cache: 'public, max-age=31536000, immutable', type: 'image/jpeg' })),
+  R('GET', '/api/search', apiSearch),
+  R('GET', '/api/supporters/([^/]+)', (c, s) => apiSupporters(c, decodeURIComponent(s))),
+  R('POST', '/api/supporters/([^/]+)', (c, s) => apiSupporterSet(c, decodeURIComponent(s))),
+  R('POST', '/api/admin/supporter/([^/]+)', (c, s) => admSupporter(c, decodeURIComponent(s)), true),
+  R('GET', '/media/c/([\\w-]+)\\.jpg', (c, n) => serveObject(c, `covers/${n}.jpg`, { cache: 'public, max-age=31536000, immutable', type: 'image/jpeg' })),
+  R('GET', '/dl/zip', dlZip),
+  R('GET', '/dl/order/([\\w-]+)/zip', dlOrderZip),
+  R('GET', '/dl/order/([\\w-]+)/t/([\\w-]+)', dlOrderTrack),
+  R('POST', '/api/shop/order', shopOrder),
+  R('POST', '/api/shop/tip', shopTip),
+  R('POST', '/api/shop/pass', shopPass),
+  R('POST', '/api/fan/email', apiFanEmail),
+  R('POST', '/api/fan/name', apiFanName),
+  R('GET', '/api/fanchat/([^/]+)', (c, s) => apiFanChat(c, decodeURIComponent(s))),
+  R('POST', '/api/fanchat', apiFanPost),
+  R('POST', '/api/fanchat/(\\d+)', (c, id) => apiFanMsg(c, id, false)),
+  R('DELETE', '/api/fanchat/(\\d+)', (c, id) => apiFanMsg(c, id, true)),
+  R('GET', '/api/fan/devices', apiFanDevices),
+  R('POST', '/api/fan/devices', apiFanDevices),
+  R('POST', '/api/admin/fan/([\\w-]+)', admFan, true),
+  R('GET', '/shop/return', shopReturn),
+  R('GET', '/api/order/([\\w-]+)', apiOrder),
+  R('GET', '/api/admin/shop', admShop, true),
+  R('POST', '/api/admin/shop/item', admShopItem, true),
+  R('POST', '/api/admin/shop/test', admShopTest, true),
+  R('GET', '/api/admin/shop/check', admShopCheck, true),
+  R('POST', '/api/admin/order/(\\d+)', admOrder, true),
+  R('POST', '/api/tool/retag', toolRetag, true),
+  R('GET', '/dl/([\\w-]+)', dlTrack),
+  R('POST', '/api/login', apiLogin),
+  R('POST', '/api/logout', apiLogout),
+  R('POST', '/api/signin/request', apiSigninRequest),
+  R('GET', '/api/signin/peek', apiSigninPeek),
+  R('POST', '/api/signin', apiSignin),
+  R('GET', '/api/team/home', apiTeamHome),
+  R('GET', '/api/team/sent', apiSentArchive),
+  R('POST', '/api/team/sent/(\\d+)', apiSentEdit),
+  R('POST', '/api/team/share', admShare),
+  R('POST', '/api/team/track-share', trackShare),
+  R('POST', '/api/admin/send', admSend, true),
+  R('GET', '/api/team/library', teamLibrary),
+  R('GET', '/api/team/people', teamPeople),
+  R('GET', '/api/radio', apiRadio),
+  R('GET', '/api/team/mine', teamMine),
+  R('POST', '/api/team/playlist', teamPlaylistNew),
+  R('POST', '/api/team/playlist/([\\w-]+)', teamPlaylistEdit),
+  R('DELETE', '/api/team/playlist/([\\w-]+)', teamPlaylistDel),
+  R('POST', '/api/team/share/([\\w-]+)', admShareEdit),
+  R('DELETE', '/api/team/share/([\\w-]+)', admShareDel),
+  R('GET', '/api/admin/team', admTeam, true),
+  R('GET', '/api/admin/removed', async c => json(await c.all('SELECT * FROM removed ORDER BY removed DESC')), true),
+  R('DELETE', '/api/admin/removed/(\\d+)', async (c, id) => { await c.run('DELETE FROM removed WHERE id=?', +id); return json({ ok: true }); }, true),
+  R('POST', '/api/admin/role', admRoleSave, true),
+  R('POST', '/api/admin/role-releases', admRoleReleases, true),
+  R('DELETE', '/api/admin/role/([^/]+)', (c, n) => admRoleDel(c, n), true),
+  R('POST', '/api/admin/team', admTeamAdd, true),
+  R('POST', '/api/admin/team/([\\w-]+)/invite', (c, id) => admTeamInvite(c, id), true),
+  R('POST', '/api/admin/team/([\\w-]+)', admTeamEdit, true),
+  R('DELETE', '/api/admin/team/([\\w-]+)', admTeamDel, true),
+  R('GET', '/api/admin/all', admAll, true),
+  // everything the site knows except logins and the bot throttle: the laptop saves it weekly (mycel.py backup)
+  R('GET', '/api/admin/backup', async c => {
+    const names = ['settings', 'playlists', 'tracks', 'playlist_tracks', 'shares', 'feedback', 'votes', 'listens', 'contacts', 'subscribers', 'shows', 'merch', 'media', 'downloads', 'users', 'user_access', 'removed', 'roles', 'orders', 'supporters'];
+    const rows = await c.batch(names.map(n => c.st(`SELECT * FROM ${n}`)));
+    return json({ site: c.url.origin, saved: new Date().toISOString(), tables: Object.fromEntries(names.map((n, i) => [n, rows[i]])) });
+  }, true),
+  R('POST', '/api/admin/playlist', admPlaylistNew, true),
+  R('POST', '/api/admin/playlist/([\\w-]+)/duplicate', admPlaylistDup, true),
+  R('POST', '/api/admin/playlist/([\\w-]+)', admPlaylist, true),
+  R('DELETE', '/api/admin/playlist/([\\w-]+)', admPlaylistDel, true),
+  R('POST', '/api/admin/track/([\\w-]+)', admTrack, true),
+  R('DELETE', '/api/admin/track/([\\w-]+)', admTrackDel, true),
+  R('PUT', '/api/admin/img/([\\w-]+(?:_s)?\\.jpg)', admImg, true),
+  R('POST', '/api/admin/cover', admCover, true),
+  R('POST', '/api/admin/contacts', admContacts, true),
+  R('POST', '/api/admin/contact', admContact, true),
+  R('DELETE', '/api/admin/contact', async c => { await c.run('DELETE FROM contacts WHERE email=?', c.q.get('email') || ''); return json({ ok: true }); }, true),
+  R('POST', '/api/admin/(show|merch)', admRow, true),
+  R('DELETE', '/api/admin/(show|merch|feedback)/(\\d+)', async (c, t, id) => { await c.run(`DELETE FROM ${{ show: 'shows', merch: 'merch', feedback: 'feedback' }[t]} WHERE id=?`, +id); return json({ ok: true }); }, true),
+  R('POST', '/api/admin/media', admMedia, true),
+  R('DELETE', '/api/admin/media/(\\d+)', async (c, id) => { await c.run('DELETE FROM media WHERE id=?', +id); return json({ ok: true }); }, true),
+  R('POST', '/api/admin/settings', admSettings, true),
+  // the laptop tool's key: shown to, and made new by, the owner's own browser only (a key can't read or replace itself)
+  R('GET', '/api/admin/synckey', fromBrowser(async c => json(c.env.ADMIN_TOKEN ? { cloudflare: true } : { key: await syncKey(c.env) })), true),
+  R('POST', '/api/admin/synckey', fromBrowser(async c => {
+    if (c.env.ADMIN_TOKEN) throw new Err(400, 'This site’s sync key is kept in Cloudflare (ADMIN_TOKEN). Change it there.');
+    const key = newKey();
+    await c.run("INSERT INTO site_keys(k, v, created) VALUES('sync', ?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, created=excluded.created", key, now());
+    return json({ key });
+  }), true),
+  R('PUT', '/api/admin/look/back', admLookBack, true),
+  R('POST', '/api/admin/share', admShare, true),
+  R('POST', '/api/admin/share/([\\w-]+)', admShareEdit, true),
+  R('DELETE', '/api/admin/share/([\\w-]+)', admShareDel, true),
+  R('GET', '/api/admin/(contacts|feedback)\\.csv', admCsv, true),
+  R('GET', '/api/tool/known', toolKnown, true),
+  R('PUT', '/api/tool/put', toolPut, true),
+  R('POST', '/api/tool/mpu/(create|complete|abort)', toolMpu, true),
+  R('PUT', '/api/tool/mpu/(part)', toolMpu, true),
+  R('POST', '/api/tool/track', toolTrack, true),
+  R('GET', '/api/admin/upload/known', fromBrowser(toolKnown), true),
+  R('PUT', '/api/admin/upload/put', fromBrowser(upPut), true),
+  R('POST', '/api/admin/upload/mpu/(create|complete|abort)', fromBrowser(upMpu), true),
+  R('PUT', '/api/admin/upload/mpu/(part)', fromBrowser(upMpu), true),
+  R('POST', '/api/admin/upload/track', fromBrowser(upTrack), true),
+];
+
+export default {
+  async fetch(req, env, ex) {
+    const c = new Ctx(req, env, ex);
+    try {
+      await init(env);
+      const method = req.method === 'HEAD' ? 'GET' : req.method;
+      const path = c.url.pathname;
+      const tool = path.startsWith('/api/tool/');
+      const mcp = /^\/mcp\/([0-9a-f]{40})$/.exec(path);   // the stats connector: its own key, no browser involved
+      if (mcp) return await mcpStats(c, mcp[1]);
+      // simple CSRF guard: the site's own scripts always send this header; the sync tool uses its bearer token instead
+      if (method !== 'GET' && req.headers.get('x-site') !== '1' && !tool) throw new Err(403, 'forbidden');
+      const s = await c.settings();
+      if (!s.site_url && !env.SITE_URL && method === 'GET' && ownAddress(c.url.hostname)) {   // the first visit through the site's own domain
+        s.site_url = 'https://' + c.url.host;
+        await c.run("INSERT INTO settings(k, v) VALUES('site_url', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE settings.v=''", s.site_url);
+      }
+      for (const [m, d] of Object.entries(MODULES)) if (s['mod_' + m] === 'off' && d.paths.test(path)) throw new Err(404, `${d.label} is switched off on this site.`);
+      if (BRAND_FILES.test(path)) return await brandFile(c, path);
+      for (const [m, rx, fn, admin] of ROUTES) {
+        const mo = m === method && rx.exec(path);
+        if (!mo) continue;
+        if (admin && !await c.admin()) throw new Err(401, 'Please log in.');
+        if (tool && !(req.headers.get('authorization') || '').startsWith('Bearer ')) throw new Err(401, 'Token required.');
+        return renameCookie(c, await fn(c, ...mo.slice(1)));
+      }
+      if (method === 'GET' && !/^\/(api|media|dl|static)\//.test(path)) return renameCookie(c, await shell(c));
+      throw new Err(404, 'not found');
+    } catch (e) {
+      if (e instanceof Err) return json({ error: e.message }, e.code);
+      console.error(e && e.stack || e);
+      return json({ error: 'server error' }, 500);
+    }
+  },
+};

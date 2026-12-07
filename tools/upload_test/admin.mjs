@@ -1,0 +1,338 @@
+/* The admin pages after the polish round, on an empty local site, in WebKit and Chromium (and Firefox if named).
+     PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/admin.mjs [engine]
+   Checks: Add music from the editor of an existing release (its tracks stay first, its settings and cover stay, closing
+   never deletes it, dropping files there works), Merch (picture with preview, add, edit, home page), Live (the site's own
+   date field, edit), the set-up lists in Payments, Email & alerts and Newsletter (drawn icons, no typed ✓ ✗ +), the empty
+   Sales chart and QR chart, Team roles on a phone, and every admin page at 390 px and on a laptop, light and dark: no stray
+   false/null/undefined/NaN, nothing wider than the screen. The sidebar: every page is in it with a drawing, the search,
+   the list on a phone, the addresses of the old tabs, a page that goes away with its feature, and every section the
+   tabs had is still on some page. SHOTS=<folder> keeps screenshots. Downloads nothing. */
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startSite } from './site.mjs';
+import { tone } from './files.mjs';
+
+const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
+const only = process.argv[2], engines = only ? [only] : ['webkit', 'chromium'];
+const dir = mkdtempSync(join(tmpdir(), 'mycel-admin-')), shots = process.env.SHOTS && resolve(process.env.SHOTS);
+if (shots) mkdirSync(shots, { recursive: true });
+let bad = 0, count = 0;
+const check = (ok, name, note = '') => { count++; if (!ok) bad++; console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${note ? `  (${note})` : ''}`); return !!ok; };
+let site;
+/* only ever the test's own folder: --local and --persist-to */
+const sql = q => { const r = spawnSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', site.state, '-c', 'wrangler.example.jsonc', '--command', q], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' }); if (r.status) throw new Error(r.stdout + r.stderr); };
+const ff = (...args) => { const r = spawnSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', ...args]); if (r.status) throw new Error(String(r.stderr)); };
+
+let n = 0;
+const fresh = (name, sec = 4) => tone(join(dir, `${++n} ${name}.wav`), sec + n / 100, 44100, 'pcm_s16le');   // a new file each time: the site knows a file it has seen
+const pic = join(dir, 'shirt.png'); ff('-f', 'lavfi', '-i', 'color=c=0xc0502a:s=300x200', '-frames:v', '1', pic);
+const TABS = ['overview', 'releases', 'mixes', 'live', 'merch', 'deleted', 'profile', 'look', 'sections', 'legal', 'newsletter', 'superfans', 'promo', 'team', 'shop', 'pass', 'donations', 'sales',
+  'feedback', 'downloads', 'visitors', 'qr', 'features', 'address', 'email', 'payments', 'bot', 'storage', 'password'];
+/* the tabs there were before, and the page each address leads to now */
+const OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', team: 'team', feedback: 'feedback', live: 'live', merch: 'merch', shop: 'shop', removed: 'deleted', settings: 'profile' };
+/* every section the tabs had (the map in the design note), by the title it has now, and the page it must be on */
+const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], mixes: ['Add a mix, video or article', 'Mixes & live', 'Press'], promo: ['Add to promo pool', 'Contacts'],
+  newsletter: ['Subscribers'], team: ['Team', 'Roles'], feedback: ['Feedback'], downloads: ['Recent downloads'], live: ['Add a date', 'Dates'], merch: ['Add an item', 'Items'],
+  shop: ['Shop', 'Prices'], payments: ['Payments'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
+  profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
+  visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s address'], password: ['Admin password', 'Sync key', 'Log out'] };
+/* every field Settings → Site had, and the page it is on now */
+const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials'], sections: ['why', 'mycel_invite'], bot: ['turnstile_site_key'],
+  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_track_price', 'shop_tax_note', 'tip_after'],
+  address: ['site_url'], payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
+const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
+
+site = await startSite(dir);
+const get = path => site.api('GET', path);
+try {
+  for (const engine of engines) {
+    const browser = await pw[engine].launch(engine === 'chromium' ? { channel: 'chromium' } : {});
+    const open = async (sz = 'laptop', theme = 'light', path = '/admin') => {
+      const ctx = await browser.newContext({ viewport: sizes[sz], deviceScaleFactor: 2, hasTouch: sz === 'phone' });
+      await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+      await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
+      const page = await ctx.newPage(), errs = [];
+      page.on('pageerror', e => errs.push(String(e))); page.on('console', m => m.type() === 'error' && errs.push(m.text()));
+      await page.goto(site.front + path); await page.waitForTimeout(900);
+      return { ctx, page, errs };
+    };
+    const shot = async (page, name, full = true) => { if (shots) await page.screenshot({ path: join(shots, `${engine}-${name}.png`), fullPage: full }); };
+    const scan = page => page.evaluate(() => {
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), hits = [];
+      for (let x; (x = w.nextNode());) if (/^(false|null|undefined|NaN)$|\bNaN\b|undefined|[✓✗✔✘]|^\+\s?\S/.test(x.data.trim()) && !x.parentElement.closest('script, code')) hits.push(x.data.trim().slice(0, 40));
+      return { hits, wide: document.documentElement.scrollWidth > innerWidth + 1 };
+    });
+    const drop = (page, paths) => page.evaluate(files => {
+      const dt = new DataTransfer();
+      for (const f of files) dt.items.add(new File([Uint8Array.from(atob(f.b64), c => c.charCodeAt(0))], f.name, { type: 'audio/wav' }));
+      const fire = t => document.body.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true }));
+      fire('dragenter'); const shown = !!document.querySelector('.up-drop'); fire('dragover'); fire('drop'); return shown;
+    }, paths.map(p => ({ name: p.split('/').pop(), b64: readFileSync(p).toString('base64') })));
+    const choose = async (page, click, files) => { const [fc] = await Promise.all([page.waitForEvent('filechooser'), click()]); await fc.setFiles(files); };
+    const finished = page => page.waitForFunction(() => UP && UP.finished, null, { timeout: 90000 }).then(() => page.evaluate(() => UP.saves))
+      .catch(async e => { console.log('  stuck:', JSON.stringify(await page.evaluate(() => UP && { adding: UP.adding, files: UP.files.map(f => [f.state, f.error, f.c]), step: UP.step }))); throw e; });
+    const closeUp = async page => { await page.locator('.up-pop .ic[aria-label="Close"]').click(); await page.waitForFunction(() => !UP); await page.waitForTimeout(900); };
+
+    /* ---------- every tab, both sizes, both themes: before anything is added */
+    console.log(`\n${engine}: every admin page, empty site`);
+    for (const sz of ['phone', 'laptop']) for (const theme of ['light', 'dark']) {
+      const { ctx, page, errs } = await open(sz, theme);
+      const found = [], lost = [];
+      for (const t of TABS) { await page.goto(site.front + '/admin/' + t); await page.waitForTimeout(700); const r = await scan(page); if (r.hits.length || r.wide) found.push(`${t}: ${[...r.hits, r.wide && 'too wide'].filter(Boolean).join(' | ')}`); if (theme === 'light' || ['overview', 'shop', 'profile'].includes(t)) await shot(page, `${sz}-${theme}-${t}`);
+        if (sz === 'laptop' && theme === 'light') {   // once per engine: nothing the tabs had is lost
+          const has = await page.evaluate(() => ({ at: location.pathname, secs: [...document.querySelectorAll('.adm-pg .sec-top h2, .adm-pg .sec-add h3')].map(x => x.textContent), sets: [...document.querySelectorAll('.adm-pg [data-set]')].map(x => x.dataset.set),
+            head: document.querySelector('.adm-head h1')?.textContent, art: !!document.querySelector('.adm-head > .adm-ic svg'), seen: document.querySelector('.adm-seen')?.textContent, on: document.querySelector('.adm-item.on')?.getAttribute('href') }));
+          const miss = [...(SECTIONS[t] || []).filter(x => !has.secs.includes(x)), ...(FIELDS[t] || []).filter(x => !has.sets.includes(x))];
+          if (miss.length || has.at !== '/admin/' + t || has.on !== '/admin/' + t || (t !== 'overview' && !(has.head && has.art && /^Seen by: /.test(has.seen)))) lost.push(`${t}: ${miss.join(', ') || JSON.stringify(has)}`);
+        } }
+      check(!found.length, `${sz} ${theme}: no stray text, no typed ✓ ✗ +, nothing wider than the screen`, found.join('; '));
+      if (sz === 'laptop' && theme === 'light') check(!lost.length, 'every section and field the old tabs had is on its new page, each page with its name, drawing and who sees it', lost.join('; '));
+      check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, `${sz} ${theme}: no errors in the page`, errs.slice(0, 2).join(' | '));
+      if (sz === 'laptop') {   // the table: it fits its panel, the names are whole, the tick columns are equally wide, headers break instead of running off
+        await page.goto(site.front + '/admin/team'); await page.waitForTimeout(700);
+        const tb = await page.evaluate(() => { const t = document.querySelector('.roles-t'), box = t.parentElement.getBoundingClientRect(), tr = t.querySelector('tr'), w = e => Math.round(e.getBoundingClientRect().width);
+          const cells = [...t.querySelectorAll('th, td')];
+          return { table: getComputedStyle(tr).display !== 'none', fits: t.getBoundingClientRect().right <= box.right + 1 && t.getBoundingClientRect().left >= box.left - 1 && t.parentElement.scrollWidth <= t.parentElement.clientWidth + 1,
+            ticks: [...new Set([...tr.children].slice(1, 9).map(w))], cut: cells.filter(c => c.scrollWidth > c.clientWidth + 1 || [...c.children].some(k => k.getBoundingClientRect().left < c.getBoundingClientRect().left - 1 || k.getBoundingClientRect().right > c.getBoundingClientRect().right + 1)).length,
+            names: [...t.querySelectorAll('.role-tog b')].every(b => b.getBoundingClientRect().left >= box.left - 1 && b.getBoundingClientRect().width > 10), lines: Math.round(tr.getBoundingClientRect().height),
+            mid: [...t.querySelectorAll('tr')].slice(1).every(r => [...r.querySelectorAll('input[data-r]')].every((i, n) => Math.abs((i.getBoundingClientRect().left + i.getBoundingClientRect().right) / 2 - (tr.children[n + 1].getBoundingClientRect().left + tr.children[n + 1].getBoundingClientRect().right) / 2) < 1.5)) }; });
+        check(tb.table && tb.fits && tb.ticks.length === 1 && !tb.cut && tb.names && tb.lines > 30 && tb.mid, `${sz} ${theme}: Team roles are a table that fits its panel: whole names, tick columns of one width with each tick under its heading, headings on more than one line`, JSON.stringify(tb));
+      }
+      if (sz === 'phone') {
+        await page.goto(site.front + '/admin/team'); await page.waitForTimeout(700);
+        const roles = await page.evaluate(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));   // each tick saves by itself: give it time, or two saves cross
+          const t = document.querySelector('.roles-t'), row = t?.querySelectorAll('tr')[1], td = row?.querySelector('td[data-l]'), tog = row?.querySelector('.role-tog');
+          if (!tog) return null;
+          const shut = { ticks: getComputedStyle(td).display, sum: tog.querySelector('.role-sum').textContent, h: Math.round(row.getBoundingClientRect().height), chev: !!tog.querySelector('.role-chev svg'), exp: tog.getAttribute('aria-expanded') };
+          tog.click(); await wait(400);
+          const r = { shut, fits: t.getBoundingClientRect().right <= innerWidth, label: getComputedStyle(td, '::before').content, head: getComputedStyle(t.querySelector('tr')).display, ticks: getComputedStyle(td).display, exp: tog.getAttribute('aria-expanded'), h: Math.round(row.getBoundingClientRect().height), turn: getComputedStyle(tog.querySelector('.role-chev')).transform };
+          row.querySelector('input[data-r]').click(); await wait(700); r.sum = tog.querySelector('.role-sum').textContent; row.querySelector('input[data-r]').click(); await wait(700); tog.click(); r.again = getComputedStyle(td).display; return r; });
+        check(roles && roles.fits && /Open & stream/.test(roles.label) && roles.head === 'none' && roles.ticks === 'flex', `${sz} ${theme}: Team roles are cards, each tick named, nothing off screen`, JSON.stringify(roles));
+        check(roles && roles.shut.ticks === 'none' && roles.shut.exp === 'false' && roles.shut.chev && /^6 of 8 allowed$/.test(roles.shut.sum) && roles.shut.h < 80 && roles.exp === 'true' && roles.turn !== 'none' && roles.h > 300 && roles.sum === '5 of 8 allowed' && roles.again === 'none',
+          `${sz} ${theme}: a role is folded at first (name, people, how much it may do), opens on a tap, counts its ticks, and folds again`, JSON.stringify(roles));
+      }
+      await ctx.close();
+    }
+
+
+    /* ---------- the sidebar: every page, the search, the old addresses, a page that goes with its feature */
+    {
+      console.log(`\n${engine}: the sidebar`);
+      const { ctx, page, errs } = await open('laptop', 'light', '/admin');
+      const nav = await page.evaluate(() => ({ at: location.pathname, shown: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', pg: getComputedStyle(document.querySelector('.adm-pg')).display !== 'none',
+        items: [...document.querySelectorAll('.adm-item')].map(a => ({ href: a.getAttribute('href'), svg: !!a.querySelector('.adm-ic svg > *'), t: a.querySelector('span:not(.adm-ic)').textContent })),
+        groups: [...document.querySelectorAll('.adm-grp > .t-cap')].map(x => x.textContent), on: document.querySelector('.adm-item.on')?.getAttribute('href'), ov: !!document.querySelector('.adm-pg .ov'),
+        beside: document.querySelector('.adm-nav').getBoundingClientRect().right <= document.querySelector('.adm-pg').getBoundingClientRect().left, tabs: !!document.querySelector('.tabs') }));
+      check(nav.at === '/admin' && nav.shown && nav.pg && nav.beside && nav.ov && nav.on === '/admin/overview' && !nav.tabs, 'a laptop: /admin opens the Overview, beside the sidebar; the tab bar is gone', JSON.stringify({ ...nav, items: 0 }));
+      check(nav.items.map(i => i.href).join() === TABS.map(t => '/admin/' + t).join() && nav.items.every(i => i.svg && i.t), `all ${TABS.length} pages are in the sidebar, each with a drawing`, nav.items.filter(i => !i.svg).map(i => i.href).join());
+      check(nav.groups.join('|') === 'Music|Your page|People|Money|Activity|Set-up', 'the six groups, in order', nav.groups.join('|'));
+      const ov = await page.evaluate(() => ({ cards: [...document.querySelectorAll('.ov-card')].map(c => [c.getAttribute('href'), c.querySelector('b').textContent, !!c.querySelector('.adm-ic svg'), c.querySelectorAll('.ov-fact').length]),
+        factY: [...document.querySelectorAll('.ov-card')].map(c => Math.round(c.querySelector('.ov-fact').getBoundingClientRect().top)), todo: [...document.querySelectorAll('.ov-todo li')].map(l => [l.classList.contains('done'), l.querySelector('b').textContent, !!l.querySelector('.adm-ic svg')]),
+        pills: [...document.querySelectorAll('.ov-pill')].map(x => x.textContent), quests: [...document.querySelectorAll('.ov-quest')].map(q => [q.querySelector('b').textContent, !!q.querySelector('svg')]) }));
+      check(ov.cards.length === 6 && ov.cards.every(c => c[2] && c[3] === 2) && ov.cards.map(c => c[1]).join('|') === 'Music|Your page|People|Money|Activity|Set-up', 'Overview: a card for each group, with a drawing and two facts', JSON.stringify(ov.cards));
+      check(new Set(ov.factY.slice(0, 3)).size === 1 && new Set(ov.factY.slice(3)).size === 1, 'Overview: the facts line up across the cards of a row', ov.factY.join());
+      { // this month's real sales on the Money card: from the site's own orders (a sandbox order and one's own test purchase do not count)
+        const money = () => page.evaluate(() => [...document.querySelectorAll('.ov-card[href="/admin/shop"] .ov-fact')].map(f => f.textContent).join(' | '));
+        const m0 = await money(), t = Math.floor(Date.now() / 1000);
+        sql(`INSERT INTO orders(token,status,env,kind,title,tier,cents,currency,dl,created,paid,own) VALUES ('t-real','paid','live','track','A','mp3',1250,'EUR','{}',${t},${t},0),('t-real2','paid','live','release','B','mp3',900,'EUR','{}',${t},${t},NULL),('t-own','paid','live','track','C','mp3',5000,'EUR','{}',${t},${t},1),('t-box','paid','sandbox','track','D','mp3',7000,'EUR','{}',${t},${t},0),('t-new','new','live','track','E','mp3',300,'EUR','{}',${t},NULL,0),('t-old','paid','live','track','F','mp3',400,'EUR','{}',${t - 40 * 86400},${t - 40 * 86400},0)`);
+        await page.reload(); await page.waitForTimeout(900); const m1 = await money();
+        check(/Sales this month0,00 €/.test(m0) && /Sales this month21,50 € · 2$/.test(m1), 'Overview: the Money card shows this month’s real sales, without sandbox orders, test purchases, open checkouts or older months', m0 + ' → ' + m1);
+        sql("DELETE FROM orders WHERE token LIKE 't-%'");
+      }
+      { // the engines share one test site: once an earlier engine has uploaded, "Add your first music" is done
+        const music = (await site.api('GET', '/api/admin/backup')).tables.tracks.length > 0;
+        check(ov.todo.length === 5 && ov.todo.every((t, i) => t[2] && t[0] === (i === 0 && music)) && /Email isn’t set up/.test(ov.pills.join()) && (music ? /in your library/ : /No music yet/).test(ov.pills.join()),
+          `Overview: five things to do on a new site${music ? ' (music already there: the first is done)' : ''}, and it says email isn’t set up`, JSON.stringify(ov.todo) + ov.pills.join(' | ')); }
+      check(ov.quests.length === 3 && ov.quests.every(q => q[1]), 'Overview: three side quests, each with a drawing');
+      await page.locator('.ov-quest', { hasText: 'Add music' }).click(); await page.waitForSelector('.up-pop');
+      check(true, 'Overview: Add music opens the upload popup');
+      await closeUp(page);
+      await page.locator('.ov-card', { hasText: 'Money' }).click(); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/shop', 'Overview: a card opens its group’s first page');
+      // the search
+      await page.locator('.adm-find input').fill('paypal'); await page.waitForTimeout(200);
+      let hits = await page.evaluate(() => ({ items: [...document.querySelectorAll('.adm-item')].filter(a => a.offsetParent).map(a => a.getAttribute('href')), groups: [...document.querySelectorAll('.adm-grp > .t-cap')].filter(a => a.offsetParent).map(a => a.textContent) }));
+      check(hits.items.includes('/admin/payments') && hits.items.length < 5 && !hits.groups.includes('Music'), 'search “paypal” leaves Payments and hides the groups with no hit', JSON.stringify(hits));
+      await page.locator('.adm-find input').fill('impressum'); await page.waitForTimeout(200); await page.locator('.adm-find input').press('Enter'); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/legal' && await page.locator('.adm-item').count() === TABS.length && await page.locator('.adm-find input').inputValue() === '', 'search “impressum”, Enter: the Legal page opens and the list is whole again');
+      await page.locator('.adm-find input').fill('zzzz'); await page.waitForTimeout(200);
+      check(await page.locator('.adm-none').isVisible() && /No page matches/.test(await page.locator('.adm-none').innerText()), 'a word that finds nothing says so');
+      await page.locator('.adm-find input').fill('');
+      // a click in the sidebar, then Back
+      await page.locator('.adm-item', { hasText: 'Storage' }).click(); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/storage' && await page.locator('.adm-head h1').innerText() === 'Storage' && /Storage – /.test(await page.title()), 'a click opens the page; the window’s title names it', await page.title());
+      await page.goBack(); await page.waitForTimeout(700);
+      check(new URL(page.url()).pathname === '/admin/legal', 'Back goes to the page before');
+      // the addresses of the old tabs
+      const went = [];
+      for (const [old, now] of Object.entries(OLD)) { await page.goto(site.front + '/admin/' + old); await page.waitForTimeout(600);
+        const at = await page.evaluate(() => [location.pathname, document.querySelector('.adm-item.on')?.getAttribute('href'), !!document.querySelector('.adm-pg .sec, .adm-pg .ov')]);
+        if (at[0] !== '/admin/' + now || at[1] !== '/admin/' + now || !at[2]) went.push(`${old} → ${at.join(' ')}`); }
+      check(!went.length, 'the addresses of all 11 old tabs lead to their new pages', went.join('; '));
+      await page.goto(site.front + '/admin/nothing-here'); await page.waitForTimeout(600);
+      check(new URL(page.url()).pathname === '/admin/overview' && await page.locator('.ov').count() === 1, 'an address that is no page shows the Overview');
+      // cross-links between the halves of Shop and of the superfan pass
+      const see = [];
+      for (const [from, to] of [['shop', 'payments'], ['payments', 'shop'], ['pass', 'superfans'], ['superfans', 'pass'], ['payments', 'legal'], ['releases', 'pass']]) { await page.goto(site.front + '/admin/' + from); await page.waitForTimeout(700);
+        if (!await page.locator(`.adm-pg a[href="/admin/${to}"]`).count()) see.push(`${from} → ${to}`); }
+      check(!see.length, 'Shop, Payments, Superfan pass and Superfans each point to their other half, and Releases & playlists points to the superfan playlists', see.join('; '));
+      // a feature switched off takes its page along
+      await site.api('POST', '/api/admin/settings', { mod_promo: 'off', mod_qr: 'off' });
+      await page.goto(site.front + '/admin/pool'); await page.waitForTimeout(700);
+      const off = await page.evaluate(() => [location.pathname, [...document.querySelectorAll('.adm-item')].map(a => a.getAttribute('href')).filter(x => /promo|qr/.test(x)).join()]);
+      check(off[0] === '/admin/overview' && off[1] === '', 'with the promo pool and QR switched off, their pages are gone and their addresses show the Overview', off.join(' '));
+      await site.api('POST', '/api/admin/settings', { mod_promo: 'on', mod_qr: 'on' });
+      check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, 'no errors in the page', errs.slice(0, 3).join(' | '));
+      await ctx.close();
+
+      // a phone: the list first, then a page with a way back
+      const ph = await open('phone', 'light', '/admin');
+      const list = await ph.page.evaluate(() => ({ nav: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', pg: getComputedStyle(document.querySelector('.adm-pg')).display !== 'none',
+        rows: [...document.querySelectorAll('.adm-item')].map(a => a.getBoundingClientRect()).map(r => [Math.round(r.height), r.right <= innerWidth]), on: getComputedStyle(document.querySelector('.adm-item.on')).backgroundColor }));
+      check(list.nav && !list.pg && list.rows.length === TABS.length && list.rows.every(r => r[0] >= 44 && r[1]), 'a phone: /admin is the list of pages, each row at least 44 px high', JSON.stringify(list.rows.slice(0, 3)));
+      await shot(ph.page, 'phone-list');
+      await ph.page.locator('.adm-item', { hasText: 'Legal page' }).click(); await ph.page.waitForTimeout(700);
+      const backs = () => ph.page.evaluate(() => [...document.querySelectorAll('button, a')].filter(b => b.offsetParent && /back|all settings/i.test(b.getAttribute('aria-label') || b.textContent)).length);
+      const pg = await ph.page.evaluate(() => ({ at: location.pathname, nav: getComputedStyle(document.querySelector('.adm-nav')).display !== 'none', h: document.querySelector('.adm-head h1')?.textContent }));
+      check(pg.at === '/admin/legal' && !pg.nav && pg.h === 'Legal page' && await backs() === 1, 'a tap opens the page alone, with one back button', JSON.stringify({ ...pg, backs: await backs() }));
+      await ph.page.locator('.back').click(); await ph.page.waitForTimeout(700);
+      check(new URL(ph.page.url()).pathname === '/admin' && await ph.page.locator('.adm-nav').isVisible(), 'Back goes back to the list');
+      await ph.page.goto(site.front + '/admin/legal'); await ph.page.waitForSelector('.adm-head'); await ph.page.waitForTimeout(300);
+      await ph.page.locator('.back').click(); await ph.page.waitForTimeout(700);
+      check(new URL(ph.page.url()).pathname === '/admin' && await ph.page.locator('.adm-nav').isVisible(), 'an admin page opened directly: Back goes to the list, not the home page');
+      await ph.page.locator('.adm-item', { hasText: 'Overview' }).click(); await ph.page.waitForTimeout(700);
+      check(await ph.page.locator('.ov-card').count() === 6 && await ph.page.locator('.ov').isVisible(), 'a phone: the Overview is a page of the list');
+      await ph.ctx.close();
+    }
+
+    /* ---------- the set-up lists and empty charts */
+    {
+      console.log(`\n${engine}: set-up lists and empty states`);
+      const { ctx, page } = await open('laptop', 'light', '/admin/payments');
+      const rows = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), no: l.classList.contains('no'), t: l.innerText })));
+      check(rows.length === 4 && rows.every(r => r.svg), 'Payments: four set-up rows, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
+      check(rows.some(r => r.no && /Test money is not connected to PayPal/.test(r.t) && /PAYPAL_SANDBOX_CLIENT_ID/.test(r.t)), 'Payments: missing sandbox keys say what and how');
+      check(/Workers & Pages → this site → Settings → Variables and Secrets/.test(await page.locator('.checks-w').first().innerText()), 'Payments: where in Cloudflare, said once under the list');
+      await page.goto(site.front + '/admin/sales'); await page.waitForTimeout(900);
+      check(!await page.locator('.sales .chart').count() && /No sales in the last 30 days/.test(await page.locator('.sales').innerText()), 'Sales: no empty chart, a sentence instead');
+      const text = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); return page.locator('.adm-pg').innerText(); };
+      let set = await text('/admin/email');
+      check(/Email is off/.test(set) && /Phone push is off/.test(set) && /NTFY_TOPIC/.test(set) && !/README/.test(set), 'Email & alerts: say what is on or off and how, no README');
+      set = await text('/admin/qr');
+      check(/No scans yet/.test(set) && !await page.locator('.qr-chart').count(), 'QR scans: no empty QR chart');
+      check(/ADMIN_PASSWORD/.test(await text('/admin/password')), 'Password: how to change the password');
+      await text('/admin/newsletter');
+      check(/Sign-ups can’t be confirmed yet/.test(await page.locator('.sec').first().innerText()), 'Newsletter: says sign-ups can’t be confirmed while email is off');
+      await ctx.close();
+    }
+
+    /* ---------- Live: the site's own date field, add and edit */
+    {
+      console.log(`\n${engine}: Live`);
+      const { ctx, page } = await open('laptop', 'light', '/admin/live');
+      check(!await page.locator('input[type=date]').count(), 'no browser date picker');
+      await page.getByPlaceholder('Date — e.g. 14 March 2027').fill('2027'); await page.getByPlaceholder('City, country').fill('Testtown, DE');
+      await page.getByRole('button', { name: 'Add date' }).click(); await page.waitForTimeout(400);
+      check(/needs the day/.test(await page.locator('.sec .msg.err').first().innerText()) && !(await get('/api/admin/all')).shows.length, 'a year alone is not saved, and it says why');
+      await page.getByPlaceholder('Date — e.g. 14 March 2027').fill('14.03.2027'); await page.getByRole('button', { name: 'Add date' }).click(); await page.waitForTimeout(1500);
+      let shows = (await get('/api/admin/all')).shows;
+      check(shows.length === 1 && shows[0].date === '2027-03-14' && shows[0].city === 'Testtown, DE', 'a date typed as 14.03.2027 is saved as 2027-03-14', JSON.stringify(shows));
+      await page.locator('.list > div').first().getByRole('button', { name: 'Edit' }).click();
+      check(await page.getByPlaceholder('Date — e.g. 14 March 2027').inputValue() !== '' && await page.getByRole('button', { name: 'Save changes' }).isVisible(), 'Edit fills the form');
+      await page.getByPlaceholder('Venue / event').fill('Test Hall'); await page.getByRole('button', { name: 'Save changes' }).click(); await page.waitForTimeout(1500);
+      shows = (await get('/api/admin/all')).shows;
+      check(shows.length === 1 && shows[0].venue === 'Test Hall' && shows[0].date === '2027-03-14', 'saved as a change, not a second date');
+      await shot(page, 'live');
+      await site.api('DELETE', '/api/admin/show/' + shows[0].id);
+      await ctx.close();
+    }
+
+    /* ---------- Merch */
+    {
+      console.log(`\n${engine}: Merch`);
+      const { ctx, page } = await open('laptop', 'light', '/admin/merch');
+      check(!await page.locator('input[type=file]:not([hidden])').count(), 'no browser “Choose File”');
+      await page.getByRole('button', { name: 'Add item' }).click(); await page.waitForTimeout(300);
+      check(/Give the item a name/.test(await page.locator('.sec .msg.err').innerText()), 'no name: refused with a message');
+      await choose(page, () => page.getByRole('button', { name: 'Choose a picture' }).click(), pic); await page.waitForTimeout(300);
+      check((await page.locator('.merch-prev').getAttribute('src')).startsWith('blob:') && /shirt\.png/.test(await page.locator('.merch-pic small').innerText()), 'the chosen picture is shown, with its name');
+      await page.getByPlaceholder('Name — e.g. Tour shirt').fill('Test shirt'); await page.getByPlaceholder('Price — e.g. €25').fill('€25');
+      await page.getByRole('button', { name: 'Add item' }).click(); await page.waitForTimeout(2500);
+      let m = (await get('/api/admin/all')).merch;
+      check(m.length === 1 && m[0].title === 'Test shirt' && m[0].image, 'saved with its picture', JSON.stringify(m));
+      await page.locator('.list > div').first().getByRole('button', { name: 'Edit' }).click();
+      await page.getByPlaceholder('Shop link (optional)').fill('https://example.com/shirt'); await page.getByRole('button', { name: 'Save changes' }).click(); await page.waitForTimeout(1500);
+      m = (await get('/api/admin/all')).merch;
+      check(m.length === 1 && m[0].url === 'https://example.com/shirt' && m[0].image, 'Edit changes it and keeps the picture');
+      await shot(page, 'merch');
+      await page.goto(site.front + '/'); await page.waitForTimeout(900);
+      check(await page.locator('a.card', { hasText: 'Test shirt' }).count() === 1, 'the home page shows it');
+      await site.api('DELETE', '/api/admin/merch/' + m[0].id);
+      await ctx.close();
+    }
+
+    /* ---------- Add music from the editor of an existing release */
+    {
+      console.log(`\n${engine}: Add music into an existing release`);
+      const { ctx, page, errs } = await open('laptop', 'light', '/admin/releases');
+      await page.getByRole('button', { name: 'New release' }).click(); await page.waitForURL(/\/p\//); await page.waitForTimeout(900);
+      const slug = new URL(page.url()).pathname.split('/').pop();
+      const empty = await page.locator('.tracks').innerText();
+      check(/Use Add music, or drop files anywhere on this page/.test(empty) && !/drop some below/.test(empty), 'the empty editor says how to add tracks');
+      check(await page.getByRole('button', { name: 'Add music' }).count() === 1 && await page.getByRole('button', { name: 'Add from library…' }).count() === 1, 'Add music and Add from library are both there');
+      await shot(page, 'editor-empty');
+      const ed = await page.evaluate(() => ({ h: document.documentElement.scrollHeight, folds: [...document.querySelectorAll('.ed-fold')].map(d => [d.querySelector('h4').textContent, d.open]),
+        acts: [...document.querySelectorAll('.ed-acts button')].map(b => b.textContent), box: !!document.querySelector('.ed-access select, .ed-access .dd') }));
+      check(ed.h < 1700, 'the editor is compact on a laptop', ed.h + ' px');
+      check(JSON.stringify(ed.folds) === JSON.stringify([['Teaser', false], ['Tracklist', false], ['More', false]]) && ed.box, 'Teaser, Tracklist and More are folded; who sees it is in its own box', JSON.stringify(ed.folds));
+      check(ed.acts.join('|') === 'Duplicate release|Delete release…', 'a release says “release” on its buttons', ed.acts.join('|'));
+      await page.locator('.ed-access label.f').first().locator('.dd, select').first().click(); await page.getByRole('option', { name: /^Teaser/ }).click(); await page.waitForTimeout(800);
+      check(await page.evaluate(() => document.querySelector('.ed-fold').open) && (await get('/api/p/' + slug)).visibility === 'teaser', 'choosing Teaser saves it and opens the teaser fields');
+      await site.api('POST', '/api/admin/playlist/' + (await get('/api/p/' + slug)).id, { visibility: 'private' });
+      // 1. open it and close it again with nothing: the release must stay
+      await page.getByRole('button', { name: 'Add music' }).click(); await page.waitForSelector('.up-pop');
+      const st = await page.evaluate(() => ({ step: UP.step, title: document.querySelector('.up-title').textContent, into: !!UP.into }));
+      check(st.into && st.step === 2 && /Add music to “New release”/.test(st.title), 'it opens on Files, named after this release', JSON.stringify(st));
+      await closeUp(page);
+      check((await get('/api/p/' + slug)).id, 'closed with nothing added: the release is still there');
+      // 2. two files
+      const a = [fresh('First'), fresh('Second')];
+      await page.getByRole('button', { name: 'Add music' }).click(); await page.waitForSelector('.up-pop');
+      await choose(page, () => page.locator('.up-pick').click(), a); await finished(page);
+      await shot(page, 'into-done', false);
+      await closeUp(page);
+      let p = await get('/api/p/' + slug);
+      const first = p.tracks.map(t => t.id);
+      check(p.tracks.length === 2, 'two tracks in the release', p.tracks.map(t => t.title).join(', '));
+      // its own settings, which the popup has no card for
+      const slug2 = (await site.api('POST', '/api/admin/playlist/' + p.id, { visibility: 'unlisted', download: 'promo', title: 'Kept Title' })).slug || slug;   // the address may follow the title
+      await page.goto(site.front + '/p/' + slug2); await page.waitForTimeout(1200);
+      await page.getByRole('button', { name: 'Edit', exact: true }).click(); await page.waitForTimeout(800);   // dropping works in the editor
+      // 3. one more, dropped on the editor page
+      const b = fresh('Third');
+      check(await drop(page, [b]), 'dragging files over the editor shows the drop target');
+      await page.waitForSelector('.up-pop');
+      await page.waitForTimeout(1500);
+      check(/Into “Kept Title”, after the 2 tracks already there/.test(await page.locator('.up-pop').innerText()), 'the popup says where the files go',
+        JSON.stringify(await page.evaluate(() => ({ into: UP.into?.title, step: UP.step, files: UP.files.map(f => [f.state, f.error]), test: UP.test, base: UP.base, text: document.querySelector('.up-pane:not([hidden])')?.innerText.slice(0, 200) }))) + ' ERRS ' + errs.join(' | '));
+      await finished(page);
+      await closeUp(page);
+      p = await get('/api/p/' + slug2);
+      check(p.tracks.length === 3 && first.every((id, i) => p.tracks[i].id === id) && /Third/.test(p.tracks[2].title), 'the dropped file comes after the tracks that were there, in order', p.tracks.map(t => t.title).join(', '));
+      check(p.visibility === 'unlisted' && p.download === 'promo' && p.title === 'Kept Title', 'its title, who can see it and “promo pool” downloads stay as they were', `${p.title} · ${p.visibility} · ${p.download}`);
+      await page.reload(); await page.waitForTimeout(1200);
+      check(await page.locator('.tracks .row, .tracks > div').count() >= 3, 'the editor shows all three after the upload');
+      check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, 'no errors in the page', errs.slice(0, 3).join(' | '));
+      await ctx.close();
+    }
+    await browser.close();
+  }
+} finally {
+  site.stop();
+  if (!process.env.KEEP) rmSync(dir, { recursive: true, force: true });
+}
+console.log(`\n${count - bad} of ${count} checks passed${bad ? `, ${bad} FAILED` : ''}`);
+process.exit(bad ? 1 : 0);

@@ -1,0 +1,191 @@
+/* The look of an artist's page (Admin → Your page → Look): a preset, an accent, colours of one's own, the background,
+   the type and the order of the home page's sections.
+
+   One file for both sides, so they can never disagree: the Worker imports it and writes the colours into the page
+   before it is shown (no flash of the old colours); the admin page loads it for the editor and its preview.
+
+   A look only sets colour and font tokens of style.css, whose names never change. "Original" with the Ember accent is
+   the stylesheet itself: for it nothing is written at all, so the page is exactly as it was before looks existed.
+   Curated, not a free-for-all: text stays readable (4.5 : 1) and the accent visible (3 : 1) on every page, whatever
+   is saved. Fonts are only ones every device has. */
+
+/* [background, panel, text, quiet text, lines], light and dark; visitors switch between the two */
+export const PRESETS = {
+  original: { name: 'Original', light: ['#e9e8e0', '#f2f1ea', '#252926', '#656b65', '#c7cbc1'], dark: ['#121311', '#1a1b19', '#e6e4dc', '#8b8f88', '#2c2e2b'] },
+  moss: { name: 'Moss', light: ['#e3e6dc', '#eef0e8', '#1f2a22', '#5b6a5e', '#c2cbbd'], dark: ['#0f1510', '#172019', '#e1e8de', '#89978b', '#26322a'] },
+  clay: { name: 'Clay', light: ['#ece4da', '#f5efe7', '#2d2520', '#6f6158', '#d6c8ba'], dark: ['#16110e', '#201915', '#ece2d8', '#9a8b80', '#33291f'] },
+  slate: { name: 'Slate', light: ['#e2e5ea', '#eef0f3', '#1e2430', '#5c6575', '#c3c9d3'], dark: ['#0e1117', '#161a22', '#e0e4ec', '#8a93a3', '#262c38'] },
+  mono: { name: 'Mono', light: ['#f4f4f2', '#ffffff', '#111111', '#555555', '#d4d4d4'], dark: ['#0a0a0a', '#151515', '#f2f2f2', '#9a9a9a', '#2a2a2a'] },
+};
+/* name, on light, on dark. Ember is the stylesheet's own accent */
+export const ACCENTS = {
+  ember: ['Ember', '#b5502f', '#d0694a'], moss: ['Moss', '#4f7a4a', '#7fae78'], lagoon: ['Lagoon', '#2f6f8a', '#5fa6c4'],
+  violet: ['Violet', '#6d55a8', '#a891e0'], gold: ['Gold', '#8a6a16', '#d1a640'], rose: ['Rose', '#a3445f', '#d9799a'],
+};
+/* headings only; running text stays as it is. Fonts every device has */
+export const TYPES = {
+  swiss: ['Swiss', 'Helvetica, as it was', 'var(--sans)'], editorial: ['Editorial', 'Georgia headings', 'var(--serif)'], typewriter: ['Typewriter', 'Mono headings', 'var(--mono)'],
+};
+export const BACKS = ['none', 'grain', 'picture'];
+/* the home page's sections that can be moved and hidden, in the order they have had so far */
+export const SECTIONS = [['music', 'Music'], ['mixes', 'Mixes'], ['live', 'Live'], ['press', 'Press'], ['merch', 'Merch'], ['bio', 'Bio']];
+export const MIN_TEXT = 4.5, MIN_ACCENT = 3;
+const EX = { light: '#7b62b8', dark: '#a891e0' };   // the superfan colour of style.css
+
+export const isHex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const hex = c => '#' + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+export const mix = (a, b, t) => hex(rgb(a).map((v, i) => v + (rgb(b)[i] - v) * t));
+export function lum(c) { const [r, g, b] = rgb(c).map(v => v / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; }
+export const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+const isLight = bg => lum(bg) > .4;   // is this background a light one?
+/* the nearest colour, towards black or white, that has at least `min` contrast on bg */
+export function fixed(c, bg, min) {
+  if (contrast(c, bg) >= min) return c.toLowerCase();
+  const to = contrast('#000000', bg) >= contrast('#ffffff', bg) ? '#000000' : '#ffffff';   // the end that can get furthest from this background
+  for (let t = .02; t < 1; t += .02) { const x = mix(c, to, t); if (contrast(x, bg) >= min) return x; }
+  return to;
+}
+/* what is wrong with a set of own colours ({ bg, fg, acc }): 'fg' and/or 'acc', empty when all is readable */
+export const faults = c => [contrast(c.fg, c.bg) < MIN_TEXT && 'fg', contrast(c.acc, c.bg) < MIN_ACCENT && 'acc'].filter(Boolean);
+
+/* The look as saved in the settings, with everything unknown or broken replaced by the standard. Never throws. */
+/* a background picture: how much of it shows through the background colour, in percent: least, most, standard */
+export const DIM = [4, 40, 14];
+export function lookOf(st = {}) {
+  let mine = {};
+  try { mine = JSON.parse(st.look_mine || '{}') || {}; } catch {}
+  const own = m => { const o = {}; for (const k of ['bg', 'fg', 'acc']) if (isHex(m?.[k])) o[k] = m[k].toLowerCase(); return Object.keys(o).length ? o : null; };
+  const keys = SECTIONS.map(s => s[0]), list = v => String(v || '').split(',').map(x => x.trim()).filter(x => keys.includes(x));
+  const first = [...new Set(list(st.look_order))];
+  const look = {
+    preset: PRESETS[st.look_preset] ? st.look_preset : 'original', accent: ACCENTS[st.look_accent] ? st.look_accent : 'ember',
+    mine: { light: own(mine.light), dark: own(mine.dark) },
+    back: BACKS.includes(st.look_back) ? st.look_back : 'none', backV: /^\d{1,16}$/.test(st.look_back_v || '') ? st.look_back_v : '',
+    type: TYPES[st.look_type] ? st.look_type : 'swiss',
+    dim: Math.min(DIM[1], Math.max(DIM[0], Math.round(+st.look_dim) || DIM[2])),   // how much of the picture shows, in percent
+    order: [...first, ...keys.filter(k => !first.includes(k))], hidden: [...new Set(list(st.look_hidden))],
+  };
+  if (look.back === 'picture' && !look.backV) look.back = 'none';   // no picture was ever added
+  return look;
+}
+/* the sections of the home page in the artist's order, without the hidden ones */
+export const sectionsOf = st => { const l = lookOf(st); return l.order.filter(k => !l.hidden.includes(k)); };
+
+/* The three colours a mode starts from, and whether they are the artist's own */
+export function basics(look, mode) {
+  const p = PRESETS[look.preset][mode], m = look.mine[mode] || {};
+  return { bg: m.bg || p[0], fg: m.fg || p[2], acc: m.acc || ACCENTS[look.accent][mode === 'dark' ? 2 : 1], ownBase: !!(m.bg || m.fg), ownAcc: !!m.acc };
+}
+/* Every colour token of one mode. Whatever was saved, the text and the accent come out readable.
+   asIs: for the editor's preview, which shows colours as they were picked, readable or not. */
+export function palette(look, mode, asIs) {
+  const p = PRESETS[look.preset][mode], b = basics(look, mode), bg = b.bg, light = isLight(bg);
+  const fg = asIs ? b.fg : fixed(b.fg, bg, MIN_TEXT), acc = asIs ? b.acc : fixed(b.acc, bg, MIN_ACCENT);
+  const panel = b.ownBase ? mix(bg, fg, .05) : p[1];
+  const on = c => contrast(c, '#ffffff') >= contrast(c, '#111111') ? '#ffffff' : '#111111';
+  const quiet = c => { let x = fixed(c, bg, MIN_TEXT); if (contrast(x, panel) < MIN_TEXT) x = fixed(x, panel, MIN_TEXT); return x; };
+  const ex = fixed(EX[light ? 'light' : 'dark'], bg, MIN_ACCENT);
+  return { bg, panel, sunk: mix(bg, '#000000', light ? .04 : .28), 'art-bg': light ? mix(bg, '#000000', .06) : mix(bg, '#ffffff', .025),
+    fg, body: mix(fg, bg, .13), mut: b.ownBase ? quiet(mix(fg, bg, .38)) : p[3], dim: mix(fg, bg, .6), line: b.ownBase ? mix(bg, fg, .18) : p[4],
+    acc, 'on-acc': on(acc), inv: fg, 'on-inv': light ? panel : bg, ex, 'on-ex': on(ex), wave: mix(bg, fg, .16), 'wave-on': fg, light };
+}
+/* is this mode still the stylesheet's own? Then nothing is written for its colours */
+const asShipped = (look, mode) => look.preset === 'original' && look.accent === 'ember' && !look.mine[mode];
+/* the fine texture of "Grain": noise in the text's colour, as a picture the size of a tile */
+const grain = dark => { const v = dark ? 1 : 0;
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 .55 -.16'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E")`; };
+const chev = c => `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23${c.slice(1)}' stroke-width='1.5'/%3E%3C/svg%3E")`;
+
+/* The style sheet for a look: what the Worker writes into the page and the editor into <style id="look">.
+   Empty for the look every site starts with. */
+export function lookCss(look) {
+  const out = [];
+  for (const mode of ['light', 'dark']) {
+    const set = [], shipped = asShipped(look, mode);
+    if (!shipped) { const p = palette(look, mode);
+      /* Original with another accent keeps every other colour of the stylesheet */
+      if (look.preset === 'original' && !basics(look, mode).ownBase) set.push(`--acc:${p.acc}`, `--on-acc:${p['on-acc']}`);
+      else { for (const k in p) if (k !== 'light') set.push(`--${k}:${p[k]}`);
+        set.push(`--chev:${chev(p.mut)}`, `color-scheme:${p.light ? 'light' : 'dark'}`); } }
+    if (look.back === 'grain') set.push(`--grain:${grain(shipped ? mode === 'dark' : !palette(look, mode).light)}`);
+    if (set.length) out.push(`${mode === 'light' ? ':root,' : ''}:root[data-theme="${mode}"]{${set.join(';')}}`);
+  }
+  if (look.type !== 'swiss') out.push(`:root{--f-head:${TYPES[look.type][2]}}`);
+  if (look.back === 'grain') out.push('body{background-image:var(--grain)}');
+  /* the picture stays put behind the page and is dimmed towards the background colour, so the text keeps its contrast */
+  if (look.back === 'picture') { const veil = m => { const v = 100 - dimOf(look, m); return `--veil:color-mix(in srgb,var(--bg) ${v}%,transparent)`; };
+    out.push(`:root,:root[data-theme="light"]{${veil('light')}}`, `:root[data-theme="dark"]{${veil('dark')}}`,
+      `body{background:none}body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(var(--veil),var(--veil)),url("/back.jpg?v=${look.backV}") center/cover no-repeat}`); }
+  return out.join('\n');
+}
+/* The most of a picture that may show (percent) so the page's text stays readable wherever the picture is at its worst:
+   pure black behind dark text, pure white behind light text. dimOf() is what the page really uses: the owner's wish,
+   but never more than that. */
+export function dimMax(look, mode) {
+  const p = palette(look, mode), worst = contrast('#000000', p.fg) <= contrast('#ffffff', p.fg) ? '#000000' : '#ffffff';
+  for (let d = DIM[1]; d > DIM[0]; d--) if (contrast(p.fg, mix(p.bg, worst, d / 100)) >= MIN_TEXT) return d;
+  return DIM[0];
+}
+export const dimOf = (look, mode) => Math.min(look.dim, dimMax(look, mode));
+/* the browser's own colour around the page (the status bar on a phone), light and dark */
+export const themeColors = look => ['light', 'dark'].map(m => asShipped(look, m) ? PRESETS.original[m][0] : palette(look, m).bg);
+
+/* Themes the owner keeps (only the owner's browser gets them): a name and the colours, that is a preset, an accent and
+   own colours. look_themes is the list they saved; look_custom is the last mix of their own, kept by itself when they
+   pick something else, so trying a preset never loses it. Cleaned like the look: never throws. */
+export const MAX_THEMES = 12;
+export function themeOf(o) {
+  const l = lookOf({ look_preset: o?.preset, look_accent: o?.accent, look_mine: JSON.stringify(o?.mine || {}) }), mine = {};
+  for (const m of ['light', 'dark']) if (l.mine[m]) mine[m] = l.mine[m];
+  const t = { name: String(o?.name ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30), preset: l.preset, accent: l.accent, mine };
+  /* optional: the rest of the look too (background, how much of the picture shows, type, the sections' order) */
+  if (o?.more && typeof o.more === 'object') { const m = lookOf({ look_back: o.more.back, look_back_v: '1', look_dim: o.more.dim, look_type: o.more.type, look_order: o.more.order, look_hidden: o.more.hidden });
+    t.more = { back: m.back, dim: m.dim, type: m.type, order: m.order.join(','), hidden: m.hidden.join(',') }; }
+  return t;
+}
+/* the same for the look as it is saved now */
+export const moreOf = st => themeOf({ more: { back: st?.look_back, dim: st?.look_dim, type: st?.look_type, order: st?.look_order, hidden: st?.look_hidden } }).more;
+export const sameTheme = (a, b) => !!a && !!b && a.preset === b.preset && a.accent === b.accent && JSON.stringify([a.mine.light || 0, a.mine.dark || 0]) === JSON.stringify([b.mine.light || 0, b.mine.dark || 0]);
+export const themesOf = st => { try { const a = JSON.parse(st?.look_themes || '[]'); return Array.isArray(a) ? a.slice(0, MAX_THEMES).map(themeOf).filter(t => t.name) : []; } catch { return []; } };
+export const customOf = st => { try { const o = JSON.parse(st?.look_custom || 'null'); return o && typeof o === 'object' ? themeOf(o) : null; } catch { return null; } };
+/* a theme as a look, for drawing its colours */
+export const themeLook = t => lookOf({ look_preset: t.preset, look_accent: t.accent, look_mine: JSON.stringify(t.mine) });
+
+/* Is this a value the setting may have? Used by the Worker before it saves. Returns the value to save, or throws. */
+export function checkSetting(key, value) {
+  const v = String(value ?? ''), bad = why => { throw new Error(why); };
+  const keys = SECTIONS.map(s => s[0]), list = () => { const l = v.split(',').filter(Boolean); if (l.some(x => !keys.includes(x)) || new Set(l).size !== l.length) bad('Unknown section.'); return l.join(','); };
+  if (key === 'look_preset') return PRESETS[v] ? v : bad('Unknown preset.');
+  if (key === 'look_accent') return ACCENTS[v] ? v : bad('Unknown accent.');
+  if (key === 'look_type') return TYPES[v] ? v : bad('Unknown type.');
+  if (key === 'look_back') return BACKS.includes(v) ? v : bad('Unknown background.');
+  if (key === 'look_back_v') return /^\d{0,16}$/.test(v) ? v : bad('Bad picture version.');
+  if (key === 'look_order' || key === 'look_hidden') return list();
+  if (key === 'look_mine') {
+    if (!v) return '';
+    let m; try { m = JSON.parse(v); } catch { bad('Colours could not be read.'); }
+    const out = {};
+    for (const mode of ['light', 'dark']) { const o = m?.[mode]; if (!o) continue; out[mode] = {};
+      for (const k of ['bg', 'fg', 'acc']) if (o[k] != null) { if (!isHex(o[k])) bad('A colour is written as # and six digits or letters, like #b5502f.'); out[mode][k] = o[k].toLowerCase(); } }
+    return Object.keys(out).length ? JSON.stringify(out) : '';
+  }
+  if (key === 'look_dim') return /^\d{1,2}$/.test(v) && +v >= DIM[0] && +v <= DIM[1] ? String(+v) : bad('Picture strength is a number from ' + DIM[0] + ' to ' + DIM[1] + '.');
+  if (key === 'look_custom') {
+    if (!v) return '';
+    let o; try { o = JSON.parse(v); } catch { bad('The theme could not be read.'); }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) bad('The theme could not be read.');
+    return JSON.stringify({ ...themeOf(o), name: '' });
+  }
+  if (key === 'look_themes') {
+    if (!v) return '';
+    let a; try { a = JSON.parse(v); } catch { bad('The themes could not be read.'); }
+    if (!Array.isArray(a)) bad('The themes could not be read.');
+    if (a.length > MAX_THEMES) bad(`You can keep ${MAX_THEMES} themes. Delete one first.`);
+    const out = a.map(themeOf);
+    if (out.some(t => !t.name)) bad('A theme needs a name.');
+    if (new Set(out.map(t => t.name.toLowerCase())).size !== out.length) bad('There is already a theme with this name.');
+    return out.length ? JSON.stringify(out) : '';
+  }
+  return v;
+}

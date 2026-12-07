@@ -1,0 +1,19 @@
+{
+  "name": "mycel",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_PASSWORD": {
+        "description": "The password for your site's admin. Choose a long one that you use nowhere else, and keep it safe: it is the only key to your site."
+      }
+    }
+  },
+  "devDependencies": {
+    "wrangler": "^4.162.0"
+  }
+}

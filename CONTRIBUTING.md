@@ -1,0 +1,164 @@
+# Working on Mycel
+
+How the parts fit is in [README.md](README.md). These are the rules that come from slips we already made; follow them
+in every change.
+
+## Shipping
+
+- **In a site's own repository, a push to `main` usually goes live by itself** (Cloudflare Workers Builds, about 30
+  seconds). Ask the site's owner before pushing there.
+- **In the framework repository (`mycel-site`), a push deploys nothing.** Its changes reach the sites through updates,
+  so check them as if they were going live.
+- **Database changes are numbered migrations** (`MIGRATIONS` in `worker/index.js`). Each one runs once per site. Add
+  a new function at the end; never edit or reorder one that has shipped, because sites that already ran it will not
+  run it again.
+
+## Styles: the design system in `public/static/style.css`
+
+- The file is in layers, written at its top: tokens, base, atoms, components and pages, helpers. Read the header
+  before adding styles.
+- **Every value is a token**: font sizes (`--fs-*`), spacing (`--sp-*`, 4 px steps), radii (`--r-*`), colours,
+  shadows, layers, durations. A raw number is only for one component's own geometry (a column width, a cover size).
+- **No inline styles.** `app.js` passes only values that come from data, as `--v` (0–100, bar lengths) and `--pc`
+  (a person's colour); the stylesheet turns them into a width or a colour. Live measurements in script (a textarea
+  growing as you type, a card following a finger) are the only exception.
+- **Before adding a class name, search both files for it**:
+  `grep -n "\.name\b" public/static/style.css` and `grep -n "name" public/static/app.js`. Short names are taken:
+  `.back` is the round back button and `.mc-l` a scroll box. Reusing them broke the message cards twice. Prefix a
+  new component's classes with its own name (`.mail`, `.mail-face`, …).
+
+- **One component per pattern, in one place.** Before drawing something new, look for what already does it. Every admin
+  section is made with `section()` (a smaller part inside it with `subSection()`), and its look is `.panel.sec`: do not
+  write headings, counts, cards or their buttons by hand, and give no page its own version. If something is missing, add
+  an option to the component, so all pages get it.
+- **Fields side by side go into `.two` or `.three`**, which line the fields up even if one label needs two lines. A form
+  in a section uses `form: true`, so its fields keep a comfortable width.
+- **Every dropdown opens the same list** (`openList()` in `app.js`, `.dd` in `style.css`): `select()` to choose one,
+  `suggest()` for a text field that offers names. Never use a plain `<select>` or `<datalist>`: they open the
+  browser's own list. For releases and playlists use `plOpt()`, which adds the cover.
+- **A slider is `range()`** (`app.js`, `.range` in `style.css`): the site's own line and knob, a finger high. Never a bare
+  `<input type=range>`, which each browser draws its own way.
+- **Something set up outside the site** (Cloudflare secrets, PayPal, email, phone push) is shown with `checkList()` and
+  `checkRow()` (`app.js`, `.checks` in `style.css`): a drawn tick or cross, what is missing, and quieter, what to do. Never
+  a typed ✓ or ✗, and never "see the README": the artist doesn't have it in front of them.
+- **Every admin section says what it is for** (`about:`), and an empty list says what to do to fill it.
+- **Putting tracks somewhere has two dialogs:** `choosePlaylist()` for where they go and `chooseTracks()` for which
+  ones. Both draw their rows with `choList()`. Use them instead of making another list.
+
+## Script: `public/static/app.js`
+
+- **The mycelium simulator is its own file, `public/static/mycelium.js`**, loaded before `app.js`
+  (`templates/index.html`). It knows nothing about the site: `/why`, the lab and the upload window draw with it, and
+  Mycel's own site takes this very file. Change the simulator there and never copy it. A colony enters from the edges,
+  or starts anywhere with `C.sow(x, y, angle)`.
+- **`/.well-known/mycel` is the one answer other websites may read** (`mycelHello()` in the worker): `{mycel: 1, name}`
+  with `Access-Control-Allow-Origin: *`. Mycel's setup guide asks it from the artist's own browser to see that a new
+  site is up. It never carries more than every visitor sees, and nothing else on a site sends that header
+  (`tools/upload_test/firstrun.mjs` checks both).
+- `h()` drops `false`, `null` and `undefined` children; **`replaceChildren` and `append` do not** and print `false`,
+  `null` or `0` as text. Filter the list first (`.filter(Boolean)`) or build it with `h()`.
+- Never send people to a bare file (`target: '_blank'` to an SVG, PDF or image): in the home-screen app there is no
+  way back. Show it in the page, or save it (`saveBlob`).
+- **The browser remembers every private link it opened**, per release (`keyOf`), and sends it again later. A
+  signed-in person must never become the link's owner: identity comes from the session first (see `visible()` in the
+  worker).
+- **Safari:**
+  - A file made in the browser is saved through a `blob:` link, which counts as this site's origin: the site's
+    link handler must let it through (`download` attribute).
+  - Tapping a field whose text is under 16 px zooms the page in, and it then pans sideways. On touch screens every
+    field is 16 px (the `pointer: coarse` rule at the end of `style.css`); a new field type goes into the field atom.
+  - On touch, holding a link lifts it as a drag preview: anything swipeable gets `draggable: false` and
+    `-webkit-user-drag: none` / `-webkit-touch-callout: none`.
+- Every write request sends `X-Site: 1`; the worker rejects others with "forbidden".
+
+## Checking a change
+
+- Look at it at **390 px wide and on a laptop, in light and dark**, before calling it done.
+- Check in **WebKit** (Playwright), not only Chromium: the people using the site are mostly on iPhones.
+- `npx wrangler dev -c wrangler.example.jsonc --persist-to .wrangler/test --port 8788` runs an empty local site;
+  seed it with `npx wrangler d1 execute DB --local --persist-to
+  .wrangler/test -c wrangler.example.jsonc`. The live site can be tested with local files by serving
+  `public/static/*` in place of the live ones.
+- After a change to what a page shows, scan every page (admin pages too, signed in and out) for text nodes that read
+  `false`, `null`, `undefined` or `NaN`.
+- **Before every change to the upload engine** (`static/upload*.js`, `static/vendor/`, the `/api/admin/upload/` routes), run
+  `node tools/upload_test/pcm.mjs` and `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/run.mjs`. The
+  second one compares each browser with `tools/mycel.py` and breaks the connection on purpose. The libraries in
+  `static/vendor/` keep exactly their versions: another one changes the bytes, the self-test fails, and it has to be
+  tested again, also on a real iPhone.
+- **After a change to the upload popup** (the "Add music" part of `app.js`, the `.up-` styles), run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/popup.mjs`: it uploads for real to an empty local site
+  in WebKit, Chromium and Firefox, at both sizes, light and dark. The site knows a file it has seen, so a test that uploads the
+  same file twice gets "already on your site" the second time.
+- **Dates that people type** go through `dateField()` (`app.js`): it keeps `2025`, `2025-12` or `2025-12-01`, writes what it
+  understood into the field, and asks when a date could be two days. Never save such a field as it was typed: the lists sort
+  by it. After a change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/dates.mjs`.
+- **After a change to an admin page** (the sidebar, a page, the editor of a release or playlist, Add music from that editor), run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/admin.mjs`: an empty local site in WebKit and Chromium, every
+  page at both sizes, light and dark, the sidebar (search, old addresses, the list on a phone), and the forms that were
+  reworked (Merch, Live, the editor, the set-up lists).
+- **Admin pages are listed once, in `ADM_GROUPS`** (`app.js`): group, address, name, one line about it, who sees it, and
+  extra words the search finds. A new page goes there and into `TABS` in `admin.mjs`. An address that is renamed goes into
+  `ADM_OLD`, so old links and bookmarks keep working. To point from one page to another, use `admSee()`.
+- **The page's look** (presets, accents, own colours, background, type, order of the home sections) is all in
+  `public/static/look.js`. The worker and the editor both import that one file, so what the editor shows is what the
+  worker writes into the page's `<head>`. The first preset, Original, with nothing changed writes nothing: the page is
+  then exactly `style.css`. Colours that people choose never reach the page unchecked: text needs 4.5 : 1 and the accent
+  3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookEditor()`), the `.look-` styles
+  or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist
+  saves (`look_themes`) and their last own mix (`look_custom`) go to the owner's browser only (`OWNER_SETTINGS` in the worker). No artist's own
+  look belongs in the presets.
+- **Two sessions testing at once** need different ports: `TEST_PORT=<number>` (the tests use that one and the next).
+- **After a change to the storage meter or its cost** (`r2…`, `r2Shares()` for the sizes in Releases & playlists and Storage, and `storageSection()` in `app.js`, the `.r2-` styles,
+  `storage_bytes`), run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs`. What Cloudflare gives
+  for free and what it charges are only in `R2_FREE_GB` and `R2_USD_PER_GB`, with the date of the last check. When they
+  change, work out the test's expected values again by hand.
+- **Tags at download** (`tagEntries()`, `serveTagged()` and the zips in `worker/index.js`): the worker puts fresh tags in
+  front of the stored audio and never reads the audio itself (10 ms of CPU). After a change there, or to how files are
+  registered, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/tags.mjs`: browser uploads and files from
+  `mycel.py`, every tag read back with ffprobe, the audio byte for byte, range requests, every zip through Python's
+  `zipfile.testzip()`, a title edit, files from before the tags existed, and the tagged FLAC decoded in WebKit and Chromium.
+  WAV and AIFF are made in the visitor's browser from the FLAC (`convertDownload()` in `app.js`, `static/pcm-worker.js`): it
+  asks with `tags=id3`, the worker sends the ID3 block in front of the FLAC, and the page writes it into the file (`id3 ` and
+  LIST/INFO in WAV, `ID3 ` in AIFF). `pcm-worker.js` decodes the FLAC block by block with libFLAC (whole numbers, so the master's
+  exact samples) and writes each block as it comes into the browser's storage on disk (the origin private file system), so
+  a 90-minute mix never sits in memory; a private window has no such storage, so there it is a Blob, refused on a phone
+  above 600 MB. It asks for the FLAC in 16 MB pieces (range requests; the first, whole answer counts the download and is
+  stopped after its first piece): Safari takes in a whole answer as fast as the line brings it, however slowly the page
+  reads (600 MB for 90 minutes on a 65 MB/s line). Never go back to `decodeAudioData()` for this: it needs the whole file
+  plus four bytes per sample in memory.
+  `tags.mjs` checks tags and samples in WebKit, Chromium and Firefox; after a change to `pcm-worker.js` also run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/longpcm.mjs` (a 90-minute file, the browsers' memory), and once
+  with `RATE=80e6` (a fast line).
+- **Zips are made in the visitor's browser** (`zipInPage()` in `app.js`, `zipList()` in the worker): the page asks for the list,
+  fetches each file as a single download and zips them. The worker's CPU stays per file; a zip made by the worker costs about
+  0.6 ms per file, too much for big releases on the free plan. The worker's zip stays for old pages, links without the page and
+  zips too big for the device (`ZIP_PAGE_MAX`). A zip counts once (`?list=2`); its files carry a pass (`z`) so they are not
+  counted again. After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/zippage.mjs`.
+- **Keep my originals** (one site setting, `keep_originals`, shown in Admin → Storage and in the upload popup): the uploaded WAV
+  or AIFF is stored untouched in `originals/<id>.<ext>`, and the track knows its format, size and CRC-32 (`orig_*`). It goes out
+  as it was uploaded with only three changes: the size in bytes 4–7, tag chunks it came with renamed to `JUNK` (players skip
+  them, so only the fresh tags count), and fresh tags as chunks after its end (`origPart()`, `origTail()`). The worker still
+  never reads the audio. A WAV or AIFF zip is offered only when every track of the release has its original in that format.
+  Originals count in `storage_bytes`, and in the upload's progress from its first message (`copy`). After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/originals.mjs`.
+  The site's zip switches to zip64 above 4 GB; `originals.mjs` checks that code with its limit set to 0.
+- **Before a release becomes downloadable or goes on sale**, the page lists what is missing or looks unfinished
+  (`offerIssues()` and `offerCheck()` in `app.js`): from the release editor's Downloads field, Shop (a price or a ticked
+  track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field
+  (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
+  `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
+- **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
+  always go with `static/vendor/`: never send those files without them. After a change to any of them, run
+  `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;
+  after a change there, `make.py` packs it again (it needs the checkouts named in it), and the script in the new
+  download must still build exactly our `mp3.wasm`. Never add anything that stops people from using their own
+  `mp3.wasm`: the self-test checks the MP3 of another build instead of its bytes.
+- **A new site needs one secret, the admin password** (`.dev.vars.example`; the Deploy to Cloudflare button asks for what
+  that file lists). Never add a second one that a site needs to start: a key the site can make itself is made on its first
+  request (`siteKeys()` in the worker) and kept in the table `site_keys`, never in `settings`, which go to pages and into
+  backups. A secret that is set in Cloudflare wins over the site's own. `wrangler.jsonc` is what the button reads: no vars, no
+  names, no routes; the main address is the setting `site_url`, which fills itself (`ownAddress()`). After a change to any of
+  this, to signing in, or to Set-up → Address or Password & sync key, run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/firstrun.mjs`: a site started as the button makes it.
+- Touch gestures: replay them with `PointerEvent`s of `pointerType: 'touch'`, then check the element's size and
+  position after letting go.

@@ -1,0 +1,19 @@
+// This site's config: the Worker, its database and its storage. The Deploy to Cloudflare button reads it, asks for the
+// names, and writes the new database's ID into the copy it makes (the ID below is only a placeholder).
+// Nothing about the artist is in here: the name, texts and switches are saved in Admin, the music in R2, and the one
+// secret (ADMIN_PASSWORD) in Cloudflare. A domain is added in Cloudflare too (Admin → Set-up → Address says how).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-music-site",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS",
+    "run_worker_first": ["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/og.png", "/manifest.webmanifest", "/qr/*"] },
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "my-music-site", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "my-music-site" }],
+  "workers_dev": true,
+  "preview_urls": true,
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}

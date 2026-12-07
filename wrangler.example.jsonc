@@ -1,0 +1,21 @@
+// The local test site, "Test Artist": for working on the code and for the tests in tools/upload_test (see README →
+// Working on the code). A real site uses wrangler.jsonc, which has no vars: these two only give the test site a name.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-music-site",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS",
+    "run_worker_first": ["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/og.png", "/manifest.webmanifest", "/qr/*"] },
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "my-music-site", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "my-music-site" }],
+  "workers_dev": true,
+  "preview_urls": true,
+  "keep_vars": true,
+  "vars": {
+    "ARTIST": "Test Artist",
+    "TAGLINE": "Music from the test bench."
+  },
+  "observability": { "enabled": true }
+}
