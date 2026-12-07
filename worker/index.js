@@ -42,7 +42,11 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
   site_url: '',   // the main address (Admin → Set-up → Address); fills itself, see ownAddress()
-  intro: '', why: 'on', mycel_invite: 'off',   // the text under the tagline (empty = the standard one), the /why page, the Mycel form on it
+  /* the admin of a new site (B3): first_steps is a list of words: 'off' (put away), 'seen' (the welcome window was shown),
+     and the steps that were skipped; adm_menu is how the list of admin pages is shown. A site that existed before these
+     has 'off' and 'open' (migration 8) */
+  first_steps: '', adm_menu: 'fold',
+  intro: '', why: 'on',   // the text under the tagline (empty = the standard one), the /why page
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
 let SITE = DEFAULTS;   // this site's settings, as last loaded (one Worker is one site)
 const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
@@ -51,7 +55,7 @@ const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
 const CREDIT_KEYS = ['credit_name', 'credit_url'];
 const creditOn = env => env.FOOTER_CREDIT === 'editable';
 const withCredit = (env, settings) => { if (creditOn(env)) settings.credit_editable = true; else for (const k of CREDIT_KEYS) delete settings[k]; return settings; };
-const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals'];   // saved with the others, sent to the owner's browser only
+const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals', 'first_steps', 'adm_menu'];   // saved with the others, sent to the owner's browser only
 const COOKIE = 'site_s';   // the session cookie
 const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit'];
 const T_FIELDS = ['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'notes', 'lyrics', 'links', 'stage'];
@@ -299,6 +303,12 @@ const MIGRATIONS = [
   async env => {
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS site_keys(k TEXT PRIMARY KEY, v TEXT, created REAL)').run();
   },
+  /* 8: the first steps and the folded admin menu (B3a, B3c) are for new sites. A site that has answered a request before
+     ('seeded' is written on the first one) keeps the admin it knows: no first steps unasked, every page open. */
+  async env => {
+    if (!await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) return;
+    await env.DB.batch([['first_steps', 'off'], ['adm_menu', 'open']].map(([k, v]) => env.DB.prepare('INSERT OR IGNORE INTO settings(k, v) VALUES(?, ?)').bind(k, v)));
+  },
 ];
 let ready = null;
 function init(env) {
@@ -488,20 +498,6 @@ async function apiApply(c) {
     c.st('INSERT OR IGNORE INTO contacts VALUES(?,?,?,?,?,?)', email, name, role, 'requested', note, now()),
     c.st("UPDATE contacts SET status='requested', name=?, role=?, note=? WHERE email=? AND status IN ('donor', 'requested')", name, role, note, email)]);
   notify(c, `Promo pool application: ${name}`, `${name} <${email}>${role ? ' — ' + role : ''}\n\n${note}`, 'New promo pool application');
-  return json({ ok: true });
-}
-
-/* an artist who wants a site like this one: kept, and sent to you like a promo application */
-async function apiMycel(c) {
-  const s = await c.settings();
-  if (s.mycel_invite !== 'on' || s.why === 'off') throw new Err(404, 'Not found');
-  const b = await c.body();
-  await guard(c, b);
-  const email = normEmail(b.email), name = String(b.name || '').trim().slice(0, 200);
-  const link = String(b.link || '').trim().slice(0, 500), note = String(b.note || '').trim().slice(0, 2000);
-  if (!name) throw new Err(400, 'Please tell us your name or artist name.');
-  await c.run('INSERT INTO mycel_leads(name, email, link, note, created) VALUES(?,?,?,?,?)', name, email, link, note, now());
-  notify(c, `Mycel: ${name} wants a site`, `${name} <${email}>\n${link}\n\n${note}`, 'New Mycel request');
   return json({ ok: true });
 }
 
@@ -2416,9 +2412,12 @@ async function admLookBack(c) {
   await c.batch([['look_back_v', v], ['look_back', 'picture']].map(([k, x]) => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, x)));
   return json({ ok: true, v });
 }
+const FIRST_STEPS = ['off', 'seen', 'name', 'music', 'look', 'profile', 'legal'];
 async function admSettings(c) {
   const b = await c.body();
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
+  if ('adm_menu' in b && !['fold', 'open'].includes(b.adm_menu)) throw new Err(400, 'The admin menu is either fold or open.');
+  if ('first_steps' in b) b.first_steps = [...new Set(String(b.first_steps || '').split(/\s+/).filter(w => FIRST_STEPS.includes(w)))].join(' ');
   if (!creditOn(c.env)) for (const k of CREDIT_KEYS) delete b[k];
   if ('credit_url' in b && b.credit_url && !/^https?:\/\/[^\s]+$/i.test(String(b.credit_url).trim())) throw new Err(400, 'The credit link must start with https://.');
   if ('site_url' in b) {   // empty, or one https address without a path
@@ -3146,7 +3145,6 @@ const ROUTES = [
   R('POST', '/api/claim', apiClaim),
   R('POST', '/api/subscribe', apiSubscribe),
   R('POST', '/api/apply', apiApply),
-  R('POST', '/api/mycel', apiMycel),
   R('GET', '/api/(confirm|unsubscribe)', apiConfirm),
   R('GET', '/api/admin/subscribers', async c => json(await c.all("SELECT email, status, source, created, confirmed, token FROM subscribers ORDER BY created DESC")), true),
   R('DELETE', '/api/admin/subscriber', async c => { await c.run('DELETE FROM subscribers WHERE email=?', c.q.get('email') || ''); return json({ ok: true }); }, true),

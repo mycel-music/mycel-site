@@ -33,8 +33,9 @@ Rules for changing the code are in [CONTRIBUTING.md](CONTRIBUTING.md).
    may show a page called “Select a repository” instead of bringing you back. If it does, leave it and press the
    button above again: your GitHub account is now offered under *Git account*.
 3. On “Set up your application”:
+   - **the names:** the site, its database and its storage are each filled in as `my-music-site`. Put your own in
+     all three, like `your-name`: small letters, digits and dashes. The site's name becomes part of your first address;
    - tick **Create private Git repository**, unless you want your copy to be public;
-   - the names (the site, its database, its storage) can stay as suggested, or use your own;
    - **one question: an admin password** (`ADMIN_PASSWORD`). Choose a long one that you use nowhere else. It is the
      only key to your site;
    - leave everything else as it is.

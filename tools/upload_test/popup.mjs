@@ -287,7 +287,7 @@ try {
       /* the request keeps failing until the test lets go: once nothing else can move on, the bar and the mycelium stand still */
       const still = () => page.evaluate(() => ({ p: UP.p, shown: UP.shown, myc: UP.myc.info().shown, finished: UP.finished }));
       let m1 = await still(), m2 = null;
-      for (let i = 0; i < 40; i++) { await page.waitForTimeout(1000); m2 = await still(); if (m2.p === m1.p && m2.shown === m2.p && m1.shown === m2.shown) break; m1 = m2; }
+      for (let i = 0; i < 40; i++) { await page.waitForTimeout(1000); m2 = await still(); if (m2.p === m1.p && m2.shown === m2.p && m1.shown === m2.shown && m1.myc === m2.myc) break; m1 = m2; }   // the mycelium draws its last strokes a frame after the bar's last move: look until it stands too
       check(site.proxy.cut > 0 && !m2.finished && m2.p > 0 && m2.p < 1 && m2.p === m1.p && m2.shown === m2.p && m1.shown === m2.shown && m1.myc === m2.myc, 'the bar and the mycelium wait while the upload waits', JSON.stringify([m1, m2, site.proxy.cut]));
       held = false;
       await done(page); st = await up(page);

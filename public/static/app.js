@@ -1225,7 +1225,7 @@ const introText = st => st.intro?.trim() || ['Everything I’ve released streams
 /* The page that says why the site exists: the deal for listeners, the toolbox behind it, and Mycel. Each part of the
    toolbox comes with a screenshot (demo data) that slides in as it scrolls into view; parts whose module is off are left out. */
 function viewWhy() {
-  const st = S.site.settings, invite = st.mycel_invite === 'on';
+  const st = S.site.settings;
   document.title = 'Why this page exists – ' + st.artist;
   /* screenshots are taken at 2x and shown at half size, so they stay sharp on high-resolution screens. Each comes in a
      dark and a light version; CSS shows the one for the current theme, and a hidden lazy image is never downloaded. */
@@ -1235,49 +1235,26 @@ function viewWhy() {
   const row = (title, body, img) => h('section.w-row' + (n % 2 ? '.flip' : ''), h('div.w-txt.rv-t', h('p.eyebrow', String(++n).padStart(2, '0')), h('h3', title), ...[body].flat().map(t => h('p', t))),
     img && h('div.w-img.rv' + (n % 2 ? '' : '.from-l'), img));
   const deal = [
-    row('Free and in full', 'Every release, every track, as often as you like. No account and no ads. Nobody but me sees what you play.', shot('listen', 'A release with its tracks, Play, Buy and prices', 1448, 986)),
+    row('Free and in full', 'Every release, every track, as often as you like. No ads, and nobody but me sees what you play.', shot('listen', 'A release with its tracks, Play, Buy and prices', 1528, 1022)),
     shopOn() && row('Buy it, own it', ['MP3 or lossless: FLAC, WAV or AIFF. The file is yours, and it doesn’t disappear when a licence runs out or a platform changes its mind.',
-      'The money comes straight to me, and you can pay more than the price if you want to.'], shot('buy', 'The buy dialog: release or single track, format, your price', 1040, 1372)),
+      'The money comes straight to me, and you can pay more than the price if you want to.'], shot('buy', 'The buy dialog: release or single track, format, your price', 1040, 1400)),
     modOn('superfan') && row('Hear it first', 'There’s a superfan pass: twelve months of the music that isn’t out yet, streaming here before anyone else hears it. With a chat with me and the other superfans.',
-      shot('fans', 'A superfan playlist of sketches, with the superfan chat below', 1488, 1656))];
-  n = 0;
-  const tools = [
-    row('Private links', 'One link per person: a label, a DJ, my mastering engineer, a friend. Each one can run out on a date and allow downloads or not. It works while the release is still private.', shot('links', 'Private links, each with a role, colour, download switch and end date', 1440, 766)),
-    row('Control over every release', 'Public, unlisted, private, superfans only, or a teaser with no music yet. Streaming and downloads are set separately, and the page says who can hear what. The people I share with vote in, maybe or out on each track.', shot('access', 'An unreleased EP: who sees it, votes and notes per track', 1504, 1324)),
-    row('Who listened, and how far', 'Every play through a private link shows up: who it was, which track, and whether they made it to the end.', shot('stats', 'Plays per track and each play by link', 1440, 895)),
-    modOn('promo') && row('Promo pool', 'DJs, radio and press apply here and I approve them. Approved contacts get new music early, with downloads, and leave feedback pinned to the second.', shot('promo', 'Promo pool contacts, two waiting for approval', 1448, 805)),
-    modOn('team') && row('Team and roles', 'My label, agent, management and mastering engineer get their own sign-in. Each role decides what they can hear, download, share or see.', shot('roles', 'Roles and what each may do', 1170, 456)),
-    row('Mailing list', 'Double opt-in, so the addresses are real. And they’re mine, not a platform’s: export them whenever I want.', shot('list', 'Mailing list subscribers', 1448, 806))];
-  const f = { name: h('input', { type: 'text', autocomplete: 'name', required: true, placeholder: 'Name or artist name' }), email: h('input', { type: 'email', autocomplete: 'email', required: true, placeholder: 'you@example.com' }),
-    link: h('input', { type: 'url', placeholder: 'https://… Bandcamp, SoundCloud, your site' }), note: h('textarea', { rows: 3, placeholder: 'A few words about your music and what you’d need' }) };
-  const hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
+      shot('fans', 'A superfan playlist of sketches, with the superfan chat below', 1528, 1648))];
   let panel = null;
-  const form = invite && h('form.w-form', { onsubmit: async e => {
-    e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
-    try {
-      await api('mycel', { name: f.name.value, email: f.email.value, link: f.link.value, note: f.note.value, website: hp.value, ts: await hc.token() });
-      form.replaceWith(h('div.w-done', h('p', 'Thank you. We’ll get back to you by email.')));
-    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
-  } },
-    h('div.two', h('label.f', h('span', 'Name'), f.name), h('label.f', h('span', 'Email'), f.email)), h('label.f', h('span', 'Your music'), f.link), h('label.f', h('span', 'Note'), f.note), hp,
-    h('p.consent', 'We keep these details to answer you about Mycel, nothing else. ', h('a', { href: '/legal#privacy' }, 'Privacy')), hc.el, h('button.btn.solid', { type: 'submit' }, 'Send'), msg);
   $('#app').replaceChildren(h('div.why',
     h('header.wrap.w-hero', h('p.eyebrow', 'Why this page exists'), h('div.w-hero-g', h('h1.rv-t', 'A stream pays almost nothing. So here, it’s free.'), h('div.w-hero-r',
       h('p.w-lead.rv-t', 'On Spotify, Apple Music, YouTube, Amazon or Deezer, a stream pays an artist a fraction of a cent. Spotify doesn’t pay at all for a track with fewer than 1,000 streams a year. For music like mine that’s close enough to nothing that I’d rather just give it to you.'),
-      h('div.actions', h('a.btn.solid', { href: '/' }, I('play'), 'Start listening'), h('a.btn', { href: '#mycel' }, 'Want a page like this?'))))),
+      h('div.actions', h('a.btn.solid', { href: '/' }, I('play'), 'Start listening'), h('a.btn', { href: MYCEL_URL, target: '_blank', rel: 'noopener' }, 'Want a page like this?'))))),
     h('div.wrap.w-part', h('h2.w-h', 'The deal'), deal.filter(Boolean)),
     h('div.wrap.w-quote.rv-t', h('p', 'None of this depends on a platform. If a service shuts down tomorrow, this page is still here, and so is everything on it.')),
-    h('div.wrap.w-part', h('h2.w-h', 'The toolbox behind it'), h('p.w-sub', 'From the outside it’s a player and a shop. Behind it is everything I used to need five services for.'), tools.filter(Boolean)),
     h('section.wrap.w-mycel', { id: 'mycel' }, panel = h('div.w-mycel-in',
-      h('p.eyebrow', 'Mycel'), h('h2', invite ? 'Want a page like this?' : 'This page runs on Mycel'),
-      h('p', invite ? 'This site started as mine, and then other artists asked for one. So we’re turning it into Mycel, named after mycelium: lots of separate roots, one network underneath. Every artist runs their own copy, with their own music, buyers and mailing list, and no platform in the middle.'
-        : 'Mycel is named after mycelium: lots of separate roots, one network underneath. Every artist runs their own copy, with their own music, buyers and mailing list, and no platform in the middle.'),
-      h('p', 'You keep full control of the costs. They depend on where it’s hosted, how much music you store and how many people listen. For most artists it’s somewhere between about €1 a month (just the domain) and €10 a month for a big catalogue with lots of listeners.'),
-      invite ? [h('p', 'We’re starting with a few artists now. If you want a page like this, tell us about your music.'), form] : h('a.btn', { href: MYCEL_URL }, 'Find out about Mycel →')))));
-  /* the same mycelium as on the home page's card, here growing in from the right, beside the text and the form
-     (resting the pointer on it, not on the text or the fields, opens the lab) */
+      h('p.eyebrow', 'Mycel'), h('h2', 'This page runs on Mycel'),
+      h('p', 'Mycel is named after mycelium: lots of separate roots, one network underneath. Every artist runs their own site, with their own music, buyers and mailing list, and no platform in the middle.'),
+      h('a.btn', { href: MYCEL_URL, target: '_blank', rel: 'noopener' }, 'Want a page like this?')))));
+  /* the same mycelium as on the home page's card, here growing in from the right, beside the text
+     (resting the pointer on it, not on the text, opens the lab) */
   setTimeout(() => panel?.isConnected && mycelium(panel, { zones: [['r', 0, 1], ['t', .55, 1], ['b', .55, 1]], food: { x0: .6, x1: .92, y0: .1, y1: .9 }, P: { entries: 3 }, most: 30000,
-    dim: '.w-mycel-in > p, .w-mycel-in > h2, .w-form label > span, .w-form input, .w-form textarea, .w-form button, .w-form .consent, .w-done p, .w-mycel-in > .btn', quiet: 'p, h2, form, .w-done, a, button, input, textarea, select, label' }));
+    dim: '.w-mycel-in > p, .w-mycel-in > h2, .w-mycel-in > .btn', quiet: 'p, h2, a' }));
   /* slide in as they scroll into view; with reduced motion the CSS shows everything at once */
   const io = 'IntersectionObserver' in window && new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -12% 0px' });
   document.querySelectorAll('.why .rv, .why .rv-t').forEach(el => io ? io.observe(el) : el.classList.add('in'));
@@ -2806,7 +2783,6 @@ function viewLegal() {
         h('li', h('b', 'Purchases: '), 'when you buy a download, PayPal (PayPal (Europe) S.à r.l. et Cie, S.C.A., Luxembourg) handles the payment under its own privacy policy; this site never sees your card or bank details. From PayPal it receives your name, email address and country, and stores them with the order (what you bought, the price, the time, how often it was downloaded) to deliver the download, send the receipt and keep the records tax law requires (Art. 6(1)(b) and (c) GDPR). Orders are kept for 10 years (§ 147 AO).'),
         h('li', h('b', 'Superfan pass: '), 'buying a pass creates an account with your email address and name, so you can sign in with a link sent by email (no password). A cookie keeps that device signed in for 90 days. The account stores when your pass ends and when you last signed in; you can change the address after buying, and the account is deleted on request once the pass has ended (Art. 6(1)(b) GDPR).'),
         h('li', h('b', 'Supporters: '), 'if you bought a release or hold a superfan pass, you can add yourself to the supporters under a release: the name you choose, an optional line, favourite track and picture are shown there publicly; your email is not. You can change or remove your entry at any time, and it is only shown because you added it (Art. 6(1)(a) GDPR).'),
-        st.mycel_invite === 'on' && h('li', h('b', 'Mycel requests (the form on /why): '), 'your name, email, music link and note — only to answer you about a site of your own. Ask and they are deleted.'),
         h('li', h('b', 'Downloads: '), 'which file was downloaded and, for promo downloads, the email that unlocked it.'),
         h('li', h('b', 'Plays and private links: '), 'a play counter per track and how often a private link was opened. When you listen through a private link that was made for you, or signed in as a member of the team, ', st.artist, ' also sees which tracks you played and how far (seconds heard, furthest point, finished or not), under your name. Your browser also sends a random number with a private link, so the sender can see on how many devices the link is open; it is not tied to your name or IP address. Other plays are counted without anything that identifies you. Scanning one of the QR stickers adds one to a daily count, without anything about you. Messages in a release’s team chat are visible to everyone with a link to that release, with the name you give.'),
         h('li', h('b', 'Your browser: '), 'the site remembers your light/dark choice, unlocked downloads and private-link keys in local storage on your device. There are no advertising or tracking cookies. A login cookie exists only for the site owner.')),
@@ -3338,7 +3314,7 @@ const ADM_GROUPS = [
     ['downloads', 'Downloads', 'Who downloaded what.', 'Only you', 'recent'],
     ['visitors', 'Visitors', 'Visits to your page, counted without cookies.', 'Only you', 'statistics analytics cloudflare'],
     ['qr', 'QR scans', 'How often your stickers were scanned.', 'Only you', 'stickers codes']]],
-  ['Set-up', [['features', 'Features', 'Switch whole parts on or off: superfans, team, promo, chat, QR.', 'Only you', 'modules switch'],
+  ['Set-up', [['features', 'Features', 'Switch whole parts on or off: superfans, team, promo, chat, QR.', 'Only you', 'modules switch first steps admin menu folded groups'],
     ['address', 'Address', 'Where your site lives on the web, and your own domain.', 'Only you', 'domain url link workers.dev custom name web'],
     ['email', 'Email & alerts', 'How the site writes to you and to others.', 'Only you', 'notifications resend ntfy push mail'],
     ['payments', 'Payments', 'PayPal for the shop and the pass.', 'Only you', 'paypal sandbox live keys money'],
@@ -3346,6 +3322,8 @@ const ADM_GROUPS = [
     ['storage', 'Storage', 'How much space your music takes, and what it costs.', 'Only you', 'r2 cloudflare gb cost'],
     ['password', 'Password & sync key', 'Your admin password, the key of the laptop tool, and logging out.', 'Only you', 'logout sign out token key mycel.py laptop']]],
 ];
+/* the menu folded into groups (B3c, the setting adm_menu): each group is one row with this drawing */
+const ADM_GROUP_IC = { Music: 'releases', 'Your page': 'profile', People: 'team', Money: 'shop', Activity: 'feedback', 'Set-up': 'features' };
 const ADM_OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', removed: 'deleted', settings: 'profile' };
 const ADM_MOD = { promo: 'promo', team: 'team', qr: 'qr' };
 const ADM_SET = ['profile', 'look', 'sections', 'legal', 'donations', 'visitors', 'qr', 'features', 'address', 'email', 'bot', 'storage', 'password'];
@@ -3780,13 +3758,21 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         ...(st.credit_editable ? [f('Footer credit — “Made by …” instead of “Made with Mycel” (empty = Made with Mycel)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' })] : []))],
       look: () => lookEditor(st),
       sections: () => [section('The page “Why this page exists”', { form: true, about: 'A page at /why that tells visitors why you run your own site. ' + saves },
-        h('div.two', h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']])),
-          h('label.f', h('span', 'Mycel form on that page — requests come to you'), sel('mycel_invite', [['off', 'off'], ['on', 'on']])))),
+        h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']]))),
         admSee('Music, Mixes, Live, Press, Merch and Bio show on your home page as soon as they have content. Their order, and hiding one, is in ', 'look'),
         admSee('Whole parts, such as the promo pool or the chat, are switched on and off in ', 'features')],
-      features: () => section('Features', { form: true, about: 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Money → Shop.' },
-        h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = select({ 'aria-label': label, value: st['mod_' + k] || 'on' }, ['on', 'off']); autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
-          return h('label.f', h('span', h('b', label), ' — ', about), el); }))),
+      features: () => { const menu = st.adm_menu === 'open' ? 'open' : 'fold', runs = fsRuns(st);
+        const setMenu = v => async () => { try { await api('admin/settings', { adm_menu: v }); await loadSite(); toast('Saved'); again(); } catch (e) { toast(`Not saved: ${e.message}`); } };
+        return [section('Features', { form: true, about: 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Money → Shop.' },
+          h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = select({ 'aria-label': label, value: st['mod_' + k] || 'on' }, ['on', 'off']); autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
+            return h('label.f', h('span', h('b', label), ' — ', about), el); }))),
+        section('Admin menu', { form: true, about: 'How the list of admin pages is shown. Folded, each group is one row and opens with a click. The search field finds every page either way.' },
+          h('div.seg', { role: 'group', 'aria-label': 'Admin menu' }, [['fold', 'Folded into groups'], ['open', 'Every page open']].map(([v, l]) =>
+            h('button' + (menu === v ? '.on' : ''), { type: 'button', 'data-menu': v, 'aria-pressed': String(menu === v), onclick: setMenu(v) }, l)))),
+        section('First steps', { form: true, about: 'The short list a new site starts with: name, first music, look, profile, legal page. '
+          + (runs ? 'It is on your Overview now. Putting it away deletes nothing.' : 'Showing it again deletes nothing; steps that are done stay ticked.') },
+          h('div.actions', runs ? h('button.btn', { type: 'button', 'data-fs': 'off', onclick: async () => { await fsSet(f => f.add('off')); toast('The first steps are put away'); again(); } }, 'Put the first steps away')
+            : h('button.btn', { type: 'button', 'data-fs': 'on', onclick: async () => { await fsSet(f => { for (const k of ['off', ...FS_STEPS.map(x => x[0])]) f.delete(k); }); go('/admin'); } }, 'Show the first steps again')))]; },
       donations: () => section('Donations', { form: true, about: saves }, f('Donation link — PayPal.me, Bandcamp, Ko-fi…', 'donation_url', { ph: 'https://' }), f('Text shown next to the donate button', 'donation_note', { area: true }),
         h('p.msg', 'People outside the promo pool can unlock a download after following this link. It is an honour system: the site does not check that a payment arrived.')),
       legal: () => section('Legal (Impressum)', { form: true, about: 'German law requires a name and a postal address where you can be reached (not a P.O. box). They appear on the Impressum page.' },
@@ -3836,16 +3822,28 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
   const items = [], none = h('p.msg.adm-none', { hidden: true }, 'No page matches. Try another word.');
   const find = h('input', { type: 'search', placeholder: 'Search settings', 'aria-label': 'Search settings', value: S.admFind || '', autocomplete: 'off' });
   const filter = () => { const q = (S.admFind = find.value).trim().toLowerCase(); let any = false;
+    nav.classList.toggle('adm-finding', !!q);   // a search looks into folded groups too
     for (const g of nav.querySelectorAll('.adm-grp')) { let n = 0;
       for (const a of g.querySelectorAll('.adm-item')) { const hit = !q || a.dataset.q.includes(q); a.hidden = !hit; if (hit) n++; }
       g.hidden = !n; any ||= n > 0; }
     none.hidden = any; };
   find.oninput = filter;
-  find.onkeydown = e => { if (e.key !== 'Enter') return; const a = nav.querySelector('.adm-item:not([hidden])'); if (a && find.value.trim()) { S.admFind = ''; go(a.getAttribute('href')); } };
+  find.onkeydown = e => { if (e.key !== 'Enter') return; const a = nav.querySelector('.adm-grp .adm-item:not([hidden])'); if (a && find.value.trim()) { S.admFind = ''; go(a.getAttribute('href')); } };
+  /* folded (new sites, or chosen in Set-up → Features): one group is open at a time, the one of the page you are on to begin with */
+  const fold = st.adm_menu !== 'open', here = admPage(tab).g, runs = fsRuns(st);
+  if (S.admAt !== tab) { S.admAt = tab; if (here) S.admOpen = here; }
+  const openGrp = g => { S.admOpen = S.admOpen === g ? '' : g;
+    for (const el of nav.querySelectorAll('.adm-fold')) { const on = el.dataset.g === S.admOpen; el.classList.toggle('open', on); el.firstChild.setAttribute('aria-expanded', String(on)); } };
+  const steps = runs && fsSteps(d), dealt = runs && steps.filter(x => x.done || x.skipped).length;
   const nav = h('nav.adm-nav', { 'aria-label': 'Admin pages' },
     h('div.adm-who', avatarEl(st.artist), h('div', h('b', st.artist), h('small', location.host))),
     h('label.adm-find', admIc('search'), find),
-    groups.filter(g => g[1].length).map(([g, ps]) => h('div.adm-grp', g && h('div.t-cap', g), ps.map(([k, t, about, , q]) => { const nt = note[k];
+    /* the first steps: on a laptop one row that leads to the Overview, on a phone the path itself, above the list of pages */
+    runs && h('a.adm-item.fs-navrow', { href: '/admin' }, fsMoon(dealt / steps.length), h('span', 'First steps'), h('span.tag', `${steps.filter(x => x.done).length} of ${steps.length}`)),
+    runs && fsCard(d),
+    groups.filter(g => g[1].length).map(([g, ps]) => h('div.adm-grp' + (fold && g ? '.adm-fold' + (S.admOpen === g ? '.open' : '') : ''), { 'data-g': g || null },
+      g && (fold ? h('button.adm-fold-h', { type: 'button', 'aria-expanded': String(S.admOpen === g), onclick: () => openGrp(g) }, admIc(ADM_GROUP_IC[g]), h('span', g), h('small', String(ps.length)), admIc('next', '.adm-fold-go'))
+        : h('div.t-cap', g)), ps.map(([k, t, about, , q]) => { const nt = note[k];
       return h('a.adm-item' + (k === tab ? '.on' : ''), { href: '/admin/' + k, 'data-q': `${t} ${about} ${q} ${g}`.toLowerCase(), 'aria-current': k === tab ? 'page' : null },
         admIc(k), h('span', t), nt ? h('span.tag' + (nt[1] ? '.hot' : ''), nt[0]) : h('span'), admIc('next', '.adm-go')); }))), none);
   const pg = admPage(tab);
@@ -3856,6 +3854,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
   app.replaceChildren(h('div.wrap.adm' + (bare ? '.adm-bare' : ''), nav, h('div.adm-pg', head, body)));
   if (S.admFind) filter();
   nav.scrollTop = oldTop;
+  fsWelcome(tab, quiet);
   const on = nav.querySelector('.adm-item.on');
   if (on && nav.scrollHeight > nav.clientHeight && (on.offsetTop < nav.scrollTop || on.offsetTop + on.offsetHeight > nav.scrollTop + nav.clientHeight)) nav.scrollTop = on.offsetTop - nav.clientHeight / 2;
   syncRows();
@@ -4014,18 +4013,26 @@ async function admOverview(d) {
   const todo = (done, t, about, act) => h('li' + (done ? '.done' : ''), admIc(done ? 'done' : 'todo'), h('div', h('b', t), h('small', about)), !done && act);
   const to = (k, t) => h('a', { href: '/admin/' + k }, t);
   const quest = (art, t, about, o) => h(o.href ? 'a.ov-quest' : 'button.ov-quest', { type: o.href ? null : 'button', ...o }, h('span.ov-quest-in', upSide(art), h('span', h('b', t), h('small', about))));
+  const runs = fsRuns(st), away = !runs && S.fsAway;
+  const cards = () => OV_CARDS(), two = () => OV_TWO();
+  /* while the first steps run (B3a): a greeting, the path, and everything else folded away, not removed */
+  if (runs) return h('div.ov', h('div.ov-top', h('span.t-cap', hello), h('h1', st.artist)), fsCard(d),
+    h('details.fs-all', { open: fsSteps(d).every(x => x.done || x.skipped) }, h('summary', admIc('next'), 'Your whole admin, at a glance'), cards(), two()));   // at the end it is open: the To do list has what was skipped
   return h('div.ov',
     h('div.ov-top', h('span.t-cap', hello), h('h1', st.artist),
       h('div.ov-pills', pill(pls.length ? `${pls.length} in your library · ${pub} public` : 'No music yet', pls.length ? '' : 'off'),
         pill(mail ? 'Email works' : 'Email isn’t set up', mail ? '' : 'warn'), pill(legal ? 'Legal page filled in' : 'Legal page is empty', legal ? '' : 'warn'), pill('Shop is ' + shop, st.shop === 'on' ? '' : 'off'))),
-    h('div.ov-cards',
+    away && h('p.msg.fs-away', 'The first steps are put away. ', h('button.fs-link', { type: 'button', onclick: async () => { S.fsAway = false; await fsSet(f => f.delete('off')); route(); } }, 'Show them again'),
+      ' You also find them under Set-up → Features.'),
+    cards(), two());
+  function OV_CARDS() { return h('div.ov-cards',
       card('releases', 'Music', 'Releases, mixes, gigs and merch.', fact('Releases', `${pls.length} · ${pub} public`), fact('Tracks', d.tracks.length)),
       card('profile', 'Your page', 'What visitors read and see.', fact('Look', lookName(st)), fact('Legal page', legal ? 'filled in' : 'empty', !legal)),
       card('newsletter', 'People', 'Fans, promo list and team.', fact('Newsletter', subs.length), modOn('promo') ? fact('Promo list', d.contacts.length) : fact('Promo list', 'off')),
       card('shop', 'Money', 'Shop, pass, donations, sales.', fact('Shop', shop), fact('Sales this month', d.sales_month?.n ? `${eur(d.sales_month.cents)} · ${d.sales_month.n}` : eur(0))),
       card('feedback', 'Activity', 'Feedback, downloads, visitors.', fact('Feedback', d.feedback.length), fact('Visitors', st.analytics_token ? 'counted' : 'off')),
-      card('features', 'Set-up', 'Accounts and keys, once.', fact('Email', mail ? 'works' : 'not set up', !mail), fact('Storage', `${(d.storage_bytes / 1e9).toFixed(1)} of ${R2_FREE_GB} GB`))),
-    h('div.ov-two',
+      card('features', 'Set-up', 'Accounts and keys, once.', fact('Email', mail ? 'works' : 'not set up', !mail), fact('Storage', `${(d.storage_bytes / 1e9).toFixed(1)} of ${R2_FREE_GB} GB`))); }
+  function OV_TWO() { return h('div.ov-two',
       h('div', h('div.t-cap', 'To do'), h('ul.ov-todo',
         todo(d.tracks.length > 0, 'Add your first music', 'Your files become a release, with cover and tracklist.', h('button', { type: 'button', onclick: () => upOpen() }, 'Add music')),
         todo(!!(st.bio || st.socials.length), 'Write your profile', 'A bio and your links, for the bottom of your page.', to('profile', 'Profile')),
@@ -4035,7 +4042,103 @@ async function admOverview(d) {
       h('div', h('div.t-cap', 'Side quests'), h('div.ov-quests',
         quest('more', 'Add music', 'Drop files anywhere, or choose them.', { onclick: () => upOpen() }),
         quest('link', 'Make a private link', 'Open a release, then Share: for one person, even before it is out.', { href: '/admin/releases' }),
-        quest('open', 'See your page', 'The way your visitors see it.', { href: '/' })))));
+        quest('open', 'See your page', 'The way your visitors see it.', { href: '/' })))); }
+}
+
+/* The first steps of a new site (B3a): a welcome window that asks the name once, then a path of five steps on the Overview,
+   only the next one open. A step is done when the site's own data says so; the setting first_steps (owner only) keeps
+   what cannot be read from the data: put away ('off'), the welcome window was shown ('seen'), and the steps skipped.
+   A site that existed before has 'off' (the worker's migration 8) and never sees any of this unasked. */
+const FS_NAME = 'My music';   // the Worker's DEFAULTS.artist: a site that still carries it has no name yet
+const FS_STEPS = [   // key, drawing, title, what it is, the button
+  ['name', 'profile', 'Name your site', 'Your name stands on top of your page, in the browser tab, and on tracks that carry no artist name.', 'Name it'],
+  ['music', 'releases', 'Add your first music', 'Choose files or a folder. They become a release with cover and tracklist. Only you can open it until you decide who else can.', 'Add music'],
+  ['look', 'look', 'Choose a look', 'A preset, a colour and the order of your sections. Visitors see a change at once.', 'Open Look'],
+  ['profile', 'feedback', 'Write your profile', 'A few lines about you, and your links.', 'Open Profile'],
+  ['legal', 'legal', 'Fill in the legal page', 'A name and a postal address for the Impressum page. German law asks for them; rules elsewhere differ.', 'Open Legal page'],
+];
+const fsFlags = st => String(st.first_steps || '').split(' ').filter(Boolean);
+const fsRuns = st => !fsFlags(st).includes('off');
+const fsSet = async change => { const f = new Set(fsFlags(S.site.settings)); change(f); await api('admin/settings', { first_steps: [...f].join(' ') }); await loadSite(); };
+function fsSteps(d) {
+  const st = d.settings, skip = fsFlags(st), n = d.tracks.length;
+  const done = { name: st.artist !== FS_NAME && st.artist, music: n > 0 && (n === 1 ? '1 track' : n + ' tracks'), look: lookTouched(st) && lookName(st),
+    profile: !!(st.bio || st.socials.length) && 'written', legal: !!(st.legal_name && st.legal_address) && 'filled in' };
+  return FS_STEPS.map(([k, ic, t, about, act]) => ({ k, ic, t, about, act, done: done[k] || '', skipped: !done[k] && skip.includes(k) }));
+}
+/* the moon: new (a dotted ring) to full, lit from the right; k from 0 to 1 */
+const fsMoon = k => { const rx = (Math.abs(1 - 2 * k) * 9).toFixed(2);
+  return h('span.adm-ic.fs-moon', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${k >= 1 ? '<circle class="s" cx="12" cy="12" r="9"/>' : k > 0 ? `<path class="s" d="M12 3A9 9 0 0 1 12 21A${rx} 9 0 0 ${k < .5 ? 0 : 1} 12 3z"/>` : ''}<circle cx="12" cy="12" r="9"${k ? '' : ' class="d"'}/></svg>` }); };
+function fsCard(d) {
+  const steps = fsSteps(d), total = steps.length, done = steps.filter(x => x.done).length, skipped = steps.filter(x => x.skipped), now = steps.find(x => !x.done && !x.skipped);
+  const act = (x, cls) => x.k === 'name' ? h('button' + cls, { type: 'button', 'data-step': x.k, onclick: async () => { if (await fsName('step') === 'saved') route(); } }, x.act)
+    : x.k === 'music' ? h('button' + cls, { type: 'button', 'data-step': x.k, onclick: () => upOpen() }, x.act) : h('a' + cls, { href: '/admin/' + x.k, 'data-step': x.k }, x.act);
+  const top = (k, t, ...text) => h('div.fs-top', fsMoon(k), h('h2', t), h('p', text));
+  if (!now) return h('div.fs-card', { role: 'region', 'aria-label': 'First steps' },
+    top(1, skipped.length ? 'That was the first steps' : 'Your site is set up', skipped.length ? `${done} of ${total} done, ${skipped.length} skipped. ` : 'All five first steps are done. From here it is yours.',
+      skipped.length ? (skipped.some(x => x.k !== 'name') ? 'What you skipped waits in the To do list on this page.' : 'You can name your site any time under Your page → Profile.') : ''),
+    h('div.fs-steps', h('div.ov-quests',
+      h('a.ov-quest', { href: '/' }, h('span.ov-quest-in', upSide('open'), h('span', h('b', 'See your page'), h('small', 'The way your visitors see it.')))),
+      d.tracks.length > 0 && h('a.ov-quest', { href: '/admin/releases' }, h('span.ov-quest-in', upSide('link'), h('span', h('b', 'Make a private link'), h('small', 'Open a release, then Share: for one person, even before it is out.')))))),
+    h('div.fs-foot', h('small', 'You find the first steps again under Set-up → Features.'),
+      h('button.btn.sm', { type: 'button', 'data-fs': 'close', onclick: async () => { await fsSet(f => f.add('off')); route(); } }, 'Close the first steps')));
+  return h('div.fs-card', { role: 'region', 'aria-label': 'First steps' },
+    top((done + skipped.length) / total, 'First steps', h('b', `${done} of ${total} done.`), ' In any order, at any time. The list keeps itself up to date.'),
+    h('ol.fs-steps', steps.map(x => x.done ? h('li.fs-step.done', h('span.fs-pic', admIc('done')), h('div', h('b', x.t)), h('span.fs-state', x.done))
+      : x === now ? h('li.fs-step.now', h('span.fs-pic', admIc(x.ic)), h('div', h('b', x.t), h('small', x.about), h('div.fs-acts', act(x, '.btn.sm.solid'),
+          h('button.fs-link', { type: 'button', 'data-skip': x.k, onclick: async () => { await fsSet(f => f.add(x.k)); route(); } }, x.k === 'look' ? 'Keep the look as it is' : 'Skip this step'))), h('span.fs-state', 'next'))
+      : h('li.fs-step' + (x.skipped ? '.skip' : ''), h('span.fs-pic', admIc(x.ic)), h('div', h('b', x.t), x.skipped && h('small', x.k === 'look' ? 'Kept as it is.' : 'Skipped.')), act(x, '.fs-link')))),
+    h('div.fs-foot', h('small', `Your page is online at ${location.host}.`),
+      h('button.fs-link', { type: 'button', 'data-fs': 'skip', onclick: async () => { await fsSet(f => f.add('off')); S.fsAway = true; route(); } }, 'Skip the first steps')));
+}
+const FS_WEL_ART = '<svg viewBox="0 0 220 88" aria-hidden="true"><defs><clipPath id="fs-sky"><rect width="220" height="66"/></clipPath></defs><path d="M24 66h172"/><g clip-path="url(#fs-sky)"><circle class="rise soft" cx="110" cy="62" r="30"/></g><circle class="dash" cx="110" cy="62" r="46" clip-path="url(#fs-sky)"/><circle class="soft" cx="62" cy="40" r="2.5"/><circle class="soft" cx="166" cy="30" r="1.8"/></svg>';
+/* The window that asks the name. kind: 'welcome' (the first visit, with a tagline and a way to skip all first steps),
+   'step' (from the path), 'upload' (before the first upload, because tracks without an artist name get the site's).
+   → 'saved', 'later' (Not now / Upload anyway), 'off' (skip the first steps), or null when it was closed */
+function fsName(kind) {
+  return new Promise(done => {
+    const st = S.site.settings, up = kind === 'upload', wel = kind === 'welcome', host = location.host;
+    const name = h('input', { type: 'text', placeholder: 'Your artist or band name', autocomplete: 'off', maxLength: 120, value: st.artist === FS_NAME ? '' : st.artist });
+    const tag = !up && h('input', { type: 'text', placeholder: 'One line under your name', autocomplete: 'off', maxLength: 200, value: st.tagline || '' });
+    const pn = h('b'), pt = h('small'), msg = h('div.msg.err', { role: 'alert' });
+    const peek = () => { const n = name.value.trim(); pn.textContent = n || FS_NAME; pn.classList.toggle('fs-none', !n); pt.textContent = tag ? tag.value.trim() : ''; };
+    const end = v => { S.askDone = null; closeModal(); done(v); };
+    const save = async () => { const n = name.value.trim(); if (!n) { msg.textContent = 'Type a name first.'; return name.focus(); }
+      try { await api('admin/settings', tag ? { artist: n, tagline: tag.value.trim() } : { artist: n }); await loadSite(); end('saved'); } catch (e) { msg.textContent = `Not saved: ${e.message}`; } };
+    openModal(h('form.dlg.fs-wel', { oninput: peek, onsubmit: e => { e.preventDefault(); save(); } },
+      wel && h('div.fs-wel-art', { innerHTML: FS_WEL_ART }),
+      h('h2', wel ? 'Your site is online' : up ? 'First, your name' : 'Name your site'),
+      h('p.dlg-lead', wel ? [`It lives at `, h('code', host), S.site.playlists.length ? '. ' : ' and is still empty. ', 'One question before anything else: what is it called?']
+        : up ? `Tracks that carry no artist name get your site’s name, and yours is still “${FS_NAME}”. What should it be?` : 'Your name stands on top of your page, in the browser tab, and on tracks that carry no artist name.'),
+      h('label.f', h('span', 'Artist name'), name), tag && h('label.f', h('span', 'Tagline (optional)'), tag),
+      h('div.fs-peek', h('span.t-cap', 'Where it will stand'), h('div.fs-peek-bar', pn, pt), h('ul', h('li', 'Top of your page'), h('li', 'Browser tab'), h('li', 'Tracks without an artist name'))),
+      msg,
+      h('div.dlg-btns', h('button.btn', { type: 'button', onclick: () => end('later') }, wel ? 'Not now' : up ? 'Upload anyway' : 'Cancel'),
+        h('button.btn.solid', { type: 'submit' }, up ? 'Save and add music' : wel ? 'Save and go on' : 'Save')),
+      wel && h('button.fs-link', { type: 'button', 'data-fs': 'skip', onclick: () => end('off') }, 'I know my way around: skip the first steps')));
+    $('#modal .sheet').classList.add('sheet-dlg');
+    S.askDone = done; peek();
+    if (matchMedia('(pointer: fine)').matches) setTimeout(() => name.focus(), 30);   // on a phone the keyboard would cover the window before it is read
+  });
+}
+/* the first visit to the admin of a site without a name: the welcome window, once */
+async function fsWelcome(tab, quiet) {
+  const st = S.site.settings;
+  if (quiet || S.fsBusy || tab !== 'overview' || !fsRuns(st) || st.artist !== FS_NAME || fsFlags(st).includes('seen') || !$('#modal').hidden || UP) return;
+  S.fsBusy = true;
+  try { await fsSet(f => f.add('seen'));
+    const r = await fsName('welcome');
+    if (r === 'off') { await fsSet(f => f.add('off')); S.fsAway = true; }
+    if (r === 'off' || r === 'saved') route();
+  } catch {} finally { S.fsBusy = false; }
+}
+/* before the first upload on a site without a name: ask once, then open Add music as it was asked for */
+function fsBeforeUpload(files, into) {
+  const st = S.site.settings;
+  if (S.fsAsked || !fsRuns(st) || st.artist !== FS_NAME) return false;
+  S.fsAsked = true;
+  fsName('upload').then(r => r && upOpen(files, into));
+  return true;
 }
 
 { const l = new URLSearchParams(location.search).get('list');  // arriving from a confirm / unsubscribe link
@@ -4819,6 +4922,7 @@ function upPaint(all) {
    cover, who can see it and downloads stay as they are unless changed here. Closing never deletes it. */
 function upOpen(files, into) {
   if (!S.site?.admin) return;
+  if (!UP && fsBeforeUpload(files, into)) return;
   if (UP && into && UP.pl?.id !== into.id) { if (UP.min) upRestore(); return toast('Another upload is still open. Finish or close it first, then add music here.'); }
   if (UP) { if (UP.min) upRestore(); if (files?.length) upAdd(files); return; }
   const U = UP = { kind: 'release', chosen: false, guessed: false, files: [], step: files?.length ? 2 : 1, finished: false, min: false, adding: 0, n: 0, gen: 0, keep: S.site.settings.keep_originals === 'on',
