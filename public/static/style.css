@@ -251,6 +251,7 @@ label.inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .pill { grid-area: nav; display: flex; padding: var(--sp-1); gap: var(--sp-0); border: 1px solid var(--fg); border-radius: var(--r-pill); background: var(--panel);
   min-width: 0; overflow-x: auto; scrollbar-width: none; }   /* never wider than the screen; scrolls sideways if items ever outgrow it */
 .pill::-webkit-scrollbar { display: none; }
+.pill:empty { display: none; }   /* a site with no sections yet has nothing to link to */
 .pill a { flex: 1 0 auto; text-align: center; padding: var(--sp-2) var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-body); font-weight: var(--fw-semi); white-space: nowrap; transition: background var(--dur), color var(--dur); }
 @media (max-width: 359px) { .pill a { font-size: var(--fs-text); padding: var(--sp-2) var(--sp-2); } }
 .pill a:hover { background: var(--sunk); }
