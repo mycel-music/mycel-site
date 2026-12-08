@@ -22,7 +22,7 @@ const OWN = f => f === 'wrangler.jsonc' || f === 'mycel-update.json' || f === '.
 const WHO = ['-c', 'user.name=Mycel update', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com'];
 const git = (dir, ...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const out = [];
-const say = s => out.push(s);
+const say = (...lines) => out.push(...lines);
 const done = code => { console.log(out.join('\n')); process.exit(code); };
 const readJson = p => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
 const versionOf = dir => readJson(join(dir, 'updates.json'))?.versions?.[0] || null;

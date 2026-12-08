@@ -71,6 +71,8 @@ check(read(r.view, '.github/workflows/mycel-update.yml') === read(root, 'tools/u
 const differ = git(mycel, 'ls-files').split('\n').filter(f => !['wrangler.jsonc', 'package.json'].includes(f) && (!existsSync(join(r.view, f)) || !readFileSync(join(r.view, f)).equals(readFileSync(join(mycel, f)))));
 check(!differ.length, 'every other file is exactly Mycel’s', differ.slice(0, 3).join(', '));
 check(r.text.includes(`now on **${NEW}**`) && r.text.includes('Cloudflare puts it live'), 'the run’s page says what happened', r.text.split('\n')[1]);
+const notes = json(root, 'updates.json').versions[0].lines;
+check(notes.every(l => r.text.includes('- ' + l)) && /\d+ files changed, \d+ new, \d+ removed/.test(r.text), 'and lists what the version brings and how many files changed');
 check(git(r.view, 'log', '-1', '--format=%an') === 'Mycel update', 'the commit is by “Mycel update”');
 
 r = run(bare, 'daily');
@@ -82,7 +84,7 @@ check(r.code === 0 && r.head === 'Mycel updates paused' && json(r.view, 'mycel-u
 r = run(bare, 'daily');
 check(r.code === 0 && r.head === 'Mycel updates paused' && r.text.includes('paused'), 'a paused site is left alone by the daily run');
 r = run(bare, 'undo the last update');
-check(r.code === 0 && r.head.startsWith(`Undo Mycel update ${NEW}`), 'undo makes one commit that reverts the update', r.head);
+check(r.code === 0 && r.head.startsWith(`Undo Mycel update ${NEW}`) && r.text.includes('resume updates'), 'undo makes one commit that reverts the update, and says how to resume', r.head);
 check(json(r.view, 'updates.json').versions[0].version === OLD && existsSync(join(r.view, 'old-only.txt')) && json(r.view, 'package.json').scripts.deploy === 'wrangler deploy --old', 'the files are as before the update');
 check(json(r.view, 'mycel-update.json').paused && read(r.view, 'sites/mine/notes.txt').length > 0, 'updates stay paused; the site’s own files stay');
 r = run(bare, 'undo the last update');
@@ -97,7 +99,7 @@ check(r.code === 0 && r.head === `Mycel update ${NEW}` && r.text.includes('befor
 const before = git(bare2, 'rev-parse', 'HEAD');
 const broken = join(tmp, 'broken'); git(tmp, 'clone', '-q', mycel, broken); rmSync(join(broken, 'updates.json'));
 r = run(bare2, 'update now', broken);
-check(r.code === 1 && r.text.includes('did not go through') && git(bare2, 'rev-parse', 'HEAD') === before, 'a broken Mycel version: the run fails and the site is not touched');
+check(r.code === 1 && r.text.includes('did not go through') && r.text.includes('no updates.json') && git(bare2, 'rev-parse', 'HEAD') === before, 'a broken Mycel version: the run fails, says why, and the site is not touched');
 r = run(bare2, 'make coffee');
 check(r.code === 1 && git(bare2, 'rev-parse', 'HEAD') === before, 'an unknown choice changes nothing');
 const ahead = join(tmp, 'ahead'); git(tmp, 'clone', '-q', '-b', 'stable', mycel, ahead); git(ahead, 'reset', '-q', '--hard', 'HEAD~1');
