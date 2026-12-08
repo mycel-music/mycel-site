@@ -94,7 +94,7 @@ try {
       await page.locator('.adm-fold-h', { hasText: 'Your page' }).click();
       check(await rows(page) === 5 && await page.locator('.adm-fold-h', { hasText: 'Your page' }).getAttribute('aria-expanded') === 'true', 'a click opens a group: its four pages show', `${await rows(page)} rows`);
       await page.locator('.adm-fold-h', { hasText: 'Set-up' }).click();
-      check(await rows(page) === 8 && await page.locator('.adm-fold-h', { hasText: 'Your page' }).getAttribute('aria-expanded') === 'false' && await nav.evaluate(e => e.scrollHeight <= e.clientHeight), 'opening another closes the first; the biggest group still fits', `${await rows(page)} rows`);
+      check(await rows(page) === 9 && await page.locator('.adm-fold-h', { hasText: 'Your page' }).getAttribute('aria-expanded') === 'false' && await nav.evaluate(e => e.scrollHeight <= e.clientHeight), 'opening another closes the first; the biggest group still fits', `${await rows(page)} rows`);
       await page.locator('.adm-fold-h', { hasText: 'Set-up' }).click();
       check(await rows(page) === 1, 'a second click closes it');
       await page.locator('.adm-find input').fill('paypal');
@@ -133,9 +133,9 @@ try {
       check(await page.locator('.adm-pg .sec h2').allInnerTexts().then(x => x.join()) === 'Features,Admin menu,First steps', 'Features has “Admin menu” and “First steps”');
       await scan(page, 'Features'); await shot(page, '05-features');
       await page.locator('[data-menu="open"]').click(); await page.waitForTimeout(900);
-      check(await rows(page) === 29 && !await page.locator('.adm-fold-h').count() && (await settings()).adm_menu === 'open' && await page.locator('[data-menu="open"]').getAttribute('aria-pressed') === 'true', '“Every page open” shows all 29 pages and is saved', `${await rows(page)} rows`);
+      check(await rows(page) === 30 && !await page.locator('.adm-fold-h').count() && (await settings()).adm_menu === 'open' && await page.locator('[data-menu="open"]').getAttribute('aria-pressed') === 'true', '“Every page open” shows all 30 pages and is saved', `${await rows(page)} rows`);
       await page.locator('[data-menu="fold"]').click(); await page.waitForTimeout(900);
-      check(await rows(page) === 8 && (await settings()).adm_menu === 'fold', '“Folded into groups” folds them again', `${await rows(page)} rows`);
+      check(await rows(page) === 9 && (await settings()).adm_menu === 'fold', '“Folded into groups” folds them again', `${await rows(page)} rows`);
       await page.locator('[data-fs="on"]').click(); await page.waitForTimeout(1000);
       check(/\/admin$/.test(page.url()) && await now(page) === 'Add your first music' && /3 of 5 done/.test(await cardText(page)) && !await page.locator('.fs-step.skip').count(), '“Show the first steps again”: what was done stays ticked, what was skipped is open again', page.url());
       await page.locator('.adm-pg [data-fs="skip"]').click(); await page.waitForTimeout(900);
@@ -210,8 +210,8 @@ try {
     const ctx = await browser.newContext({ viewport: sizes.laptop });
     await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
     const page = await ctx.newPage(); await page.goto(site.front + '/admin'); await page.waitForTimeout(1200);
-    check(await page.locator('#modal').isHidden() && !await page.locator('.fs-card, .fs-navrow, .adm-fold-h').count() && await page.locator('.adm-grp .adm-item:visible').count() === 29 && await page.locator('.ov-pills').isVisible(),
-      'its admin looks as before: no window, no path, all 29 pages');
+    check(await page.locator('#modal').isHidden() && !await page.locator('.fs-card, .fs-navrow, .adm-fold-h').count() && await page.locator('.adm-grp .adm-item:visible').count() === 30 && await page.locator('.ov-pills').isVisible(),
+      'its admin looks as before: no window, no path, all 30 pages');
     await browser.close(); }
 } catch (e) { bad++; console.log('  FAIL the test stopped: ' + (e.stack || e)); }
 finally {

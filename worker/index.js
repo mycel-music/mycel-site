@@ -24,9 +24,13 @@
 import TEMPLATE from '../templates/index.html';
 import { lookOf, lookCss, themeColors, sectionsOf, checkSetting } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
 import SEED from '../seed.json';
+import UPDATES from '../updates.json';
 import { EmailMessage } from 'cloudflare:email';
 
 const enc = new TextEncoder();
+/* The version of Mycel this code is: the newest entry of updates.json (B2). It is part of the files, not the commit:
+   a site made with the Deploy button has a commit of its own, so its commit number says nothing about the version. */
+const VERSION = UPDATES.versions[0];
 /* Modules: switched in Admin → Set-up → Features. Off hides the feature and closes its API; data stays.
    The shop has its own switch (off / only you / everyone) in Admin → Shop. */
 const MODULES = {
@@ -595,7 +599,8 @@ async function apiSite(c) {
     fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email } : null, setup: false,
     /* a team member's private and unlisted releases, which the public lists leave out */
     shared: given.size ? (await c.all(PL_AGG + ` WHERE p.id IN (${[...given].map(() => '?').join(',')}) AND p.visibility IN ('private', 'unlisted') GROUP BY p.id ORDER BY p.created DESC`, ...given)).map(plBrief) : [],
-    playlists: pls.map(p => admin ? plBrief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : plBrief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10) });
+    playlists: pls.map(p => admin ? plBrief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : plBrief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10),
+    mycel: admin ? VERSION : { version: VERSION.version } });
 }
 
 /* how many different browsers opened a private link: each browser sends a random id of its own (no IP, no name).
@@ -3076,10 +3081,11 @@ async function robots(c) {
 }
 /* "I am a Mycel site": the one answer any other page may read (it allows every origin). Mycel's setup guide asks it from
    the artist's own browser, to see that the new address answers, so the address never passes through Mycel. It says only
-   what the home page already shows: that this is a Mycel site, and its name. No cookies are read, nothing is counted. */
+   what every visitor can already read: that this is a Mycel site, its name, and the version of Mycel it runs (which
+   /api/site gives too). No cookies are read, nothing is counted. */
 async function mycelHello(c) {
   const s = await c.settings();
-  return json({ mycel: 1, name: s.artist || DEFAULTS.artist }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' });
+  return json({ mycel: 1, name: s.artist || DEFAULTS.artist, version: VERSION.version }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' });
 }
 async function sitemap(c) {
   const base = canonBase(c);

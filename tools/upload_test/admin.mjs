@@ -30,7 +30,7 @@ let n = 0;
 const fresh = (name, sec = 4) => tone(join(dir, `${++n} ${name}.wav`), sec + n / 100, 44100, 'pcm_s16le');   // a new file each time: the site knows a file it has seen
 const pic = join(dir, 'shirt.png'); ff('-f', 'lavfi', '-i', 'color=c=0xc0502a:s=300x200', '-frames:v', '1', pic);
 const TABS = ['overview', 'releases', 'mixes', 'live', 'merch', 'deleted', 'profile', 'look', 'sections', 'legal', 'newsletter', 'superfans', 'promo', 'team', 'shop', 'pass', 'donations', 'sales',
-  'feedback', 'downloads', 'visitors', 'qr', 'features', 'address', 'email', 'payments', 'bot', 'storage', 'password'];
+  'feedback', 'downloads', 'visitors', 'qr', 'features', 'address', 'email', 'payments', 'bot', 'storage', 'updates', 'password'];
 /* the tabs there were before, and the page each address leads to now */
 const OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', team: 'team', feedback: 'feedback', live: 'live', merch: 'merch', shop: 'shop', removed: 'deleted', settings: 'profile' };
 /* every section the tabs had (the map in the design note), by the title it has now, and the page it must be on */

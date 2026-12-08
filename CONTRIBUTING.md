@@ -12,6 +12,13 @@ in every change.
 - **Database changes are numbered migrations** (`MIGRATIONS` in `worker/index.js`). Each one runs once per site. Add
   a new function at the end; never edit or reorder one that has shipped, because sites that already ran it will not
   run it again.
+- **Migrations only add** (tables, columns, settings). Never drop or rename something in the same version that stops
+  using it: a site that goes back to the version before must still run on the new database.
+- **`updates.json` is the version and what it brings** (B2). Its first entry is the version of this code; a site shows
+  it in Admin → Set-up → Updates and sends it in `/api/site` and `/.well-known/mycel`. A change an artist would notice
+  gets a line there, in plain words, in the first entry. When `stable` moves, that entry gets its date and a new one
+  starts above it for what follows. The version is in the files, never the commit: a site made with the Deploy button
+  has a commit of its own.
 
 ## Styles: the design system in `public/static/style.css`
 
@@ -51,7 +58,7 @@ in every change.
   (`templates/index.html`). It knows nothing about the site: `/why`, the lab and the upload window draw with it, and
   Mycel's own site takes this very file. Change the simulator there and never copy it. A colony enters from the edges,
   or starts anywhere with `C.sow(x, y, angle)`.
-- **`/.well-known/mycel` is the one answer other websites may read** (`mycelHello()` in the worker): `{mycel: 1, name}`
+- **`/.well-known/mycel` is the one answer other websites may read** (`mycelHello()` in the worker): `{mycel: 1, name, version}`
   with `Access-Control-Allow-Origin: *`. Mycel's setup guide asks it from the artist's own browser to see that a new
   site is up. It never carries more than every visitor sees, and nothing else on a site sends that header
   (`tools/upload_test/firstrun.mjs` checks both).

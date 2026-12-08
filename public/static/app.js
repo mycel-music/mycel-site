@@ -3284,6 +3284,7 @@ const ADM_ART = {
   bot: '<path class="f" d="M12 3.5l7 2.5v5.5c0 4.5-3 7.5-7 9c-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2l4-4"/>',
   storage: '<ellipse cx="12" cy="6.5" rx="7" ry="2.5" class="f"/><path d="M5 6.5v11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-11M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
   password: '<circle class="f" cx="8" cy="12" r="4"/><path d="M12 12h8.5M17.5 12v3M20.5 12v2"/>',
+  updates: '<circle class="f" cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 1 1-2.05-4.95M19.2 4.4v3.4h-3.4"/>',
   address: '<circle cx="12" cy="12" r="9"/><path class="f" d="M12 3c3.2 3.2 3.2 14.8 0 18c-3.2-3.2-3.2-14.8 0-18z"/><path d="M3.5 12h17" class="d"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>', back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>', next: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
   eye: '<path d="M2.5 12s3.5-6 9.5-6s9.5 6 9.5 6s-3.5 6-9.5 6s-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/>', eyeoff: '<path d="M3 12s3.5-6 9-6c2 0 3.6.7 5 1.7M21 12s-3.5 6-9 6c-2 0-3.6-.7-5-1.7M4 20L20 4"/>',
@@ -3320,6 +3321,7 @@ const ADM_GROUPS = [
     ['payments', 'Payments', 'PayPal for the shop and the pass.', 'Only you', 'paypal sandbox live keys money'],
     ['bot', 'Bot protection', 'Keeps spam out of your forms.', 'Only you', 'turnstile captcha spam key'],
     ['storage', 'Storage', 'How much space your music takes, and what it costs.', 'Only you', 'r2 cloudflare gb cost'],
+    ['updates', 'Updates', 'Which version of Mycel your site runs, and what came with it.', 'Only you', 'version mycel new changes what is new release notes'],
     ['password', 'Password & sync key', 'Your admin password, the key of the laptop tool, and logging out.', 'Only you', 'logout sign out token key mycel.py laptop']]],
 ];
 /* the menu folded into groups (B3c, the setting adm_menu): each group is one row with this drawing */
@@ -3814,6 +3816,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     add(await pages[tab]());
   }
 
+  if (tab === 'updates') add(admUpdates());
   if (tab === 'overview') add(await admOverview(d));
 
   /* the sidebar: who, a search over the pages, then the groups. A small note on a page that is off or needs setting up */
@@ -4001,6 +4004,15 @@ async function lookEditor(st) {
   const mo = new MutationObserver(() => el.isConnected ? draw() : mo.disconnect());
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   return el;
+}
+
+/* Admin → Set-up → Updates (B2): the version of Mycel this site runs, from updates.json through /api/site, and what came
+   with it. The version is part of the files, so a site made with the Deploy button knows it too. */
+function admUpdates() {
+  const v = S.site.mycel || {};
+  return section('Your version of Mycel', { about: 'Mycel is the code your site runs on. This is the version your site has, and what came with it.' },
+    h('p.msg.measure-m', 'Version ', h('b', v.version || 'unknown'), v.date ? `, from ${fmtDate(v.date)}.` : '.'),
+    v.lines?.length > 0 && subSection('What came with it', h('div.prose', h('ul', v.lines.map(l => h('li', l))))));
 }
 
 /* Admin → Overview: what is live and what needs doing, a card for each group with two facts, and shortcuts */

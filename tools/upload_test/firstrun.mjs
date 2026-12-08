@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startSite, root } from './site.mjs';
 
+const VERSION = JSON.parse(readFileSync(join(root, 'updates.json'), 'utf8')).versions[0].version;   // the version this code is (B2)
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
 const only = process.argv[2], engines = ['webkit', 'chromium'].filter(e => !only || e === only);
 const dir = mkdtempSync(join(tmpdir(), 'mycel-firstrun-')), shots = process.env.SHOTS && resolve(process.env.SHOTS);
@@ -86,9 +87,9 @@ try {
   /* ---------------------------------------------------------------- "I am a Mycel site", for the setup guide */
   console.log('\nthe answer other pages may read');
   const hello = await ask('/.well-known/mycel', { xsite: false, headers: { origin: 'https://mycelmusic.com' } });
-  check(hello.status === 200 && hello.json?.mycel === 1 && hello.json.name === (await settings()).artist && Object.keys(hello.json).length === 2, 'it says “a Mycel site” and its name, nothing more', hello.text);
+  check(hello.status === 200 && hello.json?.mycel === 1 && hello.json.name === (await settings()).artist && hello.json.version === VERSION && Object.keys(hello.json).length === 3, 'it says “a Mycel site”, its name and the version, nothing more', hello.text);
   check(hello.headers['access-control-allow-origin'] === '*' && !hello.headers['set-cookie'], 'any page may read it; it sets no cookie');
-  check(!hello.text.includes(keys.sync) && !hello.text.includes(keys.secret) && JSON.stringify(Object.keys((await own('/.well-known/mycel')).json)) === '["mycel","name"]', 'the signed-in owner gets the same two things');
+  check(!hello.text.includes(keys.sync) && !hello.text.includes(keys.secret) && JSON.stringify(Object.keys((await own('/.well-known/mycel')).json)) === '["mycel","name","version"]', 'the signed-in owner gets the same three things');
   check((await ask('/.well-known/mycel', { method: 'POST', body: {} })).status !== 200, 'it only answers a plain GET');
   check(!(await ask('/api/site', { xsite: false, headers: { origin: 'https://mycelmusic.com' } })).headers['access-control-allow-origin'], 'the site’s own data still allows no other page');
 
