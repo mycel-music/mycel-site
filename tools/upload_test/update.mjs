@@ -79,7 +79,9 @@ check(notes.every(l => r.text.includes('- ' + l)) && /\d+ files changed, \d+ new
 check(git(r.view, 'log', '-1', '--format=%an') === 'Mycel update', 'the commit is by “Mycel update”');
 
 r = run(bare, 'daily');
-check(r.code === 0 && r.head === `Mycel update ${NEW}` && r.text.includes('Nothing to do'), 'the next day: nothing to do, no commit');
+const quiet = git(bare, 'rev-parse', 'HEAD');
+check(r.code === 0 && r.head === `Mycel update ${NEW}` && r.text.includes('Nothing to do') && quiet === git(bare, 'rev-parse', 'HEAD'), 'the next day: nothing to do, no commit');
+check(git(r.view, 'log', '-1', '--format=%B').includes(`Mycel commit ${git(mycel, 'rev-parse', 'HEAD')}.`), 'the update’s message says which Mycel commit it brought');
 
 console.log('\npause, undo, resume');
 r = run(bare, 'pause updates');
@@ -95,6 +97,22 @@ check(r.code === 0 && r.text.includes('already undone') && r.head.startsWith('Un
 r = run(bare, 'resume updates');
 check(r.code === 0 && r.head === `Mycel update ${NEW}` && !json(r.view, 'mycel-update.json').paused && json(r.view, 'updates.json').versions[0].version === NEW, 'resume turns updates on and brings the newest version at once');
 
+console.log('\nthe same version, newer files (a site that follows main between two moves of stable)');
+const quiet2 = git(bare, 'rev-parse', 'HEAD');
+put(join(mycel, 'public/static/newer.txt'), 'a newer file\n');
+put(join(mycel, 'README.md'), read(mycel, 'README.md') + '\nA newer line.\n');
+git(mycel, 'add', '-A'); git(mycel, 'commit', '-q', '-m', 'newer, same version');
+r = run(bare, 'daily');
+check(r.code === 0 && r.head === `Mycel update ${NEW}` && git(bare, 'rev-parse', 'HEAD') !== quiet2 && read(r.view, 'public/static/newer.txt') === 'a newer file\n' && read(r.view, 'README.md').endsWith('A newer line.\n'), 'the daily run brings them in one commit', r.text.split('\n')[1]);
+check(r.text.includes(`newest files of **${NEW}**`) && /2 files changed, 1 new, 0 removed/.test(r.text) && read(r.view, 'sites/mine/notes.txt') === 'the artist’s own file\n', 'and says so, with the counts; the site’s own files stay');
+const once = git(bare, 'rev-parse', 'HEAD');
+r = run(bare, 'daily');
+check(r.code === 0 && r.text.includes('Nothing to do') && git(bare, 'rev-parse', 'HEAD') === once, 'the day after: nothing to do');
+r = run(bare, 'undo the last update');
+check(r.code === 0 && r.head.startsWith(`Undo Mycel update ${NEW}`) && !existsSync(join(r.view, 'public/static/newer.txt')) && json(r.view, 'updates.json').versions[0].version === NEW, 'undo takes back only the newer files');
+r = run(bare, 'resume updates');
+check(r.code === 0 && r.head === `Mycel update ${NEW}` && existsSync(join(r.view, 'public/static/newer.txt')) && !json(r.view, 'mycel-update.json').paused, 'resume brings them again');
+
 console.log('\na site from before numbered versions, and things that go wrong');
 const bare2 = siteFrom('old', { numbered: false });
 r = run(bare2, 'update now');
@@ -105,9 +123,12 @@ r = run(bare2, 'update now', broken);
 check(r.code === 1 && r.text.includes('did not go through') && r.text.includes('no updates.json') && git(bare2, 'rev-parse', 'HEAD') === before, 'a broken Mycel version: the run fails, says why, and the site is not touched');
 r = run(bare2, 'make coffee');
 check(r.code === 1 && git(bare2, 'rev-parse', 'HEAD') === before, 'an unknown choice changes nothing');
-const ahead = join(tmp, 'ahead'); git(tmp, 'clone', '-q', '-b', 'stable', mycel, ahead); git(ahead, 'reset', '-q', '--hard', 'HEAD~1');
+const ahead = join(tmp, 'ahead'); git(tmp, 'clone', '-q', '-b', 'stable', mycel, ahead); git(ahead, 'reset', '-q', '--hard', 'HEAD~2');
 r = run(bare2, 'update now', ahead);
 check(r.code === 0 && r.text.includes('newer than') && git(bare2, 'rev-parse', 'HEAD') === before, 'a channel behind the site never takes it back');
+const behind = join(tmp, 'behind'); git(tmp, 'clone', '-q', '-b', 'stable', mycel, behind); git(behind, 'reset', '-q', '--hard', 'HEAD~1');
+r = run(bare2, 'update now', behind);
+check(r.code === 0 && r.text.includes('newer files of') && git(bare2, 'rev-parse', 'HEAD') === before, 'nor one with the same version and older files (a site moving from main to stable)', r.text.split('\n')[1]);
 
 rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${count - bad} of ${count} checks passed`);

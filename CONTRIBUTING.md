@@ -27,7 +27,9 @@ in every change.
 - **How a site updates** (B2): the workflow `tools/update/mycel-update.yml`, which the artist adds to their repository
   once, runs `tools/update/update.mjs` of the newest version every day. It takes every file except `wrangler.jsonc`,
   `.github/` and `mycel-update.json`, keeps the `name` in `package.json`, and deletes files Mycel once had and no
-  longer has. **A change to `wrangler.jsonc` never reaches an existing site by itself**: a version that needs one adds
+  longer has. The version number moves only with `stable`, so a site that follows `main` or another branch also gets
+  newer files of the same version; each update commit names the Mycel commit it brought (`Mycel commit <sha>.`), and a
+  channel that is behind it never takes a site back. **A change to `wrangler.jsonc` never reaches an existing site by itself**: a version that needs one adds
   a step, `tools/update/steps/<version>.mjs`, that is safe to run twice. **The workflow file can never be updated on a
   site** (GitHub does not let a workflow change workflow files), so keep it short and put the work in `update.mjs`.
   After a change to either, run `node tools/upload_test/update.mjs`.

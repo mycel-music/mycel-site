@@ -57,7 +57,15 @@ try {
 function update() {
   const to = versionOf(MYCEL), from = versionOf(SITE);
   if (!to) throw new Error('The Mycel version fetched has no updates.json.');
-  if (from && from.version === to.version) { say(`Your site runs the newest version, **${to.version}**. Nothing to do.`); done(0); }
+  // The same version can still bring newer files: the number moves only when stable moves, and a site that follows
+  // main or another branch gets that branch's newest files between moves. Files are compared below either way.
+  const same = from && from.version === to.version, at = git(MYCEL, 'rev-parse', 'HEAD');
+  if (same) {
+    const had = broughtFrom();
+    if (had === at) { say(`Your site runs the newest version, **${to.version}**. Nothing to do.`); done(0); }
+    let ahead = false; if (had) try { git(MYCEL, 'merge-base', '--is-ancestor', had, 'HEAD'); } catch { ahead = true; }
+    if (ahead) { say(`Your site has newer files of **${to.version}** than this channel. Nothing changed.`); done(0); }
+  }
   if (from && from.version > to.version) { say(`Your site runs **${from.version}**, newer than **${to.version}** on this channel. Nothing changed.`); done(0); }
 
   const now = new Set(git(MYCEL, 'ls-files', '-z').split('\0').filter(Boolean));
@@ -79,9 +87,16 @@ function update() {
   for (const f of ever) if (!now.has(f) && !OWN(f) && existsSync(join(SITE, f))) { rmSync(join(SITE, f)); gone++; }
   runSteps(from?.version, to.version);
   const changed = git(SITE, 'status', '--porcelain').split('\n').filter(Boolean).length;
-  if (!changed) { say(`Nothing to change for **${to.version}**.`); done(0); }
+  if (!changed) { say(same ? `Your site runs the newest version, **${to.version}**. Nothing to do.` : `Nothing to change for **${to.version}**.`); done(0); }
   const lines = to.lines || [];
-  commit(`Mycel update ${to.version}`, [`From ${from?.version || 'a version from before numbered versions'} to ${to.version}.`, ...lines.map(l => '- ' + l)].join('\n'));
+  if (same) {
+    commit(`Mycel update ${to.version}`, `Newer files of ${to.version}, which the site already had.\n\nMycel commit ${at}.`);
+    push();
+    say(`Your site has the newest files of **${to.version}**, the version it already had. Cloudflare puts them live in about a minute.`,
+      '', `${changed} files changed, ${added} new, ${gone} removed.`);
+    done(0);
+  }
+  commit(`Mycel update ${to.version}`, [`From ${from?.version || 'a version from before numbered versions'} to ${to.version}.`, ...lines.map(l => '- ' + l), '', `Mycel commit ${at}.`].join('\n'));
   push();
   say(`Your site is now on **${to.version}** (it was on ${from?.version || 'a version from before numbered versions'}). Cloudflare puts it live in about a minute.`,
     '', ...lines.map(l => '- ' + l), '', `${changed} files changed, ${added} new, ${gone} removed.`);
@@ -99,12 +114,18 @@ function runSteps(from, to) {
 }
 
 /* undo: revert the newest "Mycel update" commit that is not undone yet, and pause, so the next day does not bring it back */
+function updates() { return git(SITE, 'log', '--format=%H %s').split('\n').map(l => l.split(' ')).filter(([, a, b]) => a === 'Mycel' && b === 'update'); }
+function undone(sha) { return git(SITE, 'log', '--format=%B', `${sha}..HEAD`).includes(`(undoes ${sha.slice(0, 7)})`); }
+/* the Mycel commit the newest update still in place brought (written into its message; older updates have none), or null */
+function broughtFrom() {
+  const last = updates().find(([sha]) => !undone(sha));
+  return last ? (git(SITE, 'log', '-1', '--format=%B', last[0]).match(/^Mycel commit ([0-9a-f]{40})\.?$/m)?.[1] || null) : null;
+}
 function undo() {
-  const log = git(SITE, 'log', '--format=%H %s');
-  const last = log.split('\n').map(l => l.split(' ')).find(([, a, b]) => a === 'Mycel' && b === 'update');
+  const last = updates()[0];
   if (!last) { say('There is no update to undo.'); done(0); }
   const [sha] = last, ver = last.slice(3).join(' ');
-  if (git(SITE, 'log', '--format=%B', `${sha}..HEAD`).includes(`(undoes ${sha.slice(0, 7)})`)) { say(`The update to ${ver} is already undone.`); done(0); }
+  if (undone(sha)) { say(`The update to ${ver} is already undone.`); done(0); }
   git(SITE, ...WHO, 'revert', '--no-commit', sha);
   cfg.paused = today(); saveCfg();
   commit(`Undo Mycel update ${ver} (undoes ${sha.slice(0, 7)})`, 'Updates are paused, so the next day does not bring it back.');
