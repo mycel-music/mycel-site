@@ -8,7 +8,7 @@
    upload-worker.js does the work, one worker per file; upload-pcm.js reads files. Nothing is sent as a stream (Safari can't):
    every part is one XMLHttpRequest. What is already sent is remembered in this browser, so choosing the same file again
    continues after the last finished part, also after a reload. */
-import { sniff, skipId3, Unsupported } from './upload-pcm.js';
+import { sniff, skipId3, Unsupported, crc32 } from './upload-pcm.js';
 
 const API = '/api/admin/upload/';
 const newWorker = () => new Worker(new URL('./upload-worker.js', import.meta.url));
@@ -28,13 +28,20 @@ export async function selfTest() {
   try { const r = await ask({ test: 1 }, answerDecode); return { ok: r.flac && r.mp3, ...r }; } catch (e) { return { ok: false, flac: false, mp3: false, error: e.message }; }
 }
 
-/* the same as fingerprint() in tools/mycel.py: either one recognises what the other uploaded */
+/* What a file is recognised by: its size, a hash of its first and last megabyte, and a checksum of the whole file.
+   The checksum is what tells apart files of equal length that begin and end alike (stems of one track, with silence at
+   both ends). The same as fingerprint() in tools/mycel.py: either one recognises what the other uploaded. */
 export async function fingerprint(file) {
   const M = 1 << 20, parts = [file.slice(0, M)];
   if (file.size > 2 * M) parts.push(file.slice(file.size - M));
   const h = new Uint8Array(await crypto.subtle.digest('SHA-1', await new Blob(parts).arrayBuffer()));
-  return `${file.size}-${Array.from(h, b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)}`;
+  let c = 0;
+  for (let at = 0; at < file.size; at += 4 * M) c = crc32(new Uint8Array(await file.slice(at, at + 4 * M).arrayBuffer()), c);
+  return `${file.size}-${Array.from(h, b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)}-${c.toString(16).padStart(8, '0')}`;
 }
+/* Is the stored fingerprint this file's? Sites still hold the earlier, short form (no checksum) for files uploaded
+   before: that one counts when size and both ends match. */
+export const sameFile = (stored, fp) => !!stored && (stored === fp || stored === fp.split('-').slice(0, 2).join('-'));
 
 /* every stored or removed file: [{ id, path, fingerprint, mp3_size, removed? }] */
 export async function known() {
@@ -242,9 +249,9 @@ export class Job {
     this.set('checking');
     const kind = await sniff(file);
     this.fingerprint = await fingerprint(file);
-    const list = await known(), old = list.find(k => k.fingerprint === this.fingerprint && !k.removed && k.mp3_size);
+    const list = await known(), old = list.find(k => sameFile(k.fingerprint, this.fingerprint) && !k.removed && k.mp3_size);
     this.old = old || null;
-    this.removed = !old && list.some(k => k.removed && k.fingerprint === this.fingerprint);   // deleted on the site before; choosing it here is deliberate
+    this.removed = !old && list.some(k => k.removed && sameFile(k.fingerprint, this.fingerprint));   // deleted on the site before; choosing it here is deliberate
     const how = opts.known || 'skip';
     if (old && how === 'skip' && !opts.replace) return this.set('skipped');
     const target = opts.replace || (old && how === 'replace' ? old.id : null);

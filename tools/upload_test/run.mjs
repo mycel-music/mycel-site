@@ -257,6 +257,26 @@ try {
       const said = r.find(x => x.error)?.error?.message || '';
       check(st === 'done,failed' && /^The same file is in this upload twice\. It is uploaded once\.$/.test(said), 'the same file twice in one batch: uploaded once, and the other says why', `${st}: ${said}`); }
 
+    // stems of one track: equal length, silent at both ends, different only in the middle. They are different files:
+    // both upload, each is recognised again afterwards, and mycel.py gives them the same fingerprints as the browser.
+    // (Before the whole-file checksum they had one fingerprint: the second was refused as "the same file twice".)
+    { const stem = (name, hz) => { const p = join(dir, `${name} ${engine}.wav`);
+        ff('-f', 'lavfi', '-i', `sine=frequency=${hz + engines.indexOf(engine)}:duration=6`, '-af', 'adelay=12000|12000,apad=whole_dur=30', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', '-bitexact', p); return p; };
+      const a = stem('stem dry', 330), b = stem('stem wet', 550), A = readFileSync(a), B = readFileSync(b), M = 1 << 20;
+      check(A.length === B.length && A.subarray(0, M).equals(B.subarray(0, M)) && A.subarray(-M).equals(B.subarray(-M)) && !A.equals(B),
+        'the two stems have the same size, first megabyte and last megabyte, and differ in between', `${A.length} and ${B.length} bytes`);
+      const names = ['stem dry.wav', 'stem wet.wav'], r = await upload([a, b], { names }, { atOnce: 2 }), fp = r.map(x => x.fingerprint || '');
+      const short = f => f.split('-').slice(0, 2).join('-');
+      check(r.every(x => x.state === 'done') && fp[0] !== fp[1] && short(fp[0]) === short(fp[1]), 'two stems in one batch both upload: their fingerprints differ only in the whole-file part',
+        `${r.map(x => x.state + (x.error ? ': ' + x.error.message : '')).join(', ')}; ${fp.join(' | ')}`);
+      const again = await upload([a, b], { names });
+      check(again.every(x => x.state === 'skipped'), 'each stem is recognised and skipped when chosen again', again.map(x => x.state).join());
+      const py = sh('python3', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import mycel; from pathlib import Path; print(*[mycel.fingerprint(Path(p)) for p in sys.argv[2:]])', join(root, 'tools'), a, b).toString().trim().split(' ');
+      check(py[0] === fp[0] && py[1] === fp[1], 'mycel.py gives the stems the same fingerprints as the browser', `${py.join(' | ')}`);
+      const rules = await page.evaluate(([f]) => { const s = f.split('-').slice(0, 2).join('-'), u = window.up.sameFile;
+        return [u(f, f), u(s, f), u(f.slice(0, -1) + (f.endsWith('0') ? '1' : '0'), f), u('', f), u(null, f)]; }, [fp[0]]);
+      check(rules.join() === 'true,true,false,false,false', 'a stored fingerprint counts as this file when it is the same, or the earlier short form of it; another checksum does not', rules.join()); }
+
     // interrupted: the site stops taking parts after a few, the page is reloaded, the same file is chosen again
     const parts = () => proxy.seen.filter(e => e.path.endsWith('/part'));
     const gotBy = () => new Set(parts().filter(e => e.status === 200).map(e => `${e.key} ${e.n}`));

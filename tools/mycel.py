@@ -174,6 +174,9 @@ def crc_of(path):
 
 
 def fingerprint(path):
+    """What a file is recognised by: its size, a hash of its first and last megabyte, and a checksum of the whole file.
+    The checksum is what tells apart files of equal length that begin and end alike (stems of one track, with silence
+    at both ends). The same as fingerprint() in public/static/upload.js."""
     st = path.stat()
     h = hashlib.sha1()
     with open(path, 'rb') as f:
@@ -181,7 +184,22 @@ def fingerprint(path):
         if st.st_size > 2 << 20:
             f.seek(-(1 << 20), 2)
             h.update(f.read())
-    return f'{st.st_size}-{h.hexdigest()[:16]}'
+    return f'{st.st_size}-{h.hexdigest()[:16]}-{crc_of(path):08x}'
+
+
+def short_print(fp):
+    """A fingerprint as it was before the whole-file checksum: sites still hold these for files uploaded earlier."""
+    return '-'.join(fp.split('-')[:2])
+
+
+def same_file(stored, fp):
+    """Is the stored fingerprint this file's? An earlier, short one counts when size and both ends match."""
+    return bool(stored) and stored in (fp, short_print(fp))
+
+
+def among(fp, prints):
+    """Is this file's fingerprint, in today's form or the earlier one, in a set (or dict) of stored ones?"""
+    return fp in prints or short_print(fp) in prints
 
 
 def nice_title(path, tags):
@@ -329,7 +347,7 @@ def album_jobs(cfg, by_path, state, gone=frozenset()):
             key = f"{alb['release']}#{n:02d}"
             fp = fingerprint(p)
             old = by_path.get(key)
-            if (old and old['fingerprint'] == fp and old['mp3_size']) or state.get(fp) or key in gone or fp in gone:
+            if (old and same_file(old['fingerprint'], fp) and old['mp3_size']) or among(fp, state) or key in gone or among(fp, gone):
                 continue
             stage = (alb.get('stages') or {}).get(str(n), alb.get('stage'))
             jobs.append({'p': p, 'rel': key, 'fp': fp, 'old': old, 'release': alb['release'], 'title': working_title(p), 'stage': stage})
@@ -358,7 +376,7 @@ def sync(cfg, folders, dry):
         if rel in gone_paths:
             continue
         fp = fingerprint(p)
-        if fp in prints or state.get(fp):
+        if among(fp, prints) or among(fp, state):
             continue
         todo.append((root, p, rel, fp, by_path.get(rel)))
         total += p.stat().st_size
@@ -420,7 +438,7 @@ def import_list(cfg, manifest, dry):
             else:
                 size = path.stat().st_size
             fp = fingerprint(path) if path.is_file() else None
-            if fp and (fp in prints or state.get(fp)):
+            if fp and (among(fp, prints) or among(fp, state)):
                 continue
             jobs.append((g, e, rel, path, fp))
             total += size
