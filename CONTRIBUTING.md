@@ -19,6 +19,13 @@ in every change.
   gets a line there, in plain words, in the first entry. When `stable` moves, that entry gets its date and a new one
   starts above it for what follows. The version is in the files, never the commit: a site made with the Deploy button
   has a commit of its own.
+- **How a site updates** (B2): the workflow `tools/update/mycel-update.yml`, which the artist adds to their repository
+  once, runs `tools/update/update.mjs` of the newest version every day. It takes every file except `wrangler.jsonc`,
+  `.github/` and `mycel-update.json`, keeps the `name` in `package.json`, and deletes files Mycel once had and no
+  longer has. **A change to `wrangler.jsonc` never reaches an existing site by itself**: a version that needs one adds
+  a step, `tools/update/steps/<version>.mjs`, that is safe to run twice. **The workflow file can never be updated on a
+  site** (GitHub does not let a workflow change workflow files), so keep it short and put the work in `update.mjs`.
+  After a change to either, run `node tools/upload_test/update.mjs`.
 
 ## Styles: the design system in `public/static/style.css`
 

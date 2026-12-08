@@ -1,0 +1,36 @@
+# Keeps this site up to date with Mycel (https://github.com/mycel-music/mycel-site).
+# Once a day it takes the newest version, unless updates are paused. By hand (Actions → Mycel updates → Run workflow)
+# it can also update now, pause, resume, or undo the last update. It never changes wrangler.jsonc, the name in
+# package.json, mycel-update.json's own settings or this folder. What it did is written on each run's page.
+# This file cannot update itself (GitHub does not let a workflow change workflow files), so it stays this short:
+# the work is done by tools/update/update.mjs of the version it fetches.
+name: Mycel updates
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to do
+        type: choice
+        options: [update now, pause updates, resume updates, undo the last update]
+        default: update now
+permissions:
+  contents: write
+concurrency:
+  group: mycel-update
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mycel update
+        env:
+          TOKEN: ${{ github.token }}
+          WHAT: ${{ inputs.what || 'daily' }}
+        run: |
+          git clone -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site
+          from=$(node -e "let c={};try{c=require('./site/mycel-update.json')}catch{};const src=/^[\w-]+\/[\w.-]+$/.test(c.source||'')&&!c.source.includes('..'),ch=/^[\w.\/-]+$/.test(c.channel||'')&&!c.channel.includes('..');console.log((src?c.source:'mycel-music/mycel-site')+' '+(ch?c.channel:'stable'))")
+          set -- $from
+          git clone -q --filter=blob:none -b "$2" "https://github.com/$1.git" mycel
+          node mycel/tools/update/update.mjs --site site --mycel mycel --what "$WHAT" >> "$GITHUB_STEP_SUMMARY"
