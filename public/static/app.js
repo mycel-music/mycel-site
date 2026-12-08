@@ -1741,7 +1741,7 @@ function linkify(text) {
 
 /* Exclusive things: whatever a visitor would not get here is drawn in one colour with a dim dotted outline; hovering
    (or the first tap on a phone) says why this person has it. */
-const ROLE_AS = { agent: 'an agent', label: 'the label', management: 'management', press: 'press', promoter: 'a promoter', mastering: 'mastering', friend: 'a friend' };
+const ROLE_AS = { collaborator: 'a collaborator', agent: 'an agent', label: 'the label', management: 'management', press: 'press', promoter: 'a promoter', mastering: 'mastering', friend: 'a friend' };
 function exWhy(p, kind) {
   const v = p?.viewer || (S.site.admin ? 'admin' : S.site.member ? 'member' : S.site.fan?.active ? 'fan' : 'visitor');
   if (v === 'visitor') return '';

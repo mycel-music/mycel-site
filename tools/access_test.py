@@ -152,8 +152,9 @@ def main():
         good = call('/api/admin/share', {'playlist': pid, 'label': 'test valid'}, ADM)[1]['token']
         old = call('/api/admin/share', {'playlist': pid, 'label': 'test expired', 'expires': time.time() - 60}, ADM)[1]['token']
         made['shares'] += [good, old]
+        role = call('/api/admin/team', None, ADM)[1]['roles'][0]   # any role the site has: the starting set differs between old and new sites
         def member(name, access):
-            _, d, _ = call('/api/admin/team', {'email': f'{name}-{stamp}@example.test', 'name': name, 'role': 'other'}, ADM)
+            _, d, _ = call('/api/admin/team', {'email': f'{name}-{stamp}@example.test', 'name': name, 'role': role}, ADM)
             made['users'].append(d['id'])
             if access:
                 call('/api/admin/team/' + d['id'], {'access': [pid]}, ADM)
