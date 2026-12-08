@@ -32,6 +32,8 @@ put(join(mycel, 'updates.json'), now);
 rmSync(join(mycel, 'old-only.txt'));
 put(join(mycel, 'tools/update/steps/2026-12-05.1.mjs'), "import { readFileSync, writeFileSync } from 'node:fs';\nexport default ({ site }) => { const p = site + '/wrangler.jsonc'; const s = readFileSync(p, 'utf8'); if (!s.includes('step-ran')) writeFileSync(p, s + '// step-ran\\n'); };\n");
 git(mycel, 'add', '-A'); git(mycel, 'commit', '-q', '-m', 'new'); git(mycel, 'branch', '-q', 'stable');
+/* a file that only ever was on another branch of Mycel: the update must not delete a site's file of that name */
+git(mycel, 'switch', '-q', '-c', 'experiment'); put(join(mycel, 'ROADMAP.md'), 'an experiment\n'); git(mycel, 'add', '-A'); git(mycel, 'commit', '-q', '-m', 'experiment'); git(mycel, 'switch', '-q', 'stable');
 
 /* the site, as the button makes it from the older version */
 function siteFrom(name, { numbered = true } = {}) {
@@ -40,6 +42,7 @@ function siteFrom(name, { numbered = true } = {}) {
   put(join(work, 'wrangler.jsonc'), read(work, 'wrangler.jsonc').replace('00000000-0000-0000-0000-000000000000', '1234abcd-real-database-id'));
   const pk = json(work, 'package.json'); pk.name = 'my-music-site'; pk.scripts.deploy = 'wrangler deploy --old'; put(join(work, 'package.json'), JSON.stringify(pk, null, 2) + '\n');
   put(join(work, 'sites/mine/notes.txt'), 'the artist’s own file\n');
+  put(join(work, 'ROADMAP.md'), 'the artist’s own roadmap\n');
   put(join(work, '.github/workflows/mycel-update.yml'), read(root, 'tools/update/mycel-update.yml'));
   if (!numbered) rmSync(join(work, 'updates.json'));
   git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', 'source repo import');
@@ -66,7 +69,7 @@ check(wr.includes('1234abcd-real-database-id') && wr.includes('step-ran'), 'wran
 const pk = json(r.view, 'package.json'), pkNew = json(mycel, 'package.json');
 check(pk.name === 'my-music-site' && pk.scripts.deploy === pkNew.scripts.deploy && JSON.stringify(pk.devDependencies) === JSON.stringify(pkNew.devDependencies), 'package.json is the new one, with the site’s own name');
 check(!existsSync(join(r.view, 'old-only.txt')), 'a file Mycel no longer has is deleted');
-check(read(r.view, 'sites/mine/notes.txt') === 'the artist’s own file\n', 'a file of the site’s own stays');
+check(read(r.view, 'sites/mine/notes.txt') === 'the artist’s own file\n' && existsSync(join(r.view, 'ROADMAP.md')) && read(r.view, 'ROADMAP.md') === 'the artist’s own roadmap\n', 'files of the site’s own stay, also one that Mycel had only on another branch');
 check(read(r.view, '.github/workflows/mycel-update.yml') === read(root, 'tools/update/mycel-update.yml'), 'the workflow folder is untouched');
 const differ = git(mycel, 'ls-files').split('\n').filter(f => !['wrangler.jsonc', 'package.json'].includes(f) && (!existsSync(join(r.view, f)) || !readFileSync(join(r.view, f)).equals(readFileSync(join(mycel, f)))));
 check(!differ.length, 'every other file is exactly Mycel’s', differ.slice(0, 3).join(', '));

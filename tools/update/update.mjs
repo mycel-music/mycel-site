@@ -6,7 +6,8 @@
 //   what: daily · update now · pause updates · resume updates · undo the last update
 //
 // What it writes into the site: every file of the new version, except the site's own ones (OWN below). A file that
-// Mycel once had and no longer has is deleted, if the site still has it; files Mycel never had are never touched.
+// Mycel once had on this channel and no longer has is deleted, if the site still has it; files Mycel never had there
+// (on another branch, say) are never touched.
 // package.json is taken whole except its "name", which the Deploy button set. Settings of the updates (paused,
 // channel) are in mycel-update.json, a file Mycel itself never has. A config change a version needs is a step in
 // tools/update/steps/<version>.mjs, run once on the way past that version; steps must be safe to run twice.
@@ -60,7 +61,7 @@ function update() {
   if (from && from.version > to.version) { say(`Your site runs **${from.version}**, newer than **${to.version}** on this channel. Nothing changed.`); done(0); }
 
   const now = new Set(git(MYCEL, 'ls-files', '-z').split('\0').filter(Boolean));
-  const ever = new Set(git(MYCEL, 'log', '--all', '--format=', '--name-only', '-z').split(/[\0\n]/).filter(Boolean));
+  const ever = new Set(git(MYCEL, 'log', 'HEAD', '--format=', '--name-only', '-z').split(/[\0\n]/).filter(Boolean));
   let added = 0, gone = 0;
   for (const f of now) {
     if (OWN(f)) continue;
