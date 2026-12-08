@@ -459,8 +459,10 @@ body:has(.adm) { --max: 1240px; }
 .adm-ic .d { stroke-dasharray: 1.4 2.6; }
 .adm-nav { display: grid; align-content: start; gap: var(--sp-0); }
 .adm-who { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-1) var(--sp-2) var(--sp-3); }
-.adm-who .av { width: 36px; height: 36px; font-size: var(--fs-small); }
-.adm-who b { display: block; font-weight: var(--fw-semi); line-height: var(--lh-snug); overflow-wrap: anywhere; }
+.adm-who .av { width: 36px; height: 36px; font-size: var(--fs-small); flex: none; }
+.adm-who > div { min-width: 0; }
+/* the name stays on one line and ends in … when it is longer than the column; the whole name is its tooltip */
+.adm-who b { display: block; font-weight: var(--fw-semi); line-height: var(--lh-snug); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .adm-who small { display: block; color: var(--mut); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .adm-find { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: 0 var(--sp-3); border: 1px solid transparent; border-radius: var(--r-m); background: var(--sunk); color: var(--mut); }
 .adm-find:focus-within { border-color: var(--fg); }
@@ -689,7 +691,7 @@ div.fs-steps { padding: var(--sp-4); }
 .fs-step.now small { color: var(--body); margin-top: var(--sp-0); }
 .fs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-3); }
 .fs-state { font: var(--fs-meta) var(--mono); color: var(--mut); min-width: 0; overflow-wrap: anywhere; text-align: right; }
-.fs-step.done .fs-state { color: var(--ok); max-width: 24ch; }
+.fs-step.done .fs-state { color: var(--ok); max-width: 24ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* one line; the whole value is its tooltip */
 .fs-link { color: var(--mut); font-size: var(--fs-small); text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; cursor: pointer; }
 .fs-link:hover { color: var(--fg); }
 /* the dot that walks the thread to the step that is next, once */

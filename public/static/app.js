@@ -3846,7 +3846,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     for (const el of nav.querySelectorAll('.adm-fold')) { const on = el.dataset.g === S.admOpen; el.classList.toggle('open', on); el.firstChild.setAttribute('aria-expanded', String(on)); } };
   const steps = runs && fsSteps(d), dealt = runs && steps.filter(x => x.done || x.skipped).length;
   const nav = h('nav.adm-nav', { 'aria-label': 'Admin pages' },
-    h('div.adm-who', avatarEl(st.artist), h('div', h('b', st.artist), h('small', location.host))),
+    h('div.adm-who', avatarEl(st.artist), h('div', h('b', { title: st.artist }, st.artist), h('small', location.host))),
     h('label.adm-find', admIc('search'), find),
     /* the first steps: on a laptop one row that leads to the Overview, on a phone the path itself, above the list of pages */
     runs && h('a.adm-item.fs-navrow', { href: '/admin' }, fsMoon(dealt / steps.length), h('span', 'First steps'), h('span.tag', `${steps.filter(x => x.done).length} of ${steps.length}`)),
@@ -4201,7 +4201,7 @@ function fsCard(d) {
       h('button.btn.sm', { type: 'button', 'data-fs': 'close', onclick: async () => { await fsSet(f => f.add('off')); route(); } }, 'Close the first steps')));
   return h('div.fs-card', { role: 'region', 'aria-label': 'First steps' },
     top((done + skipped.length) / total, 'First steps', h('b', `${done} of ${total} done.`), ' In any order, at any time. The list keeps itself up to date.'),
-    h('ol.fs-steps', steps.map(x => x.done ? h('li.fs-step.done', h('span.fs-pic', admIc('done')), h('div', h('b', x.t)), h('span.fs-state', x.done))
+    h('ol.fs-steps', steps.map(x => x.done ? h('li.fs-step.done', h('span.fs-pic', admIc('done')), h('div', h('b', x.t)), h('span.fs-state', { title: x.done }, x.done))
       : x === now ? h('li.fs-step.now', h('span.fs-pic', admIc(x.ic)), h('div', h('b', x.t), h('small', x.about), h('div.fs-acts', act(x, '.btn.sm.solid'),
           h('button.fs-link', { type: 'button', 'data-skip': x.k, onclick: async () => { await fsSet(f => f.add(x.k)); route(); } }, x.k === 'look' ? 'Keep the look as it is' : 'Skip this step'))), h('span.fs-state', 'next'))
       : h('li.fs-step' + (x.skipped ? '.skip' : ''), h('span.fs-pic', admIc(x.ic)), h('div', h('b', x.t), x.skipped && h('small', x.k === 'look' ? 'Kept as it is.' : 'Skipped.')), act(x, '.fs-link')))),

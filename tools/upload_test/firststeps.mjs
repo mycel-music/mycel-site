@@ -78,6 +78,12 @@ try {
       check(/First steps 1 of 5 done\./.test(t) && await now(page) === 'Add your first music' && await page.locator('.adm-pg .fs-step.done .fs-state').innerText() === 'Test Artist', 'the path: 1 of 5 done, the name ticked, the first music is next', t.slice(0, 80));
       check(await page.locator('.adm-pg .fs-step').count() === 5 && await page.locator('.adm-pg .fs-step.now').count() === 1 && await page.locator('.adm-pg .fs-step small').count() === 1, 'five steps, only the next one is open');
       check((await page.locator('.fs-navrow').innerText()).replace(/\s+/g, ' ') === 'First steps 1 of 5' && !await page.locator('.adm-nav > .fs-card').isVisible(), 'the sidebar has one row for them: “First steps 1 of 5”');
+      await set({ artist: 'TestingAVERYLONGSITENAMEWITHOUTSPACES' }); await go(page, '/admin');
+      { const n = await page.locator('.adm-who b').evaluate(b => ({ lines: Math.round(b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)), cut: b.scrollWidth > b.clientWidth, ell: getComputedStyle(b).textOverflow, title: b.title, inside: b.getBoundingClientRect().right <= b.closest('.adm-who').getBoundingClientRect().right + 0.5 }));
+        check(n.lines === 1 && n.cut && n.ell === 'ellipsis' && n.title === 'TestingAVERYLONGSITENAMEWITHOUTSPACES' && n.inside, 'a long name in the sidebar stays on one line and ends in …, never broken inside the word; the whole name is its tooltip', JSON.stringify(n)); }
+      { const n = await page.locator('.adm-pg .fs-step.done .fs-state').first().evaluate(b => ({ lines: b.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(b).fontSize) ? 1 : 2, cut: b.scrollWidth > b.clientWidth, ell: getComputedStyle(b).textOverflow, title: b.title }));
+        check(n.lines === 1 && n.cut && n.ell === 'ellipsis' && n.title === 'TestingAVERYLONGSITENAMEWITHOUTSPACES', 'so does it beside “Name your site” in the first steps', JSON.stringify(n)); }
+      await shot(page, '01b-long-name'); await set({ artist: 'Test Artist' }); await go(page, '/admin');
       check(!await page.locator('.ov-pills').count() && !await page.locator('.ov-cards').isVisible() && await page.locator('.fs-all > summary').isVisible(), 'the rest of the Overview is folded away under “Your whole admin, at a glance”');
       await page.locator('.fs-all > summary').click();
       check(await page.locator('.ov-cards').isVisible() && await page.locator('.ov-todo').isVisible(), 'and opens with a click');
