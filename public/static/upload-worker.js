@@ -64,19 +64,28 @@ class Job {
     }
     postMessage(m);
   }
+  /* Does the site answer a small request right now? Asked only while large ones fail. */
+  async answers() {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+    try { return (await fetch('/api/site', { cache: 'no-store', signal: c.signal })).ok; } catch { return false; } finally { clearTimeout(t); }
+  }
   /* One request. Lost connections, stalls and server errors are tried again after a pause; a refusal is not. */
   async request(method, path, body, what) {
     const waits = this.waits || [2, 5, 10, 20, 30, 60];
     for (let n = 0; ; n++) {
       const r = await this.once(method, path, body, what);
       this.moving.delete(what);
-      if (r.status >= 200 && r.status < 300 && r.json) return r.json;
+      if (r.status >= 200 && r.status < 300 && r.json) { if (n) postMessage({ through: true }); return r.json; }   // after failed tries: say that it got through
       if (r.status === 401 || r.status === 403) throw new Stop('signed-out', 'You are signed out. Sign in again: the upload continues where it stopped.');
       if (r.status === 410 || r.status === 409) throw new Stop('expired', r.error);
       if (r.status === 507) throw new Stop('full', 'The site’s storage is full.');
       if (r.status >= 400 && r.status < 500 && ![408, 429].includes(r.status)) throw new Stop('refused', r.error || `The site refused this upload (${r.status}).`);
-      if (n >= waits.length) throw new Stop('connection', r.status ? 'The site is not answering properly. Try again later: the upload continues where it stopped.' : 'The connection is lost. Try again later: the upload continues where it stopped.');
-      postMessage({ retry: { seconds: waits[n], lost: !r.status } });
+      /* held: the request did not arrive (no answer, or 408: the site waited for it in vain) for the third time in a row, yet the site
+         answers a small question. Then the connection is not lost; something on the way holds large requests back (an ad blocker, a VPN). */
+      const held = (!r.status || r.status === 408) && n >= Math.min(2, waits.length) && await this.answers();
+      if (n >= waits.length) throw new Stop(held ? 'held' : 'connection', held ? 'It did not get through. The upload continues where it stopped.'
+        : r.status ? 'The site is not answering properly. Try again later: the upload continues where it stopped.' : 'The connection is lost. Try again later: the upload continues where it stopped.');
+      postMessage({ retry: { seconds: waits[n], lost: !r.status, held } });
       await new Promise(ok => setTimeout(ok, waits[n] * 1000));
     }
   }

@@ -251,6 +251,7 @@ label.inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .pill { grid-area: nav; display: flex; padding: var(--sp-1); gap: var(--sp-0); border: 1px solid var(--fg); border-radius: var(--r-pill); background: var(--panel);
   min-width: 0; overflow-x: auto; scrollbar-width: none; }   /* never wider than the screen; scrolls sideways if items ever outgrow it */
 .pill::-webkit-scrollbar { display: none; }
+.pill:empty { display: none; }   /* a site with no sections yet has nothing to link to */
 .pill a { flex: 1 0 auto; text-align: center; padding: var(--sp-2) var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-body); font-weight: var(--fw-semi); white-space: nowrap; transition: background var(--dur), color var(--dur); }
 @media (max-width: 359px) { .pill a { font-size: var(--fs-text); padding: var(--sp-2) var(--sp-2); } }
 .pill a:hover { background: var(--sunk); }
@@ -1759,8 +1760,19 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 .up-stat small { font: var(--fs-cap) var(--mono); color: var(--mut); }
 .up-row:is([data-state="wait"], [data-state="read"], [data-state="done"], [data-state="skip"]) .up-word { color: var(--mut); font-weight: var(--fw-regular); }
 .up-row:is([data-state="err"], [data-state="fail"]) .up-word { color: var(--acc); }
+.up-row[data-held] .up-word { color: var(--fg); }   /* held back on the way, not broken: said without red (see .up-held) */
+.up-row[data-held] .up-err { color: var(--body); }
 .up-row[data-state="skip"] :is(.up-what, .up-cover, .up-wave) { opacity: .45; }
 .up-err { grid-column: 1 / -1; margin: 0; color: var(--acc); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.up-held { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: var(--sp-4); align-items: start; margin: 0 0 var(--sp-4); padding: var(--sp-4); border-radius: var(--r); background: var(--sunk); }
+.up-held[hidden] { display: none; }
+.up-held .up-side { color: var(--fg); }
+.up-held b { display: block; font-size: var(--fs-body); font-weight: var(--fw-semi); line-height: var(--lh-snug); }
+.up-held p { margin: var(--sp-1) 0 0; color: var(--body); font-size: var(--fs-text); }
+.up-held ul { margin: var(--sp-2) 0 0; padding: 0; list-style: none; font-size: var(--fs-text); }
+.up-held li { position: relative; padding-left: var(--sp-4); }
+.up-held li::before { content: ""; position: absolute; left: var(--sp-1); top: .65em; width: 5px; height: 5px; border-radius: 50%; background: var(--mut); }
+.up-held .up-held-keep { margin-top: var(--sp-2); color: var(--mut); font-size: var(--fs-small); }
 .up-acts { display: inline-flex; gap: var(--sp-3); margin-left: var(--sp-3); }
 .up-more { margin: var(--sp-3) 0 0; font-size: var(--fs-small); color: var(--mut); }
 /* a plain note for phones and tablets: what to expect (upPaneFiles) */

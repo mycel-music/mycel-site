@@ -192,9 +192,9 @@ try {
       const saved = async () => { await page.waitForTimeout(700); return (await site.api('GET', '/api/admin/all')).settings; };
       const tok = k => page.evaluate(k => getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim(), k);
       const st0 = await page.evaluate(() => ({ presets: [...document.querySelectorAll('.look-preset')].map(b => [b.textContent, b.classList.contains('on')]), sws: document.querySelectorAll('.look-sw').length, cards: [...document.querySelectorAll('.look-card b')].map(b => b.textContent),
-        art: [...document.querySelectorAll('.look-cards')[0].querySelectorAll('.look-art svg')].length, ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec), prev: !!document.querySelector('.look-site'), lines: [...document.querySelectorAll('.look-line')].map(l => l.textContent),
+        art: [...document.querySelectorAll('.look-cards')[0].querySelectorAll('.look-art svg')].length, ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec), see: !!document.querySelector('.look-main .adm-see a[href="/admin/sections"]'), prev: !!document.querySelector('.look-site'), lines: [...document.querySelectorAll('.look-line')].map(l => l.textContent),
         tops: [...document.querySelectorAll('.look-cards')].map(g => [...g.querySelectorAll('.look-card b')].map(b => Math.round(b.getBoundingClientRect().top))), badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent }));
-      check(st0.presets.map(p => p[0]).join() === 'Original,Moss,Clay,Slate,Mono' && st0.presets[0][1] && st0.sws === 6 && st0.cards.join() === 'Plain,Grain,Your picture,Swiss,Editorial,Typewriter' && st0.art === 3 && st0.ord.join() === 'music,mixes,live,press,merch,bio' && st0.prev,
+      check(st0.presets.map(p => p[0]).join() === 'Original,Moss,Clay,Slate,Mono' && st0.presets[0][1] && st0.sws === 6 && st0.cards.join() === 'Plain,Grain,Your picture,Swiss,Editorial,Typewriter' && st0.art === 3 && !st0.ord.length && st0.see && st0.prev,
         `${sz}: five presets with Original first and chosen, six accents, three backgrounds with drawings, three type pairs, six sections, a preview`, JSON.stringify(st0));
       if (sz === 'laptop') check(st0.tops.every(t => new Set(t).size === 1), 'laptop: the names on the cards of a row stand on one line', JSON.stringify(st0.tops));
       check(/Text: readable \(12\.0 : 1\)/.test(st0.lines[0]) && /Accent: stands out \(4\.1 : 1\)/.test(st0.lines[1]), `${sz}: it says how readable the colours are`, st0.lines.join(' | '));
@@ -304,14 +304,21 @@ try {
       check(s.look_preset === 'clay' && s.look_type === 'editorial' && s.look_back === 'picture' && s.look_dim === '30' && (await cards()).themes.find(t => t[0] === 'Full look')[1], `${sz}: a tap on it brings colours, picture, strength and type back together`, [s.look_preset, s.look_type, s.look_back, s.look_dim].join());
       await tap('.look-preset[data-theme="Night shop"]'); s = await saved();
       check(s.look_type === 'editorial' && s.look_back === 'picture', `${sz}: a theme without layout changes only the colours`, [s.look_type, s.look_back].join());
-      // the order
+      // the order: on the Sections page (Look only points there, and its sketch follows)
+      const to = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); };
+      await to('/admin/sections');
+      const first = await page.evaluate(() => ({ ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join(), top: document.querySelector('.sec h2')?.textContent, why: [...document.querySelectorAll('.sec')].some(x => /Why this page exists/.test(x.querySelector('h2')?.textContent) && x.querySelector('label.f')) }));
+      check(first.ord === 'music,mixes,live,press,merch,bio' && first.top === 'Sections on your home page' && first.why, `${sz}: the Sections page starts with the sections of the home page, in their order; the Why page switch is still there`, JSON.stringify(first));
       await tap('.look-ord[data-sec=live] button', 0); s = await saved();
-      check(s.look_order === 'music,live,mixes,press,merch,bio' && (await page.locator('.look-site-h span').innerText()).startsWith('Music · Live · Mixes'), `${sz}: Up moves a section; the preview’s menu follows`, s.look_order);
+      check(s.look_order === 'music,live,mixes,press,merch,bio' && (await page.evaluate(() => [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join())) === 'music,live,mixes,press,merch,bio', `${sz}: Up moves a section`, s.look_order);
       await tap('.look-ord[data-sec=merch] button', 2); s = await saved();
       const nav = await page.evaluate(() => [...document.querySelectorAll('#top nav a')].map(a => a.dataset.sec).join());
-      check(s.look_hidden === 'merch' && nav === 'music,live,mixes,press,bio' && await page.locator('.look-ord[data-sec=merch].off').count() === 1 && !/Merch/.test(await page.locator('.look-site-h span').innerText()), `${sz}: the eye hides a section, in the page’s own menu at once`, nav);
+      check(s.look_hidden === 'merch' && nav === 'music,live,mixes,press,bio' && await page.locator('.look-ord[data-sec=merch].off').count() === 1, `${sz}: the eye hides a section, in the page’s own menu at once`, nav);
       const ends = await page.evaluate(() => [document.querySelector('.look-ord:first-child button').disabled, document.querySelectorAll('.look-ord:last-child button')[1].disabled, [...document.querySelectorAll('.look-ord button')].every(b => b.querySelector('svg') && b.getAttribute('aria-label'))]);
       check(ends.every(Boolean), `${sz}: the first cannot go up, the last cannot go down; every button is a drawing with a name`);
+      await to('/admin/look');
+      const sketch = await page.locator('.look-site-h span').innerText();
+      check(sketch.startsWith('Music · Live · Mixes') && !/Merch/.test(sketch) && !await page.locator('.look-ord').count(), `${sz}: back on Look, the sketch follows the new order and the list is not there any more`, sketch);
       const scan = await page.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), hits = [];
         for (let x; (x = w.nextNode());) if (/^(false|null|undefined|NaN)$|\bNaN\b|undefined/.test(x.data.trim()) && !x.parentElement.closest('script, code, style')) hits.push(x.data.trim().slice(0, 40));
         return { hits, wide: document.documentElement.scrollWidth > innerWidth + 1 }; });

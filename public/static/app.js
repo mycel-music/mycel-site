@@ -566,7 +566,7 @@ document.addEventListener('keydown', e => {
 const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
 const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>';
 
-/* the home page's sections in the artist's order, without the hidden ones (Admin → Look; sectionsOf() in look.js is the same rule) */
+/* the home page's sections in the artist's order, without the hidden ones (Admin → Sections; sectionsOf() in look.js is the same rule) */
 const SEC_KEYS = ['music', 'mixes', 'live', 'press', 'merch', 'bio'];
 const secOrder = st => { const first = String(st.look_order || '').split(',').filter(k => SEC_KEYS.includes(k)), hid = String(st.look_hidden || '').split(',');
   return [...new Set([...first, ...SEC_KEYS])].filter(k => !hid.includes(k)); };
@@ -3300,8 +3300,8 @@ const ADM_GROUPS = [
     ['merch', 'Merch', 'Things you sell elsewhere, with a link to the shop.', 'Everyone', 'shirts records posters'],
     ['deleted', 'Deleted tracks', 'What was deleted, when and why. The sync tool won’t bring them back.', 'Only you', 'removed log sync']]],
   ['Your page', [['profile', 'Profile', 'Your name, tagline, intro, bio and links: most of the text on your page.', 'Everyone', 'site artist name bio contact socials aliases genres'],
-    ['look', 'Look', 'Colours, type, background and the order of the sections on your page.', 'Everyone', 'theme colours colors preset accent font background picture grain order design'],
-    ['sections', 'Sections', 'Which parts show on your page, and the “Why this page exists” page.', 'Everyone', 'why mycel form home'],
+    ['look', 'Look', 'Colours, type and background of your page.', 'Everyone', 'theme colours colors preset accent font background picture grain design'],
+    ['sections', 'Sections', 'The order of the sections on your home page, which of them show, and the “Why this page exists” page.', 'Everyone', 'why mycel form home order hide show menu music mixes live press merch bio'],
     ['legal', 'Legal page', 'The name and address the law asks for.', 'Everyone', 'impressum address privacy']]],
   ['People', [['newsletter', 'Newsletter', 'Fans who asked for news by email.', 'Only you', 'mailing list subscribers csv export'],
     ['superfans', 'Superfans', 'Who has the pass, and until when.', 'Only you', 'fans pass give free'],
@@ -3759,9 +3759,11 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }),
         ...(st.credit_editable ? [f('Footer credit — “Made by …” instead of “Made with Mycel” (empty = Made with Mycel)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' })] : []))],
       look: () => lookEditor(st),
-      sections: () => [section('The page “Why this page exists”', { form: true, about: 'A page at /why that tells visitors why you run your own site. ' + saves },
+      sections: async () => [section('Sections on your home page', { about: 'Their order, and which of them show. The menu at the top of your page follows this order. A section with nothing in it stays hidden by itself. Changes save at once.', form: true },
+          await sectionsEditor(st)),
+        section('The page “Why this page exists”', { form: true, about: 'A page at /why that tells visitors why you run your own site. ' + saves },
         h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']]))),
-        admSee('Music, Mixes, Live, Press, Merch and Bio show on your home page as soon as they have content. Their order, and hiding one, is in ', 'look'),
+        admSee('Colours, type and background are in ', 'look'),
         admSee('Whole parts, such as the promo pool or the chat, are switched on and off in ', 'features')],
       features: () => { const menu = st.adm_menu === 'open' ? 'open' : 'fold', runs = fsRuns(st);
         const setMenu = v => async () => { try { await api('admin/settings', { adm_menu: v }); await loadSite(); toast('Saved'); again(); } catch (e) { toast(`Not saved: ${e.message}`); } };
@@ -3883,6 +3885,25 @@ function range(o) {
   i.oninput = () => { fill(); o.oninput?.(+i.value); }; i.onchange = () => o.onchange?.(+i.value);
   fill(); return i;
 }
+/* The sections of the home page: their order, and hiding one (Admin → Sections). They are kept in the look's settings
+   (look_order, look_hidden; look.js), so a saved theme can hold them and the Look page's sketch follows. */
+async function sectionsEditor(st) {
+  const L = S.lookLib ||= await import('/static/look.js'), names = Object.fromEntries(L.SECTIONS), el = h('div.look-order');
+  const has = { music: S.site.playlists.length, mixes: (S.site.media || []).some(m => m.kind === 'listen'), live: S.site.shows.length, press: (S.site.media || []).some(m => m.kind === 'press'), merch: S.site.merch.length, bio: st.bio || (st.socials || []).length || st.contact };
+  const save = patch => { Object.assign(st, patch); Object.assign(S.site.settings, patch); shell(); draw();
+    return S.saves = (S.saves || Promise.resolve()).then(() => api('admin/settings', patch)).then(() => toast('Saved'), e => toast(`Not saved: ${e.message}`, { label: 'Try again', run: () => save(patch) })); };
+  function draw() {
+    const look = L.lookOf(st), move = (i, d) => { const o = [...look.order], j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; save({ look_order: o.join(',') }); };
+    el.replaceChildren(...look.order.map((k, i) => { const off = look.hidden.includes(k);
+      return h('div.look-ord' + (off ? '.off' : ''), { 'data-sec': k }, h('span', h('b', names[k]), !has[k] && h('small', 'nothing in it yet')),
+        h('button', { type: 'button', 'aria-label': `Move ${names[k]} up`, title: 'Up', disabled: i === 0, onclick: () => move(i, -1) }, admIc('up')),
+        h('button', { type: 'button', 'aria-label': `Move ${names[k]} down`, title: 'Down', disabled: i === look.order.length - 1, onclick: () => move(i, 1) }, admIc('down')),
+        h('button', { type: 'button', 'aria-label': off ? `Show ${names[k]}` : `Hide ${names[k]}`, title: off ? 'Show' : 'Hide', 'aria-pressed': String(off),
+          onclick: () => save({ look_hidden: (off ? look.hidden.filter(x => x !== k) : [...look.hidden, k]).join(',') }) }, admIc(off ? 'eyeoff' : 'eye'))); }));
+  }
+  draw();
+  return el;
+}
 async function lookEditor(st) {
   const L = S.lookLib ||= await import('/static/look.js');
   const el = h('div.look'), draft = { light: null, dark: null };   // draft: own colours that are not readable yet, so not saved
@@ -3944,7 +3965,6 @@ async function lookEditor(st) {
     say(saved.dim);
     return h('div.look-dim', h('div.look-dim-h', h('b', 'Picture strength'), out), r, h('div.look-dim-e', { 'aria-hidden': 'true' }, h('span', 'Faint'), h('span', 'Strong')), note); };
   const card = (on, art, t, about, o) => h('button.look-card' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(!!on), ...o }, h('span.look-art', { 'aria-hidden': 'true' }, art), h('b', t), h('small', about));
-  const has = { music: S.site.playlists.length, mixes: (S.site.media || []).some(m => m.kind === 'listen'), live: S.site.shows.length, press: (S.site.media || []).some(m => m.kind === 'press'), merch: S.site.merch.length, bio: st.bio || (st.socials || []).length || st.contact };
   function draw() {
     const mode = theme(), look = lookNow(), saved = L.lookOf(st), b = L.basics(look, mode), c = { bg: b.bg, fg: b.fg, acc: b.acc }, own = !!(saved.mine[mode] || draft[mode]);
     const names = Object.fromEntries(L.SECTIONS), shown = look.order.filter(k => !look.hidden.includes(k));
@@ -3953,7 +3973,6 @@ async function lookEditor(st) {
     const miniT = t => ['light', 'dark'].map(m => { const p = L.palette(L.themeLook(t), m); return h('span', { style: `--b:${p.bg};--c:${p.fg};--c2:${p.acc}` }); });
     const now = cur(), themes = L.themesOf(st), mixed = loose(now), kept = L.customOf(st), hasOwn = !!(now.mine.light || now.mine.dark);
     const custom = mixed ? now : kept && loose(kept) && !L.sameTheme(kept, now) ? kept : null;   // the card "Custom": the mix on the page, or the last one
-    const move = (i, d) => { const o = [...look.order], j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; save({ look_order: o.join(',') }); };
     const y = scrollY;
     el.replaceChildren(
       h('div.look-main',
@@ -3983,14 +4002,7 @@ async function lookEditor(st) {
         saved.backV && h('button.look-reset', { type: 'button', onclick: upload }, saved.back === 'picture' ? 'Choose another picture' : 'Choose a new picture'),
         h('h2', 'Type'),
         h('div.look-cards', Object.entries(L.TYPES).map(([k, [t, about, f]]) => card(saved.type === k, h('span.look-aa', { style: `--f:${f}` }, 'Aa'), t, about, { 'data-type': k, onclick: () => save({ look_type: k }) }))),
-        h('h2', 'Sections on your home page'),
-        h('div.look-order', look.order.map((k, i) => { const off = look.hidden.includes(k);
-          return h('div.look-ord' + (off ? '.off' : ''), { 'data-sec': k }, h('span', h('b', names[k]), !has[k] && h('small', 'nothing in it yet')),
-            h('button', { type: 'button', 'aria-label': `Move ${names[k]} up`, title: 'Up', disabled: i === 0, onclick: () => move(i, -1) }, admIc('up')),
-            h('button', { type: 'button', 'aria-label': `Move ${names[k]} down`, title: 'Down', disabled: i === look.order.length - 1, onclick: () => move(i, 1) }, admIc('down')),
-            h('button', { type: 'button', 'aria-label': off ? `Show ${names[k]}` : `Hide ${names[k]}`, title: off ? 'Show' : 'Hide', 'aria-pressed': String(off),
-              onclick: () => save({ look_hidden: (off ? look.hidden.filter(x => x !== k) : [...look.hidden, k]).join(',') }) }, admIc(off ? 'eyeoff' : 'eye'))); })),
-        h('p.msg', 'The menu at the top of your page follows this order. A section with nothing in it stays hidden by itself.')),
+        admSee('The order of the sections on your home page, and hiding one, is in ', 'sections')),
       h('div.look-prev', h('span.t-cap', `Preview · ${mode} version`),
         h('div.look-site.look-back-' + saved.back, { style: prevStyle(look, mode) },
           h('div.look-site-h', h('b', st.artist), h('span', shown.map(k => names[k]).join(' · '))),
@@ -4049,7 +4061,7 @@ async function admOverview(d) {
       h('div', h('div.t-cap', 'To do'), h('ul.ov-todo',
         todo(d.tracks.length > 0, 'Add your first music', 'Your files become a release, with cover and tracklist.', h('button', { type: 'button', onclick: () => upOpen() }, 'Add music')),
         todo(!!(st.bio || st.socials.length), 'Write your profile', 'A bio and your links, for the bottom of your page.', to('profile', 'Profile')),
-        todo(lookTouched(st), 'Choose a look', 'A preset, a colour and the order of your sections.', to('look', 'Look')),
+        todo(lookTouched(st), 'Choose a look', 'A preset, a colour, a background and the type.', to('look', 'Look')),
         todo(legal, 'Fill in the legal page', 'German law asks for a name and an address.', to('legal', 'Legal page')),
         todo(mail, 'Set up email', 'Needed for sign-in links, receipts and newsletter sign-ups.', to('email', 'How')))),
       h('div', h('div.t-cap', 'Side quests'), h('div.ov-quests',
@@ -4066,7 +4078,7 @@ const FS_NAME = 'My music';   // the Worker's DEFAULTS.artist: a site that still
 const FS_STEPS = [   // key, drawing, title, what it is, the button
   ['name', 'profile', 'Name your site', 'Your name stands on top of your page, in the browser tab, and on tracks that carry no artist name.', 'Name it'],
   ['music', 'releases', 'Add your first music', 'Choose files or a folder. They become a release with cover and tracklist. Only you can open it until you decide who else can.', 'Add music'],
-  ['look', 'look', 'Choose a look', 'A preset, a colour and the order of your sections. Visitors see a change at once.', 'Open Look'],
+  ['look', 'look', 'Choose a look', 'A preset, a colour, a background and the type. Visitors see a change at once.', 'Open Look'],
   ['profile', 'feedback', 'Write your profile', 'A few lines about you, and your links.', 'Open Profile'],
   ['legal', 'legal', 'Fill in the legal page', 'A name and a postal address for the Impressum page. German law asks for them; rules elsewhere differ.', 'Open Legal page'],
 ];
@@ -4263,6 +4275,10 @@ const upMB = b => b >= 995e6 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.r
 const upPcm = f => f.type === 'wav' || f.type === 'aiff';
 const upLive = f => ['wait', 'read', 'conv', 'up'].includes(f.state);
 const upBusy = U => U.adding > 0 || U.files.some(upLive);
+/* held back: its parts do not arrive although the site answers (upload-worker.js, request()). Said calmly, with one note for the whole window */
+const upHeld = (f, st) => st === 'err' ? !!f.held : st === 'fail' && !!f.heldBack;   // the row's words
+const upHeldNote = f => f.state === 'fail' ? !!f.heldBack : !!f.held && upLive(f);   // the note stays between two tries, until a request gets through
+const upWord = (f, st) => upHeld(f, st) ? (st === 'err' ? 'Trying again' : 'Held up') : UP_WORD[st];
 const upShown = f => f.retry > Date.now() && upLive(f) ? 'err' : f.state;   // what the row says: a file that waits for the connection is still uploading
 
 /* The mycelium that is the overall progress: a band behind the header line. The colony is grown out of sight to its
@@ -4415,7 +4431,7 @@ function upEvent(U, f, job, e) {
       if (Object.keys(f.own).length) upSaves(U, () => api('admin/track/' + f.id, f.own));   // details typed while it was on its way
       upOrder(U);
     } else if (e.state === 'skipped') { Object.assign(f, { state: 'skip', known: true, id: job.old?.id }); upOrder(U); }
-    else if (e.state === 'failed') { f.state = 'fail'; f.error = job.error?.message || 'Something went wrong.'; }
+    else if (e.state === 'failed') { f.state = 'fail'; f.error = job.error?.message || 'Something went wrong.'; f.heldBack = job.error?.code === 'held'; }
     else if (e.state !== 'cancelled') f.state = { waiting: 'wait', checking: 'read', working: 'conv' }[e.state];
     upEnd(U);
   } else if (e.type === 'details') {
@@ -4424,7 +4440,8 @@ function upEvent(U, f, job, e) {
   else if (e.type === 'progress') {
     Object.assign(f, { c: e.read, sent: e.sent, made: e.made, copy: e.copy, state: e.read < 1 ? 'conv' : 'up' });   // a wait for the connection stays shown until its time is up: other parts may still move
     if (e.peaks) f.pk = { v: e.peaks, of: e.of };
-  } else if (e.type === 'retry') { f.retry = Date.now() + e.seconds * 1000; f.lost = e.lost; }
+  } else if (e.type === 'retry') { f.retry = Date.now() + e.seconds * 1000; f.lost = e.lost; f.held = !!e.held; }
+  else if (e.type === 'through') f.held = false;
   else if (e.type === 'note' && e.note === 'no-resume' && !U.noted) { U.noted = true; toast('This browser can’t remember the upload (a private window?). Keep this page open until it is finished.'); }
   upPaint();
 }
@@ -4568,7 +4585,7 @@ function upRow(U, f, i) {
 }
 /* what a row says besides its word: a file that is already on the site, or one that could not be uploaded */
 function upRowMore(U, f, st) {
-  const known = f.known && st !== 'done' ? f.act || 'skip' : '', err = st === 'err' ? 'err' + Math.ceil((f.retry - Date.now()) / 1000) : st === 'fail' ? 'fail' : '';
+  const known = f.known && st !== 'done' ? f.act || 'skip' : '', err = (st === 'err' ? 'err' + Math.ceil((f.retry - Date.now()) / 1000) : st === 'fail' ? 'fail' : '') + (upHeld(f, st) ? 'held' : '');
   if (f.moreKey === known + '|' + err) return;
   f.moreKey = known + '|' + err;
   f.knownEl.hidden = !known; f.errEl.hidden = !err;
@@ -4580,7 +4597,7 @@ function upRowMore(U, f, st) {
         if (v === 'replace') upStart(U, f); else { const job = f.job; f.job = null; job?.cancel(); f.state = 'skip'; }
         upEnd(U); upPaint(true);
       } }, t))));
-  if (st === 'err') f.errEl.replaceChildren(`${f.lost ? 'Lost the connection' : 'The site did not answer'}. Trying again in ${Math.max(1, Math.ceil((f.retry - Date.now()) / 1000))} s`);
+  if (st === 'err') f.errEl.replaceChildren(`${f.held ? 'Not getting through' : f.lost ? 'Lost the connection' : 'The site did not answer'}. Trying again in ${Math.max(1, Math.ceil((f.retry - Date.now()) / 1000))} s`);
   if (st === 'fail') f.errEl.replaceChildren(h('span', f.error), h('span.up-acts',
     h('button.up-link', { type: 'button', onclick: () => { if (f.job?.state === 'failed') { f.state = 'wait'; f.job.retry(); } else upStart(U, f); upEnd(U); upPaint(true); } }, 'Try again'),
     h('button.up-link', { type: 'button', onclick: () => upOut(U, f) }, 'Take it out')));
@@ -4612,6 +4629,10 @@ function upPaneFiles(U) {
   const el = U.el, n = U.files.length, empty = !n, cant = U.test && !U.test.ok, touch = matchMedia('(pointer: coarse)').matches, folders = 'webkitdirectory' in HTMLInputElement.prototype && !touch;   // touch: a phone or tablet, as the upload engine decides it
   el.list = h('div.up-list', U.files.map((f, i) => upRow(U, f, i)));
   el.sumC = h('span.up-opt-n'); el.sumK = h('span.up-opt-n');
+  el.held = h('div.up-held', { hidden: true, role: 'status' }, upSide('held'), h('div', h('b', `Something on this ${touch ? 'device' : 'computer'} is holding your files back`),
+    h('p', 'Your site answers, so the internet is fine. The files themselves are not getting through.'),
+    h('ul', h('li', 'An ad blocker, a VPN or a security program can do this. Pause it for this site.'), h('li', 'Or open your site in another browser and upload there.')),
+    h('p.up-held-keep', 'Nothing is lost. The upload carries on where it stopped.')));
   el.costLine = h('p.r2-cost', { hidden: true });
   el.meter = r2Meter(el.costLine, h('p.msg', `Cloudflare stores ${R2_FREE_GB} GB for free. The lighter part is this upload. Not counted: pictures, and anything else in your Cloudflare account. The real use and cost can be higher.`));
   el.meter.hidden = true;
@@ -4625,7 +4646,7 @@ function upPaneFiles(U) {
         : h('p.up-sub', U.guessed ? guess + ' ' : 'They upload while you carry on. ', U.guessed && h('button.up-link', { type: 'button', onclick: () => upStep(1) }, 'Change')),
     !cant && empty && !U.adding && h('button.drop.up-pick', { type: 'button', onclick: () => upPick() }, h('b', folders ? 'Drop files or a folder here' : 'Choose your files'), h('span', folders ? 'or choose files' : 'WAV, AIFF, FLAC or MP3')),
     !cant && empty && !U.adding && folders && h('p.up-more', h('button.up-link', { type: 'button', onclick: () => upPick(true) }, 'Choose a folder')),
-    el.list,
+    el.held, el.list,
     !empty && h('p.up-more', h('button.up-link', { type: 'button', onclick: () => upPick() }, 'Add more files'), U.adding > 0 && h('span', ' Reading your files…')),
     !empty && U.files.some(upPcm) && h('div.up-keep', h('h4.t-cap', 'What gets stored'),
       h('div.up-opts', { role: 'radiogroup', 'aria-label': 'What gets stored' },
@@ -4728,6 +4749,7 @@ function upAccessText(U) {
 /* the side quests after the upload: small line drawings, lighter than the main choices. A moon rising over the horizon,
    two rings that join, a small moon on its orbit. They move once when the step is ready, and a little on hover */
 const UP_NEXT_ART = {
+  held: '<circle class="up-n-fill" cx="10" cy="24" r="5.5"/><path class="up-n-orbit" d="M17.5 24h5"/><path d="M26 11v26"/><path class="up-n-orbit" d="M29.5 24h2.5"/><circle class="up-n-soft" cx="39" cy="24" r="6.5"/>',   // a file, stopped at a line before the site
   open: '<defs><clipPath id="up-n-sky"><rect width="48" height="33"/></clipPath></defs><path class="up-n-line" d="M3 33h42"/><g clip-path="url(#up-n-sky)"><circle class="up-n-rise up-n-fill" cx="24" cy="30" r="12"/></g>',
   link: '<circle class="up-n-l up-n-soft" cx="17.5" cy="24" r="10.5"/><circle class="up-n-r up-n-soft" cx="30.5" cy="24" r="10.5"/>',
   more: '<circle class="up-n-fill" cx="24" cy="24" r="8"/><circle class="up-n-orbit" cx="24" cy="24" r="17.5"/><g class="up-n-sat"><circle class="up-n-solid" cx="41.5" cy="24" r="3"/></g>',
@@ -4865,12 +4887,13 @@ function upGlide(U) {
 function upPaint(all) {
   const U = UP; if (!U?.el.panes) return;
   const el = U.el, fs = U.files, n = fs.length, one = n === 1, now = Date.now();
-  let tot = 0, sent = 0, read = 0, conv = false, landed = 0, coming = 0, old = 0, oldNow = 0, done = 0, failed = 0, sumC = 0, sumK = 0, secs = 0, moving = false, stuck = false;
+  let tot = 0, sent = 0, read = 0, conv = false, landed = 0, coming = 0, old = 0, oldNow = 0, done = 0, failed = 0, sumC = 0, sumK = 0, secs = 0, moving = false, stuck = false, held = false;
   for (const f of fs) {
     const st = upShown(f), size = upSize(U, f);
     if (st === 'done' || st === 'skip') done++;
     if (st === 'fail') failed++;
     if (st === 'conv') conv = true;
+    if (upHeldNote(f)) held = true;
     if (st === 'err') stuck = true; else if (st === 'conv' || st === 'up' || st === 'read') moving = true;
     if (st !== 'skip') { tot += size; sent += st === 'done' ? size : Math.min(size, f.sent); read += st === 'done' ? size : size * Math.min(1, f.c); sumC += upSize(U, f, false); sumK += upSize(U, f, upPcm(f)); }
     if (st === 'done') landed += size; else if (upLive(f)) coming += size;   // a file that failed takes no space
@@ -4878,8 +4901,8 @@ function upPaint(all) {
     if (st !== 'fail') secs += f.sec || 0;
     if (all || upLive(f) || f.seen !== st) {
       f.seen = st;
-      if (f.row?.isConnected) { f.row.dataset.state = st; f.word.textContent = UP_WORD[st]; f.size.textContent = st === 'skip' ? '' : upMB(size); upRowMore(U, f, st); upWave(U, f); }
-      if (f.dot) { f.dot.dataset.state = st; f.dot.title = UP_WORD[st]; }
+      if (f.row?.isConnected) { f.row.dataset.state = st; f.row.toggleAttribute('data-held', upHeld(f, st)); f.word.textContent = upWord(f, st); f.size.textContent = st === 'skip' ? '' : upMB(size); upRowMore(U, f, st); upWave(U, f); }
+      if (f.dot) { f.dot.dataset.state = st; f.dot.title = upWord(f, st); }
     }
   }
   const clean = U.finished && !failed, p = clean ? 1 : tot ? Math.min(.999, (read + sent) / 2 / tot) : 0;   // half is converting, half is uploading: the two times a row's waveform fills
@@ -4888,8 +4911,9 @@ function upPaint(all) {
   const span = (now - U.marks[0][0]) / 1000, rate = span > 2 ? Math.max(0, sent - U.marks[0][1]) / span : 0, left = rate ? (tot - sent) / rate / 60 : 0;
   el.count.textContent = !n ? 'Reading your files' : one ? upPct(U) : `${done} of ${n}`;
   // short, and the same length while it runs: on a phone it stays on one line (it jumped between one and two)
-  el.rest.textContent = !n ? '' : U.finished ? (failed ? ` · ${failed} not uploaded` : ` · all uploaded · ${upMB(landed)}`) : stuck && !moving ? ' · offline, waiting'
+  el.rest.textContent = !n ? '' : U.finished ? (failed ? ` · ${failed} not uploaded` : ` · all uploaded · ${upMB(landed)}`) : stuck && !moving ? (fs.some(f => upHeld(f, upShown(f))) ? ' · held up, trying again' : ' · offline, waiting')
     : rate ? ` · ${Math.max(1, Math.ceil(left))} min left` : conv ? ' · converting' : ' · getting ready';
+  if (el.held) el.held.hidden = !held;
   el.rate.textContent = !U.finished && rate && !(stuck && !moving) ? ` · ${Math.max(1, Math.round(rate * 60 / 1e6))} MB/min` : '';
   upShow(U); upGlide(U);
   const busy = upBusy(U);
