@@ -140,6 +140,19 @@ try {
           await wholeRole.click(); await page.waitForTimeout(700); await person.click(); await page.waitForTimeout(700); const none = await team();
           check(groups === 'collaborator:,label:,press:Lena Example' && !/\[object/.test(await page.locator('.panel.who').innerText()), 'a release asks “Who on your team can hear this?”: one group per role, its people under it', groups);
           check(one.own && !one.role && both.role && fixed && !none.own && !none.role, 'there a tick on one person gives only them the release, a tick on the role gives everyone in it (their own box is then ticked and fixed), and both can be taken back', JSON.stringify({ one, both, fixed, none }));
+          // a role can be renamed: its people, rights, picks and colour come along
+          await site.api('POST', '/api/admin/access', { playlist: rel.id, role: 'press', on: true });
+          const was = await role('press');
+          await page.goto(site.front + '/admin/team'); await page.waitForSelector('.role-blk[data-role="press"]');
+          await page.locator('.role-blk[data-role="press"] button', { hasText: 'Rename' }).click(); await page.waitForSelector('#modal:not([hidden]) input[type=text]'); await page.waitForTimeout(150);
+          const prefilled = await page.locator('#modal input[type=text]').inputValue(), focused = await page.evaluate(() => document.activeElement === document.querySelector('#modal input[type=text]'));
+          await page.keyboard.type('Media Folk'); await page.keyboard.press('Enter'); await page.waitForSelector('.role-blk[data-role="media folk"]'); await page.waitForTimeout(300);
+          const now = await role('media folk'), tt = await site.api('GET', '/api/admin/team'), moved = tt.users.find(u => u.id === who.id).role;
+          check(prefilled === 'press' && focused && now && !(await role('press')) && moved === 'media folk' && now.color === was.color && now.releases.includes(rel.id) && JSON.stringify(now.rights) === JSON.stringify(was.rights) && /Lena/.test(await page.locator('.role-blk[data-role="media folk"] .role-who').innerText()),
+            '“Rename” on a role opens with the old name selected; typing a new one and Enter renames it, and its people, rights, picked releases and colour come along', JSON.stringify({ prefilled, focused, now, moved }));
+          const taken = await site.api('POST', '/api/admin/role', { name: 'media folk', to: 'label' }).then(r => r.error || 'ok'), fan = await site.api('POST', '/api/admin/role', { name: 'media folk', to: 'superfan' }).then(r => r.error || 'ok');
+          check(taken !== 'ok' && fan !== 'ok' && (await role('label')) && (await role('media folk')), 'a role cannot take the name of another role, or the superfan pass’s', JSON.stringify({ taken, fan }));
+          await site.api('POST', '/api/admin/role', { name: 'media folk', to: 'press' }); await site.api('POST', '/api/admin/access', { playlist: rel.id, role: 'press', on: false });
           await site.api('DELETE', '/api/admin/playlist/' + rel.id).catch(() => {}); await site.api('DELETE', '/api/admin/team/' + who.id);
         }
       }

@@ -1032,7 +1032,8 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .role-who { font-size: var(--fs-small); color: var(--mut); }
 .role-h .swatches { margin-left: auto; gap: var(--sp-2); }
 .role-h .sw { width: 18px; height: 18px; opacity: .45; } .role-h .sw.on, .role-h .sw:hover { opacity: 1; }
-.role-del { font-size: var(--fs-small); color: var(--mut); }
+.role-h .role-del { font-size: var(--fs-small); color: var(--mut); }   /* quiet beside the name: Rename, Delete role */
+.role-h .role-del:hover, .role-h .role-del:focus-visible { color: var(--fg); }
 .role-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: var(--r-round); background: var(--pc); }
 .role-h .role-dot { width: 14px; height: 14px; }
 .person .person-sum { display: flex; align-items: center; gap: var(--sp-2); color: var(--body); }

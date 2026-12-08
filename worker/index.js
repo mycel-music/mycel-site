@@ -2082,7 +2082,18 @@ async function admTeamEdit(c, id) {
 async function admRoleSave(c) {
   const b = await c.body(), name = String(b.name || '').trim().toLowerCase().slice(0, 40);
   if (!/^[\p{L}\p{N} _-]+$/u.test(name)) throw new Err(400, 'Give the role a name (letters, numbers, spaces).');
+  if (name === FAN_ROLE) throw new Err(400, 'That name is taken by the superfan pass. Pick another.');
   const old = await c.first('SELECT name FROM roles WHERE name=?', name);
+  if ('to' in b) {   // a new name for the role: its people, rights, releases and colour stay
+    const to = String(b.to || '').trim().toLowerCase().slice(0, 40);
+    if (!old) throw new Err(404, 'No such role');
+    if (!/^[\p{L}\p{N} _-]+$/u.test(to)) throw new Err(400, 'Give the role a name (letters, numbers, spaces).');
+    if (to === name) return json({ ok: true, name });
+    if (to === FAN_ROLE) throw new Err(400, 'That name is taken by the superfan pass. Pick another.');
+    if (await c.first('SELECT 1 AS x FROM roles WHERE name=?', to)) throw new Err(409, `There is already a role “${to}”.`);
+    await c.batch([c.st('UPDATE roles SET name=? WHERE name=?', to, name), c.st('UPDATE users SET role=? WHERE role=?', to, name)]);
+    return json({ ok: true, name: to });
+  }
   if (!old) {   // a new role starts with "only what I pick", nothing on public releases, and a colour no other role has
     const used = (await c.all('SELECT color FROM roles')).map(r => r.color);
     await c.run("INSERT INTO roles(name, rights, releases, scope, pub, color, created) VALUES(?,?,'[]','pick',0,?,?)", name, JSON.stringify(RIGHT_DEFAULT), ROLE_COLORS.find(x => !used.includes(x)) || ROLE_COLORS[used.length % ROLE_COLORS.length], now());

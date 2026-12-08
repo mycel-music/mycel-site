@@ -4312,6 +4312,13 @@ const MODULE_LIST = [['superfan', 'Superfan pass', 'a 12-month pass that opens s
 const RIGHT_LABELS = { listen: 'Open & stream', download: 'Download', share: 'Make links to a release', stats: 'See who listened', chat: 'Team chat & notes', vote: 'Vote', stems: 'Stems', playlists: 'Make own playlists' };
 function rolesPanel(t, again, del, inp) {
   const save = async (name, patch) => { try { await api('admin/role', { name, ...patch }); toast('Saved'); return true; } catch (e) { toast(e.message); return false; } };
+  const rename = async r => { const name = h('input', { type: 'text', value: r.name, maxlength: 40, 'aria-label': 'Name of the role' });
+    name.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#modal .dlg-btns .btn:last-child')?.click(); } };
+    setTimeout(() => { name.focus(); name.select(); }, 60);
+    const ok = await ask({ title: `Rename the role “${r.name}”`, lead: 'Only the name changes. Its people, what they may do, its releases and its colour stay.', body: h('label.f', h('span', 'Name'), name), buttons: [{ label: 'Rename', value: true, solid: true }] });
+    const to = name.value.trim().toLowerCase();
+    if (!ok || !to || to === r.name) return;
+    try { await api('admin/role', { name: r.name, to }); toast(`Renamed to “${to}”`); again(); } catch (e) { toast(e.message); } };
   const closed = closedOf(t), nu = inp('New role, e.g. booker');
   const sec = section('Roles', { about: 'A role answers two questions: what may its people do, and on which releases. Changes apply at once to everyone with that role.' },
     h('div.roles', t.role_rights.map(r => {
@@ -4328,7 +4335,7 @@ function rolesPanel(t, again, del, inp) {
       };
       const opt = (cls, input, title, ...small) => h('label.role-opt' + cls, input, h('span', title, small.map(x => h('small', x))));
       return h('div.role-blk', { 'data-role': r.name },
-        h('div.role-h', h('span.role-dot', { style: `--pc:${r.color}` }), h('b', r.name), h('span.role-who', who.length ? `${who.length === 1 ? '1 person' : who.length + ' people'}: ${names}` : 'nobody yet'),
+        h('div.role-h', h('span.role-dot', { style: `--pc:${r.color}` }), h('b', r.name), h('button.linkish.role-del', { type: 'button', 'aria-label': `Rename the role ${r.name}`, onclick: () => rename(r) }, 'Rename'), h('span.role-who', who.length ? `${who.length === 1 ? '1 person' : who.length + ' people'}: ${names}` : 'nobody yet'),
           h('span.swatches', { role: 'group', 'aria-label': `Colour of ${r.name}` }, t.colors.map((c, i) => h('button.sw' + (c === r.color ? '.on' : ''), { type: 'button', 'aria-label': `Colour ${i + 1} of ${t.colors.length}`, 'aria-pressed': String(c === r.color), style: `--pc:${c}`, onclick: async () => { if (await save(r.name, { color: c })) again(); } }))),
           !who.length && h('button.linkish.role-del', { type: 'button', onclick: del('admin/role/' + encodeURIComponent(r.name), `the role “${r.name}”`) }, 'Delete role')),
         h('div.role-b',
