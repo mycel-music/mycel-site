@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "node tools/update/deploy.mjs"
   },
   "cloudflare": {
     "bindings": {

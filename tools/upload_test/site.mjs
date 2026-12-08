@@ -10,14 +10,16 @@ export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CONFIG = 'wrangler.example.jsonc', PORT = +process.env.TEST_PORT || 8797, FRONT = PORT + 1;   // TEST_PORT=<number>: two test runs at once need two ports
 
 /* o.config: another config than the test site's; o.secrets: which of the three secrets the site gets (all, unless said:
-   a site made with the button has only ADMIN_PASSWORD); o.vars: more lines for its environment; o.state: its data folder */
+   a site made with the button has only ADMIN_PASSWORD); o.vars: more lines for its environment; o.state: its data folder;
+   o.stamp: what a build on Cloudflare would tell the site about itself (MYCEL_STAMP, see tools/update/deploy.mjs) */
 export async function startSite(dir, o = {}) {
   // made up for this run only; .dev.vars is not used
   const all = { ADMIN_PASSWORD: randomBytes(9).toString('hex'), ADMIN_TOKEN: randomBytes(12).toString('hex'), SECRET: randomBytes(12).toString('hex') };
   const secrets = Object.fromEntries(Object.entries(all).filter(([k]) => !o.secrets || o.secrets.includes(k)));
   writeFileSync(join(dir, 'test.env'), Object.entries({ ...secrets, ...o.vars }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
   const state = o.state || join(dir, 'state'), config = o.config || CONFIG;
-  const dev = spawn('npx', ['wrangler', 'dev', '-c', config, '--persist-to', state, '--port', String(PORT), '--env-file', join(dir, 'test.env'), '--show-interactive-dev-session=false'],
+  const dev = spawn('npx', ['wrangler', 'dev', '-c', config, '--persist-to', state, '--port', String(PORT), '--env-file', join(dir, 'test.env'), '--show-interactive-dev-session=false',
+    ...(o.stamp ? ['--define', 'MYCEL_STAMP:' + JSON.stringify(o.stamp)] : [])],
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   let log = '';
   for (const s of [dev.stdout, dev.stderr]) s.on('data', b => { log += b; });

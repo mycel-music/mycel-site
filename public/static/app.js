@@ -3291,6 +3291,10 @@ const ADM_ART = {
   up: '<path d="M6 14l6-6l6 6"/>', down: '<path d="M6 10l6 6l6-6"/>',
   done: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.3 2.3l4.7-4.9"/>', todo: '<circle cx="12" cy="12" r="8.5" class="d"/>',
 };
+Object.assign(ADM_ART, {   // the Overview's lines about updates, small versions of the drawings above
+  'upd-paused': '<circle class="s" cx="8" cy="12" r="5.5"/><circle cx="18.5" cy="12" r="3.8"/>',
+  'upd-late': '<circle class="d" cx="15" cy="12" r="6.5"/><circle class="s" cx="9" cy="12" r="6.5"/>',
+});
 const admIc = (k, cls = '') => h('span.adm-ic' + cls, { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${ADM_ART[k]}</svg>` });
 const ADM_GROUPS = [
   ['', [['overview', 'Overview', 'What is live, what needs doing, and shortcuts.', 'Only you', 'start home status to do']]],
@@ -3818,7 +3822,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     add(await pages[tab]());
   }
 
-  if (tab === 'updates') add(admUpdates());
+  if (tab === 'updates') add(await admUpdates());
   if (tab === 'overview') add(await admOverview(d));
 
   /* the sidebar: who, a search over the pages, then the groups. A small note on a page that is off or needs setting up */
@@ -4020,16 +4024,96 @@ async function lookEditor(st) {
 
 /* Admin → Set-up → Updates (B2): the version of Mycel this site runs, from updates.json through /api/site, and what came
    with it. The version is part of the files, so a site made with the Deploy button knows it too. */
-function admUpdates() {
-  const v = S.site.mycel || {};
-  return section('Your version of Mycel', { about: 'Mycel is the code your site runs on. This is the version your site has, and what came with it.' },
-    h('p.msg.measure-m', 'Version ', h('b', v.version || 'unknown'), v.date ? `, from ${fmtDate(v.date)}.` : '.'),
-    v.lines?.length > 0 && subSection('What came with it', h('div.prose', h('ul', v.lines.map(l => h('li', l))))));
+/* Admin → Set-up → Updates (B2). What the build saw (S.site.mycel.stamp: the repository, whether the updates workflow is
+   there, paused, the last update commit) and the newest version on the site's channel, which this page reads from GitHub
+   itself. Every action happens on GitHub for now: a window says the three clicks, then opens the page. */
+const UPD_SOURCE = 'mycel-music/mycel-site', UPD_LATE_DAYS = 2;
+const updWhere = () => { const st = S.site.mycel?.stamp || {}, ok = (v, re) => typeof v === 'string' && re.test(v) && !v.includes('..');
+  return { source: ok(st.source, /^[\w-]+\/[\w.-]+$/) ? st.source : UPD_SOURCE, channel: ok(st.channel, /^[\w.\/-]+$/) ? st.channel : 'stable' }; };
+const updRaw = file => { const { source, channel } = updWhere(); return `https://raw.githubusercontent.com/${source}/${channel}/${file}`; };
+/* the newest version on the channel, or null when GitHub can't be reached; kept for an hour in this tab */
+async function updNewest() {
+  const url = updRaw('updates.json'), key = 'mycel-newest ' + url;
+  try { const c = JSON.parse(sessionStorage.getItem(key)); if (c && Date.now() - c.at < 36e5) return c.v; } catch {}
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(6000) }), v = r.ok ? (await r.json()).versions?.[0] : null;
+    if (!v || typeof v.version !== 'string') return null;
+    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), v })); return v;
+  } catch { return null; }
+}
+/* which of the six states: off, ok, coming, paused, undone, late; or none when the build said nothing (wrangler dev,
+   or a site built before this) */
+function updState(newest) {
+  const m = S.site.mycel || {}, st = m.stamp;
+  if (!st?.repo) return { k: 'none' };
+  if (!st.workflow) return { k: 'off' };
+  const next = newest && newest.version > m.version ? newest : null, undid = /^Undo Mycel update (\S+)/.exec(st.last?.subject || '');
+  if (st.paused) return undid ? { k: 'undone', undid: undid[1], since: st.paused, next } : { k: 'paused', since: st.paused, next };
+  if (next) return { k: Date.now() - Date.parse(next.date) > UPD_LATE_DAYS * 864e5 ? 'late' : 'coming', next };
+  return { k: 'ok', since: st.last?.subject === `Mycel update ${m.version}` ? st.last.at.slice(0, 10) : '', undo: /^Mycel update /.test(st.last?.subject || '') };
+}
+const UPD_RUN = [h('b', 'Run workflow')], UPD_GO = what => ['Choose ', h('code', what), '.'];
+const UPD_DLG = {
+  on: ['Turn on updates', 'GitHub opens with the file that does the updates, already filled in. You only confirm it.',
+    [['Check that GitHub shows you signed in as the owner of your site’s code.'], ['Press the green ', h('b', 'Commit changes…'), ', then ', h('b', 'Commit changes'), ' again.'],
+      ['Come back here. In about a minute this page says ', h('b', 'Up to date'), '.']]],
+  pause: ['Pause updates', 'GitHub opens the page of your site’s updates. There:', [['Press ', ...UPD_RUN, '.'], UPD_GO('pause updates'), ['Press the green ', ...UPD_RUN, '.']]],
+  resume: ['Resume updates', 'GitHub opens the page of your site’s updates. There:', [['Press ', ...UPD_RUN, '.'], UPD_GO('resume updates'), ['Press the green ', ...UPD_RUN, '. The newest version comes at once.']]],
+  undo: ['Undo this update', 'Your site goes back to the version it had before, and updates pause. GitHub opens the page of your site’s updates. There:',
+    [['Press ', ...UPD_RUN, '.'], UPD_GO('undo the last update'), ['Press the green ', ...UPD_RUN, '. About a minute later the version before is live.']]],
+  now: ['Update now', 'GitHub opens the page of your site’s updates. There:', [['Press ', ...UPD_RUN, '.'], ['Leave ', h('code', 'update now'), ' as it is.'], ['Press the green ', ...UPD_RUN, '. About a minute later the new version is live.']]],
+  late: ['See the last run', 'GitHub opens the page of your site’s updates. The newest run at the top says, in plain words, what went wrong. If it doesn’t make sense, send its page to Mycel.', []],
+};
+function updDialog(k) {
+  const [t, lead, steps] = UPD_DLG[k], st = S.site.mycel.stamp;
+  const go = h('a.btn.solid', { target: '_blank', rel: 'noopener', onclick: () => setTimeout(closeModal, 300) }, 'Open GitHub', I('out')), msg = h('p.msg');
+  if (k !== 'on') go.href = `https://github.com/${st.repo}/actions/workflows/mycel-update.yml`;
+  else {   // the file comes from the site's own channel, so it is always the one that goes with this version
+    go.classList.add('off'); go.setAttribute('aria-disabled', 'true'); go.textContent = 'Getting the file…';
+    fetch(updRaw('tools/update/mycel-update.yml'), { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : Promise.reject()).then(yml => {
+      go.href = `https://github.com/${st.repo}/new/${encodeURIComponent(st.branch || 'main')}?filename=.github/workflows/mycel-update.yml&value=${encodeURIComponent(yml)}`;
+      go.classList.remove('off'); go.removeAttribute('aria-disabled'); go.replaceChildren('Open GitHub', I('out'));
+    }).catch(() => { go.replaceChildren('Open GitHub', I('out')); msg.className = 'msg err'; msg.textContent = 'GitHub didn’t answer, so the file isn’t ready. Close this window and try again in a minute.'; });
+  }
+  openModal(h('div.dlg', h('h2', t), h('p.dlg-lead', lead), steps.length > 0 && h('ol.upd-steps', steps.map(x => h('li', x))), msg,
+    h('div.dlg-btns', h('button.btn', { type: 'button', onclick: () => closeModal() }, 'Cancel'), go)));
+  $('#modal .sheet').classList.add('sheet-dlg');
+}
+async function admUpdates() {
+  const m = S.site.mycel || {}, newest = m.stamp?.repo && m.stamp.workflow ? await updNewest() : null, s = updState(newest);
+  const fact = (a, b) => h('div.ov-fact', h('span.t-cap', a), h('i'), h('span', b));
+  const act = (label, k, solid) => h('button.btn' + (solid ? '.solid' : ''), { type: 'button', 'data-upd': k, onclick: () => updDialog(k) }, label, I('out'));
+  const day = d => dateWords(String(d).slice(0, 10)).replace(/ /g, '\u00a0');   // a date never breaks in two
+  const C = {
+    off: ['Updates are not on yet', 'Turn them on once, and your site keeps up with Mycel by itself: fixes and new features arrive within a day, and you can pause or undo any update.',
+      [['Your version', m.version], ['Updates', 'Not on']], [act('Turn on updates', 'on', true)], 'It takes a minute in GitHub, where your site’s code is kept. Nothing about your music, texts or look changes.'],
+    ok: ['Up to date', newest ? 'Your site runs the newest version of Mycel. The next one arrives by itself within a day of coming out.'
+      : 'Updates are on: each new version of Mycel arrives by itself within a day of coming out. GitHub didn’t answer just now, so this page can’t say whether one is out.',
+      [['Your version', m.version], s.since && ['On your site since', day(s.since)], ['Updates', 'On']], [act('Pause updates', 'pause'), s.undo && act('Undo this update', 'undo')]],
+    coming: ['A new version is on its way', `Version ${s.next?.version} came out on ${day(s.next?.date)}. It arrives by itself within a day; you don’t need to do anything.`,
+      [['Your version', m.version], ['Coming', s.next?.version], ['Updates', 'On']], [act('Update now', 'now'), act('Pause updates', 'pause')]],
+    paused: ['Updates are paused', 'Your site stays as it is until you resume. New versions wait for you; nothing is lost.',
+      [['Your version', m.version], ['Paused since', day(s.since)], s.next && ['Waiting', s.next.version]], [act('Resume updates', 'resume', true)]],
+    undone: [`You went back to ${m.version}`, `You undid the update to ${s.undid} on ${day(s.since)}, and updates are paused, so it doesn’t come back by itself. When you are ready, resume: the newest version comes at once.`,
+      [['Your version', m.version], ['Undone', s.undid], ['Updates', 'Paused']], [act('Resume updates', 'resume', true)], 'What the update added to your site’s data stays; the version before it works with that.'],
+    late: ['An update didn’t arrive', `Version ${s.next?.version} came out on ${day(s.next?.date)}, but it hasn’t reached your site. Your site works as before. GitHub shows what went wrong on the last run.`,
+      [['Your version', m.version], ['Waiting since', day(s.next?.date)], ['Updates', 'On']], [act('See the last run', 'late', true), act('Try again now', 'now')]],
+  }[s.k];
+  const row = (v, tag) => h('li', h('span.upd-v', h('span', v.version, tag), h('small', day(v.date))), h('ul', (v.lines || []).map(l => h('li', l))));
+  const list = h('section.panel.sec', h('div.sec-top', h('h2', 'What came with your version')),
+    h('ul.upd-vers', s.next && row(s.next, h('span.tag' + (s.k === 'late' ? '.hot' : ''), s.k === 'paused' || s.k === 'undone' ? 'waiting' : 'coming')),
+      row(m, h('span.tag.ok', 'yours')), (m.older || []).map(v => row(v))));
+  if (!C) return [section('Your version of Mycel', { about: 'Mycel is the code your site runs on. Whether updates are on shows here after your site’s next build on Cloudflare.' },
+    h('div.upd-facts', fact('Your version', m.version || 'unknown'))), list];
+  const [t, lead, facts, acts, quiet] = C;
+  return [h('section.panel.upd-state' + (s.k === 'late' ? '.hot' : ''), { 'data-state': s.k }, upArt('upd-' + s.k),
+    h('div.upd-txt', h('h2', t, s.k === 'late' && h('span.tag.hot', 'needs a look')), h('p.upd-lead', lead),
+      h('div.upd-facts', facts.filter(Boolean).map(([a, b]) => fact(a, b))), h('div.actions', acts.filter(Boolean)), quiet && h('p.msg', quiet))), list];
 }
 
 /* Admin → Overview: what is live and what needs doing, a card for each group with two facts, and shortcuts */
 async function admOverview(d) {
-  const st = d.settings, pls = S.site.playlists, pub = pls.filter(p => p.visibility === 'public').length, subs = await api('admin/subscribers').catch(() => []);
+  const st = d.settings, pls = S.site.playlists, pub = pls.filter(p => p.visibility === 'public').length; const [subs, newest] = await Promise.all([api('admin/subscribers').catch(() => []), S.site.mycel?.stamp?.workflow ? updNewest() : null]);
   const hour = new Date().getHours(), hello = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const legal = !!(st.legal_name && st.legal_address), mail = !!d.notify?.mail, shop = { off: 'off', admin: 'only you', on: 'open' }[st.shop] || 'off';
   const pill = (text, kind) => h('span.ov-pill' + (kind ? '.' + kind : ''), h('i'), text);
@@ -4050,6 +4134,13 @@ async function admOverview(d) {
     away && h('p.msg.fs-away', 'The first steps are put away. ', h('button.fs-link', { type: 'button', onclick: async () => { S.fsAway = false; await fsSet(f => f.delete('off')); route(); } }, 'Show them again'),
       ' You also find them under Set-up → Features.'),
     cards(), two());
+  /* updates (B2): not on yet, paused (so a pause is never forgotten), or an update that didn't arrive; one at a time */
+  function updLine() {
+    const u = updState(newest), line = (ic, t, about) => h('li', admIc(ic), h('div', h('b', t), h('small', about)), to('updates', 'Updates'));
+    return u.k === 'off' ? todo(false, 'Turn on updates', 'Once, in GitHub: then fixes and new features reach your site by themselves.', to('updates', 'Updates'))
+      : u.k === 'paused' || u.k === 'undone' ? line('upd-paused', 'Updates are paused', `Since ${dateWords(u.since)}.${u.next ? ` ${u.next.version} is waiting for you.` : ''}`)
+      : u.k === 'late' ? line('upd-late', 'An update didn’t arrive', `${u.next.version} came out on ${dateWords(u.next.date)}. Your site works as before.`) : null;
+  }
   function OV_CARDS() { return h('div.ov-cards',
       card('releases', 'Music', 'Releases, mixes, gigs and merch.', fact('Releases', `${pls.length} · ${pub} public`), fact('Tracks', d.tracks.length)),
       card('profile', 'Your page', 'What visitors read and see.', fact('Look', lookName(st)), fact('Legal page', legal ? 'filled in' : 'empty', !legal)),
@@ -4063,14 +4154,14 @@ async function admOverview(d) {
         todo(!!(st.bio || st.socials.length), 'Write your profile', 'A bio and your links, for the bottom of your page.', to('profile', 'Profile')),
         todo(lookTouched(st), 'Choose a look', 'A preset, a colour, a background and the type.', to('look', 'Look')),
         todo(legal, 'Fill in the legal page', 'German law asks for a name and an address.', to('legal', 'Legal page')),
-        todo(mail, 'Set up email', 'Needed for sign-in links, receipts and newsletter sign-ups.', to('email', 'How')))),
+        todo(mail, 'Set up email', 'Needed for sign-in links, receipts and newsletter sign-ups.', to('email', 'How')), updLine())),
       h('div', h('div.t-cap', 'Side quests'), h('div.ov-quests',
         quest('more', 'Add music', 'Drop files anywhere, or choose them.', { onclick: () => upOpen() }),
         quest('link', 'Make a private link', 'Open a release, then Share: for one person, even before it is out.', { href: '/admin/releases' }),
         quest('open', 'See your page', 'The way your visitors see it.', { href: '/' })))); }
 }
 
-/* The first steps of a new site (B3a): a welcome window that asks the name once, then a path of five steps on the Overview,
+/* The first steps of a new site (B3a): a welcome window that asks the name once, then a path of five steps on the Overview (six once the build has told the site where its code is: Turn on updates),
    only the next one open. A step is done when the site's own data says so; the setting first_steps (owner only) keeps
    what cannot be read from the data: put away ('off'), the welcome window was shown ('seen'), and the steps skipped.
    A site that existed before has 'off' (the worker's migration 8) and never sees any of this unasked. */
@@ -4081,6 +4172,7 @@ const FS_STEPS = [   // key, drawing, title, what it is, the button
   ['look', 'look', 'Choose a look', 'A preset, a colour, a background and the type. Visitors see a change at once.', 'Open Look'],
   ['profile', 'feedback', 'Write your profile', 'A few lines about you, and your links.', 'Open Profile'],
   ['legal', 'legal', 'Fill in the legal page', 'A name and a postal address for the Impressum page. German law asks for them; rules elsewhere differ.', 'Open Legal page'],
+  ['updates', 'updates', 'Turn on updates', 'Once, in GitHub: then fixes and new features reach your site by themselves, and you can pause or undo any of them.', 'Open Updates'],
 ];
 const fsFlags = st => String(st.first_steps || '').split(' ').filter(Boolean);
 const fsRuns = st => !fsFlags(st).includes('off');
@@ -4088,8 +4180,8 @@ const fsSet = async change => { const f = new Set(fsFlags(S.site.settings)); cha
 function fsSteps(d) {
   const st = d.settings, skip = fsFlags(st), n = d.tracks.length;
   const done = { name: st.artist !== FS_NAME && st.artist, music: n > 0 && (n === 1 ? '1 track' : n + ' tracks'), look: lookTouched(st) && lookName(st),
-    profile: !!(st.bio || st.socials.length) && 'written', legal: !!(st.legal_name && st.legal_address) && 'filled in' };
-  return FS_STEPS.map(([k, ic, t, about, act]) => ({ k, ic, t, about, act, done: done[k] || '', skipped: !done[k] && skip.includes(k) }));
+    profile: !!(st.bio || st.socials.length) && 'written', legal: !!(st.legal_name && st.legal_address) && 'filled in', updates: S.site.mycel?.stamp?.workflow && 'on' };
+  return FS_STEPS.filter(([k]) => k !== 'updates' || S.site.mycel?.stamp?.repo).map(([k, ic, t, about, act]) => ({ k, ic, t, about, act, done: done[k] || '', skipped: !done[k] && skip.includes(k) }));
 }
 /* the moon: new (a dotted ring) to full, lit from the right; k from 0 to 1 */
 const fsMoon = k => { const rx = (Math.abs(1 - 2 * k) * 9).toFixed(2);
@@ -4100,7 +4192,7 @@ function fsCard(d) {
     : x.k === 'music' ? h('button' + cls, { type: 'button', 'data-step': x.k, onclick: () => upOpen() }, x.act) : h('a' + cls, { href: '/admin/' + x.k, 'data-step': x.k }, x.act);
   const top = (k, t, ...text) => h('div.fs-top', fsMoon(k), h('h2', t), h('p', text));
   if (!now) return h('div.fs-card', { role: 'region', 'aria-label': 'First steps' },
-    top(1, skipped.length ? 'That was the first steps' : 'Your site is set up', skipped.length ? `${done} of ${total} done, ${skipped.length} skipped. ` : 'All five first steps are done. From here it is yours.',
+    top(1, skipped.length ? 'That was the first steps' : 'Your site is set up', skipped.length ? `${done} of ${total} done, ${skipped.length} skipped. ` : `All ${['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'][total] || total} first steps are done. From here it is yours.`,
       skipped.length ? (skipped.some(x => x.k !== 'name') ? 'What you skipped waits in the To do list on this page.' : 'You can name your site any time under Your page → Profile.') : ''),
     h('div.fs-steps', h('div.ov-quests',
       h('a.ov-quest', { href: '/' }, h('span.ov-quest-in', upSide('open'), h('span', h('b', 'See your page'), h('small', 'The way your visitors see it.')))),
@@ -4249,6 +4341,21 @@ Object.assign(UP_ART, {
     <circle cx="80" cy="50" r="35" fill-opacity=".1"/><g filter="url(#up-g-fan)"><circle cx="80" cy="50" r="27" fill="url(#up-a-f)"/><circle cx="80" cy="50" r="11" fill-opacity=".95"/></g>`,
   public: `<defs><radialGradient id="up-a-p" cx=".4" cy=".38"><stop offset="0" stop-opacity="1"/><stop offset="1" stop-opacity=".8"/></radialGradient></defs>
     <circle cx="80" cy="50" r="35" fill-opacity=".12"/><g filter="url(#up-g-public)"><circle cx="80" cy="50" r="28" fill="url(#up-a-p)"/></g>`,
+});
+/* the state of a site's updates (B2), the same family: one grained moon is your version, a faint second circle the next
+   one. Not on: a faint ring. Up to date: full, with a soft halo. Coming: the next one overlapping yours. Paused: the next
+   one standing apart, waiting. Undone: a waning crescent. Didn't arrive: the next one stuck, its ring broken */
+const updMoon = (cx, r, k) => `<defs><radialGradient id="up-a-${k}" cx=".4" cy=".38"><stop offset="0" stop-opacity="1"/><stop offset="1" stop-opacity=".78"/></radialGradient></defs><g filter="url(#up-g-${k})"><circle cx="${cx}" cy="50" r="${r}" fill="url(#up-a-${k})"/></g>`;
+const updNext = (cx, r, k, late) => `<circle cx="${cx}" cy="50" r="${r}" fill-opacity=".08"/><g filter="url(#up-g-${k})"><circle class="upd-next${late ? ' late' : ''}" cx="${cx}" cy="50" r="${r}"/></g>`;
+Object.assign(UP_ART, {
+  'upd-off': `<defs><linearGradient id="up-a-uo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-opacity=".9"/><stop offset="1" stop-opacity=".16"/></linearGradient></defs>
+    <circle cx="80" cy="50" r="26" fill-opacity=".05"/><g filter="url(#up-g-upd-off)"><circle cx="80" cy="50" r="26" fill-opacity="0" stroke="url(#up-a-uo)" stroke-width="1.4"/></g>`,
+  'upd-ok': `<circle cx="80" cy="50" r="33" fill-opacity=".1"/>` + updMoon(80, 26, 'upd-ok'),
+  'upd-coming': updNext(94, 22, 'upd-coming') + updMoon(68, 22, 'upd-coming'),
+  'upd-paused': updNext(106, 17, 'upd-paused') + updMoon(62, 22, 'upd-paused'),
+  'upd-undone': `<defs><linearGradient id="up-a-uu"><stop offset="0" stop-opacity=".95"/><stop offset="1" stop-opacity=".6"/></linearGradient></defs>
+    <circle cx="80" cy="50" r="26" fill-opacity=".07"/><g filter="url(#up-g-upd-undone)"><path fill="url(#up-a-uu)" d="M90.4 25.9A26 26 0 1 0 90.4 74.1A24 24 0 1 1 90.4 25.9Z"/></g>`,
+  'upd-late': updNext(94, 22, 'upd-late', true) + updMoon(68, 22, 'upd-late'),
 });
 const upArt = k => h('span.up-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice"><filter id="up-g-${k}" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="2.3" numOctaves="2"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .75 0 0 0 .5"/><feComposite in="SourceGraphic" operator="in"/></filter>${UP_ART[k]}</svg>` });
 const UP_STEPS = ['Type', 'Files', 'Details', 'Access', 'Done'];

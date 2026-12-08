@@ -19,6 +19,11 @@ in every change.
   gets a line there, in plain words, in the first entry. When `stable` moves, that entry gets its date and a new one
   starts above it for what follows. The version is in the files, never the commit: a site made with the Deploy button
   has a commit of its own.
+- **What the build tells the site** (B2): `npm run deploy` is `tools/update/deploy.mjs`, which runs `wrangler deploy`
+  with `--define MYCEL_STAMP:{…}`: the repository (`owner/name` only, never the login in the clone's address), whether
+  the updates workflow is there, `mycel-update.json`'s channel and pause, and the last update commit. Admin → Updates
+  reads it from `/api/site` (admins only); without it (`wrangler dev`, an older build) the page shows the version only.
+  Nothing in it may stop a deploy. Test: `node tools/upload_test/updatespage.mjs`.
 - **How a site updates** (B2): the workflow `tools/update/mycel-update.yml`, which the artist adds to their repository
   once, runs `tools/update/update.mjs` of the newest version every day. It takes every file except `wrangler.jsonc`,
   `.github/` and `mycel-update.json`, keeps the `name` in `package.json`, and deletes files Mycel once had and no

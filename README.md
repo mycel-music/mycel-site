@@ -109,7 +109,7 @@ is the same four steps:
 1. **Names:** in `wrangler.jsonc`, set `name` and the D1 and R2 names.
 2. **Storage:** `npx wrangler d1 create <name>` (paste the ID into `wrangler.jsonc`) and
    `npx wrangler r2 bucket create <name>`.
-3. **Deploy:** `npx wrangler deploy`. The first request creates the tables (see *Database changes*) and the site's
+3. **Deploy:** `npm run deploy` (wrangler, plus what Admin → Updates needs to know about the site). The first request creates the tables (see *Database changes*) and the site's
    own keys. The site runs at `<name>.<account>.workers.dev`.
 4. **Admin password:** `npx wrangler secret put ADMIN_PASSWORD`. Until it is set, nobody can log in.
 

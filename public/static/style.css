@@ -175,12 +175,14 @@ p, .dlg-lead, .msg, .notes, .who-hint { text-wrap: pretty; }
 .btn.sm { height: var(--h-ctl-s); padding: 0 var(--sp-3); font-size: var(--fs-small); }
 .btn.quiet { border-color: transparent; color: var(--mut); margin-left: auto; }
 .btn.danger:hover { border-color: var(--acc); color: var(--acc); }
-.btn:disabled { opacity: .4; cursor: default; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .4; cursor: default; }
+.btn[aria-disabled="true"] { pointer-events: none; }   /* a link that is not ready yet */
 
 /* --- tags and badges: micro mono on one 16 px line, so they sit on the text's line, 8 px after it */
 .tag { display: inline-block; font: var(--f-tag); letter-spacing: var(--ls-tag); border: 1px solid var(--line); color: var(--mut); padding: 0 var(--sp-2);
   border-radius: var(--r-pill); margin-left: var(--sp-2); vertical-align: 2px; }
 .tag.hot, .tag.vt { border-color: var(--acc); color: var(--acc); }
+.tag.ok { border-color: var(--ok); color: var(--ok); }   /* yours, done */
 .tag.vt { border-color: var(--acc-line); }
 .tag.off { color: var(--dim); }
 .ex-tag { all: unset; cursor: help; padding: 0 var(--sp-2); border: 1px dotted var(--ex); border-radius: var(--r-pill); color: var(--ex);
@@ -746,6 +748,39 @@ div.fs-steps { padding: var(--sp-4); }
 .sec-top + .msg { margin: var(--sp-1) 0 var(--sp-3); }
 .sec-top + :not(.msg) { margin-top: var(--sp-3); }
 .sec > .msg:last-child, .sec > .measure-m > :last-child { margin-bottom: 0; }
+
+/* Admin → Set-up → Updates (B2): the state first, a drawing from the upload pictures' family beside it, then what came
+   with each version. The facts are .ov-fact rows (label, dotted leader, value) */
+.upd-state { display: grid; grid-template-columns: 176px minmax(0, 1fr); padding: 0; margin-top: var(--sp-8); }
+.upd-state .up-art { display: grid; place-items: center; aspect-ratio: auto; align-self: stretch; min-height: 176px; margin: 0; border-radius: 0; }
+.upd-state .up-art svg { width: 148px; height: 148px; }   /* the middle 100 × 100 of the drawing */
+.upd-next { fill: none; stroke: var(--fg); stroke-opacity: .55; stroke-width: 1.2; }
+.upd-next.late { stroke: var(--acc); stroke-opacity: 1; stroke-width: 1.4; stroke-dasharray: 3 3.4; }
+.upd-txt { padding: var(--sp-5) var(--sp-5) var(--sp-5) var(--sp-6); min-width: 0; }
+.upd-txt h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-1); font-size: var(--fs-title); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
+.upd-txt h2 .tag { margin: 0; vertical-align: 0; }
+.upd-lead { max-width: 62ch; margin: 0 0 var(--sp-3); color: var(--body); font-size: var(--fs-text); line-height: var(--lh-text); }
+.upd-facts { display: grid; gap: var(--sp-1); max-width: 420px; }
+.upd-facts .ov-fact > span:last-child { font-family: var(--mono); font-size: var(--fs-meta); }
+.upd-txt .actions { margin-top: var(--sp-4); }
+.upd-txt > .msg:last-child { margin: var(--sp-3) 0 0; max-width: 62ch; }
+.upd-vers { list-style: none; margin: var(--sp-3) 0 0; padding: 0; }
+.upd-vers > li { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+.upd-vers > li:first-child { border-top: 0; padding-top: 0; }
+.upd-v { font: var(--fs-small)/20px var(--mono); color: var(--fg); white-space: nowrap; }
+.upd-v small { display: block; margin-top: var(--sp-0); line-height: 16px; color: var(--mut); }
+.upd-vers ul { margin: 0; padding-left: 1.1em; list-style: disc; max-width: 62ch; color: var(--body); font-size: var(--fs-text); line-height: var(--lh-text); }
+.upd-vers ul li { margin-bottom: var(--sp-1); }
+.upd-steps { margin: 0 0 var(--sp-4); padding-left: 1.4em; color: var(--body); line-height: var(--lh-text); }
+.upd-steps li { margin-bottom: var(--sp-2); padding-left: var(--sp-1); }
+.upd-steps code, .upd-vers code { font: var(--fs-small) var(--mono); background: var(--sunk); padding: 1px var(--sp-1); border-radius: var(--r-xs); }
+@media (max-width: 639px) {
+  .upd-state { grid-template-columns: minmax(0, 1fr); }
+  .upd-state .up-art { min-height: 0; height: 128px; }
+  .upd-state .up-art svg { width: 124px; height: 124px; }
+  .upd-txt { padding: var(--sp-4); }
+  .upd-vers > li { grid-template-columns: minmax(0, 1fr); }
+}
 .sec .list > :last-child { border-bottom: 0; }
 .sec .empty { margin: 0; padding: var(--sp-3) 0 0; }
 .sec-add { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--line); }

@@ -31,6 +31,9 @@ const enc = new TextEncoder();
 /* The version of Mycel this code is: the newest entry of updates.json (B2). It is part of the files, not the commit:
    a site made with the Deploy button has a commit of its own, so its commit number says nothing about the version. */
 const VERSION = UPDATES.versions[0];
+/* What the build saw of this site (tools/update/deploy.mjs): its repository on GitHub, whether updates are on, paused,
+   or last undone. Not set when the site runs with `wrangler dev` or was built before B2's step four. */
+const STAMP = typeof MYCEL_STAMP === 'undefined' ? null : MYCEL_STAMP;   // eslint-disable-line no-undef
 /* Modules: switched in Admin → Set-up → Features. Off hides the feature and closes its API; data stays.
    The shop has its own switch (off / only you / everyone) in Admin → Shop. */
 const MODULES = {
@@ -600,7 +603,7 @@ async function apiSite(c) {
     /* a team member's private and unlisted releases, which the public lists leave out */
     shared: given.size ? (await c.all(PL_AGG + ` WHERE p.id IN (${[...given].map(() => '?').join(',')}) AND p.visibility IN ('private', 'unlisted') GROUP BY p.id ORDER BY p.created DESC`, ...given)).map(plBrief) : [],
     playlists: pls.map(p => admin ? plBrief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : plBrief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10),
-    mycel: admin ? VERSION : { version: VERSION.version } });
+    mycel: admin ? { ...VERSION, older: UPDATES.versions.slice(1, 6), stamp: STAMP } : { version: VERSION.version } });
 }
 
 /* how many different browsers opened a private link: each browser sends a random id of its own (no IP, no name).

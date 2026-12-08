@@ -45,7 +45,7 @@ try {
   const ex = readFileSync(join(root, '.dev.vars.example'), 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
   check(ex.length === 1 && ex[0] === 'ADMIN_PASSWORD=', '.dev.vars.example asks for one thing, ADMIN_PASSWORD, and suggests no value', ex.join(' | '));
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  check(Object.keys(pkg.cloudflare?.bindings || {}).join() === 'ADMIN_PASSWORD' && pkg.scripts.deploy === 'wrangler deploy', 'package.json: one described secret, and the deploy command');
+  check(Object.keys(pkg.cloudflare?.bindings || {}).join() === 'ADMIN_PASSWORD' && pkg.scripts.deploy === 'node tools/update/deploy.mjs', 'package.json: one described secret, and the deploy command (wrangler, with the stamp B2 needs)');
 
   /* ---------------------------------------------------------------- the first start */
   console.log('\na new site: one secret, an empty database');
