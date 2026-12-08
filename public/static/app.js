@@ -1657,12 +1657,12 @@ async function viewPlaylist(slug) {
         fld('Notes', p, 'notes', save, { area: true }),
         fld('Credits — shown under the notes, e.g. Cover photo: name', p, 'credit', save),
         fld('Links — one per line: Spotify, Apple Music, Bandcamp, articles…', p, 'links', save, { area: true, get: linksText, set: parseLinks, ph: 'https://name.bandcamp.com/album/…\nReview | https://…' })),
-      sharePanel(p),
+      teamPanel(p), sharePanel(p),
       teaser,
       fold('Tracklist', !!p.tracklist, 'for mixes and sets', fld('One track per line; a time at the start becomes a chapter', p, 'tracklist', save, { area: true, rows: 6, ph: 'Artist – Title [Label]' })),
       fold('More', false, 'page address, stems',
         fld('Page address  /p/…', p, 'slug', save),
-        fld('Stems — a shared folder link (Dropbox, Drive…); only mastering links and links with “stems” see it', p, 'stems', save, { ph: 'https://www.dropbox.com/scl/fo/…' }))];
+        fld('Stems — a shared folder link (Dropbox, Drive…); only links with “stems” and roles with “Stems” see it', p, 'stems', save, { ph: 'https://www.dropbox.com/scl/fo/…' }))];
   } else {
     var extras = gate(p);
     side = h('div.side', !admin && T.slug === p.slug && T.team && T.me && h('p.greet', { style: T.meta?.color ? `--pc:${T.meta.color}` : null }, greeting(T.me)), h('div.head.top', img,
@@ -1812,6 +1812,31 @@ function tracklistEl(p) {
   const own = new RegExp(`^(?:${namesOf(S.site.settings).map(escRx).join('|') || '(?!)'})\\b`, 'i');
   return ls.length ? h('div.tl', h('h4', 'Tracklist'), h('ol', ls.map(l => h('li' + (own.test(l) ? '.own' : ''), l)))) : null;
 }
+/* "Who can hear this?" on a release (Edit): the same store as Admin → Team, from the release's side. One group per
+   role with its people under it, so nobody stands there twice: tick the whole role, or only one person in it. A role
+   that gets everything unreleased is ticked and fixed. A public release needs none of this. */
+function teamPanel(p) {
+  const el = h('div.panel.who');
+  const draw = async () => {
+    let t; try { t = await api('admin/team'); } catch { return el.remove(); }
+    if (!t.users.length && !t.role_rights.length) return el.remove();
+    const pub = p.visibility === 'public';
+    const set = async body => { try { await api('admin/access', { playlist: p.id, ...body }); toast('Saved'); } catch (e) { toast(e.message); } draw(); };
+    el.replaceChildren(h('h4', 'Who on your team can hear this?'), ...[
+      pub ? h('p', 'This release is public: everyone can listen. What a team member may do here on top (download, make links) comes from their role: “Public releases too”, in ', h('a', { href: '/admin/team' }, 'Admin → Team'), '.')
+        : [h('p', t.users.length ? 'Tick a whole role, or only single people in it. They open it when they sign in.' : 'Nobody is on your team yet. Add people in ', !t.users.length && h('a', { href: '/admin/team' }, 'Admin → Team'), !t.users.length && '.'),
+          t.role_rights.map(R => { const who = t.users.filter(u => u.role === R.name), mute = !R.rights.listen, on = !mute && (R.all || R.releases.includes(p.id));
+            return h('div.who-g',
+              h('label.who-r' + (R.all || mute ? '.fixed' : ''), h('input', { type: 'checkbox', checked: on, disabled: R.all || mute, onchange: e => set({ role: R.name, on: e.target.checked }) }),
+                h('span', h('b', h('span.role-dot', { style: `--pc:${R.color}` }), R.name),
+                  h('small' + (R.all && !mute ? '.warn' : ''), mute ? 'This role may not open releases.' : R.all ? 'Everyone with this role. It gets everything unreleased.' : who.length ? 'Everyone with this role, also who you add to it later.' : 'Nobody has this role yet.'),
+                  (R.all || mute) && h('small', h('a', { href: '/admin/team#roles' }, 'Change it in Roles')))),
+              who.map(u => h('label.who-r.sub' + (on || mute ? '.fixed' : ''), h('input', { type: 'checkbox', checked: on || (!mute && u.access.includes(p.id)), disabled: on || mute, onchange: e => set({ user: u.id, on: e.target.checked }) }), h('span', u.name)))); })]].flat(2).filter(Boolean));
+  };
+  draw();
+  return el;
+}
+
 /* Private share links for a release: you on any release (Edit), a team member on the releases you gave them —
    they see and change only their own links, and can't hand out the stems. A link is one short row; its settings open
    below it, one at a time, and stay open while you change them. */
@@ -1836,7 +1861,7 @@ function sharePanel(p) {
         h('button.lk-tog', { type: 'button', 'aria-expanded': String(open === s.token), 'aria-controls': id, onclick: toggle }, avatarEl(name, col, s.avatar),
           h('span.g', h('b', name || 'Untitled link'), s.person && h('span.tag', { title: 'This link belongs to their team account; their own plays and this link’s count together' }, 'team'), s.track_id && (ids => h('span.tag', { title: 'This link opens only ' + ids.map(id => p.tracks.find(x => x.id === id)?.title || 'a track').join(', ') },
             '♪ ' + (ids.length > 1 ? `${ids.length} tracks` : p.tracks.find(x => x.id === ids[0])?.title || 'one track')))(String(s.track_id).split(',')), gone && h('span.tag', 'expired'), soon && h('span.tag.hot', 'ends ' + fmtDate(dayOf(s.expires))), s.devs >= 4 && h('span.tag.hot', { title: 'Opened in four or more browsers — it may have been passed on' }, 'widely used'),
-            h('small', `${s.role || 'other'} · ${s.download ? 'download' : 'listen only'}${stems ? ' + stems' : ''} · opened\u00a0${s.hits}×` + (sm.played ? ` · played\u00a0${sm.played}` : '') + (owner && s.by_name ? ` · by ${s.by_name}` : ''))),
+            h('small', `${s.download ? 'download' : 'listen only'}${stems ? ' + stems' : ''} · opened\u00a0${s.hits}×` + (sm.played ? ` · played\u00a0${sm.played}` : '') + (owner && s.by_name ? ` · by ${s.by_name}` : ''))),
           h('span.chev')),
         h('button.btn.sm', { type: 'button', 'aria-label': `Copy the link for ${name || 'this person'}`, onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy')),
         h('div.lk-set', { id, hidden: open !== s.token },
@@ -1845,7 +1870,6 @@ function sharePanel(p) {
               onkeydown: e => { if (e.key === 'Escape') { e.stopPropagation(); e.target.value = s.label || ''; e.target.blur(); } } })),
             h('label.f', h('span', 'Avatar'), h('input.av-in', { type: 'text', value: s.avatar || '', placeholder: initials(s.label), maxLength: 4, title: 'Avatar: one character or emoji (empty = initials)', onchange: e => set({ avatar: e.target.value }) }))),
           h('div.person-edit',
-            select({ title: 'Role', 'aria-label': 'Role', value: s.role || 'other', onchange: e => set({ role: e.target.value, ...(e.target.value === 'mastering' ? { stems: 1 } : {}) }) }, ROLES),
             h('span.swatches', PALETTE.map(c => h('button.sw' + (c === col ? '.on' : ''), { type: 'button', title: c, style: `--pc:${c}`, onclick: () => set({ color: c }) }))),
             h('label.inline.mono', h('input', { type: 'checkbox', checked: !!s.download, onchange: e => set({ download: e.target.checked }) }), 'download'),
             owner && h('label.inline.mono', h('input', { type: 'checkbox', checked: !!stems, onchange: e => set({ stems: e.target.checked }) }), 'stems'),
@@ -1856,17 +1880,16 @@ function sharePanel(p) {
   };
   drawShares();
   const shLabel = h('input', { type: 'text', placeholder: owner ? 'Their first name, e.g. Paola' : 'Club or person, e.g. Berghain — Pablo' }), shDl = h('input', { type: 'checkbox', checked: true });
-  const shRole = select({ title: 'Role', 'aria-label': 'Role', value: owner ? null : 'promoter' }, ROLES);
   const shExp = h('input.exp', { type: 'date', title: 'The link stops working after this day. Empty = it never ends.' });
   const exp90 = () => { shExp.value = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10); }; exp90();   // new links end after 90 days unless you change it
   let shPick = null;
   const shHint = h('div');
-  whoField(shLabel, { onPick: pr => { shPick = pr; if (pr && ROLES.includes(pr.role)) shRole.value = pr.role; } }).then(hn => shHint.replaceChildren(hn));
+  whoField(shLabel, { onPick: pr => { shPick = pr; } }).then(hn => shHint.replaceChildren(hn));
   return h('div.panel', h('h4', owner ? 'Private share links' : 'Your private links'),
-    h('p', owner ? `A personal link for a label, mastering engineer or journalist. Works even while the ${p.kind === 'playlist' ? 'playlist' : 'release'} is private.`
+    h('p', owner ? `For someone who is not on your team. A link opens this one ${p.kind === 'playlist' ? 'playlist' : 'release'} and nothing else, even while it is private; whoever has the link can listen. Give it an end date, and revoke it any time.`
       : 'Make one link per club, promoter or podcast and copy it into your mail. You see when each was opened and what was played; “Revoke” switches a link off.'),
-        shareList, h('div.inline.mt-3', shLabel, shRole, h('label.inline.mono', shDl, 'can download'), h('label.inline.mono', 'until', shExp),
-          h('button.btn.sm', { onclick: async () => { await api('team/share', { playlist: p.id, label: shLabel.value, download: shDl.checked, role: shRole.value, color: shPick?.color, expires: endOfDay(shExp.value) }); shLabel.value = ''; shPick = null; shHint.firstChild?.replaceChildren(); exp90(); drawShares(); } }, 'Create link')), shHint);
+        shareList, h('div.inline.mt-3', shLabel, h('label.inline.mono', shDl, 'can download'), h('label.inline.mono', 'until', shExp),
+          h('button.btn.sm', { onclick: async () => { await api('team/share', { playlist: p.id, label: shLabel.value, download: shDl.checked, color: shPick?.color, expires: endOfDay(shExp.value) }); shLabel.value = ''; shPick = null; shHint.firstChild?.replaceChildren(); exp90(); drawShares(); } }, 'Create link')), shHint);
 }
 
 /* A teaser: the release is announced but its music isn't out. Visitors see the cover (for now a blurred mood shot),
@@ -1946,7 +1969,6 @@ function openNote() {
 
 const ago = sec => { const d = Date.now() / 1000 - sec; return d < 60 ? 'just now' : d < 3600 ? Math.floor(d / 60) + ' min' : d < 86400 ? Math.floor(d / 3600) + ' h' : fmtDate(new Date(sec * 1000).toISOString()); };
 /* people: everyone on a link has a role, a colour and an avatar (one character or emoji; their initials when empty) */
-const ROLES = ['agent', 'label', 'mastering', 'press', 'promoter', 'friend', 'other'];
 const PALETTE = ['#d0694a', '#5b9bd5', '#7fb069', '#b07cc6', '#d4a53c', '#4fb3a6', '#d9738f', '#8a9a5b'];
 const initials = n => String(n || '?').split(/\s[—–-]\s/).pop().trim().split(/\s+/).map(w => [...w][0] || '').join('').slice(0, 2).toUpperCase() || '?';
 const hue = n => PALETTE[[...String(n || '')].reduce((a, ch) => a + ch.codePointAt(0), 0) % PALETTE.length];
@@ -2831,13 +2853,13 @@ function openTrack(t, p) {
 async function whoField(input, { onPick, onTeam } = {}) {
   let d = { people: [], team: [] };
   try { d = await api('team/people'); } catch {}
-  suggest(input, [...d.people.map(x => ({ value: x.label, label: x.label, sub: `${x.role}${x.on.length ? ' · ' + x.on.join(', ') : ''}` })),
+  suggest(input, [...d.people.map(x => ({ value: x.label, label: x.label, sub: x.on.join(', ') })),
     ...d.team.filter(u => !d.people.some(x => x.label.toLowerCase() === u.name.toLowerCase())).map(u => ({ value: u.name, label: u.name, sub: `on your team · ${u.role}` }))]);
   const hint = h('div.who-hint');
   const check = () => {
     const v = input.value.trim().toLowerCase(), pr = d.people.find(x => x.label.toLowerCase() === v), tm = d.team.find(u => u.name.toLowerCase() === v);
     hint.replaceChildren(
-      pr ? h('span', `You made links for ${pr.label} before (${pr.role}${pr.on.length ? ': ' + pr.on.join(', ') : ''}). This one gets the same role and colour.`) : '',
+      pr ? h('span', `You made links for ${pr.label} before${pr.on.length ? ': ' + pr.on.join(', ') : ''}. This one gets the same colour.`) : '',
       tm && onTeam ? h('span', ` ${tm.name} is on your team. `, h('button.linkish', { type: 'button', onclick: () => onTeam(tm) }, `Send it to ${tm.name} instead`), ' — it lands in their “Sent to you”.')
         : tm ? h('span', ` ${tm.name} is on your team: this link is listed under them, and their own plays count with it.`) : '');
     onPick?.(pr || null);
@@ -3110,40 +3132,45 @@ function editOwn(p) {
         try { await api('team/playlist/' + p.id, undefined, 'DELETE'); toast('Deleted'); go('/admin'); } catch (e) { toast(e.message); } } }, 'Delete playlist…')));
 }
 
-/* Which releases a team member may open: a list like the release lists (cover, title, tracks), ticks at the end.
-   Unreleased, private and superfan ones come first; public releases are folded away, since everyone can listen to
-   those already (ticking one only adds the team extras there: downloads, links, stats, chat). Their own playlists
-   are theirs and listed without a tick; other members' own playlists are left out. */
-function accessList(u, pls, o = {}) {
-  const given = new Set(u.access), el = h('div.acc');
-  const first = o.who || String(u.name || '').split(/\s+/)[0] || 'them';
-  const save = async () => { try { await (o.save ? o.save([...given]) : api('admin/team/' + u.id, { access: [...given] })); toast('Saved'); } catch (e) { toast(e.message); } draw(); };
-  const VIS = { private: 'private', unlisted: 'unlisted', teaser: 'teaser', fan: 'superfan', public: 'public' };
-  const row = pl => h('label.acc-r' + (given.has(pl.id) ? '.on' : ''),
+/* Releases with a tick in front of each (cover, title, what it is and who sees it): for "also give this person" and
+   for the releases picked for a role. */
+const VIS_WORD = { private: 'private', unlisted: 'unlisted', teaser: 'teaser', fan: 'superfan' };
+function relTicks(pls, on, toggle) {
+  return h('div.acc-l', pls.map(pl => { const row = h('label.acc-r' + (on.has(pl.id) ? '.on' : ''),
+    h('input', { type: 'checkbox', checked: on.has(pl.id), onchange: e => { row.classList.toggle('on', e.target.checked); toggle(pl.id, e.target.checked); } }),
     h('img', { src: coverOf(pl, true), 'data-art': pl.cover ? null : (pl.title || pl.id), alt: '', loading: 'lazy' }),
-    h('span.acc-t', h('b', pl.title), h('small', [pl.kind === 'release' ? 'release' : 'playlist', `${pl.n} track${pl.n === 1 ? '' : 's'}`, (pl.date || '').slice(0, 4)].filter(Boolean).join(' · '))),
-    pl.visibility !== 'public' ? h('span.tag' + (pl.visibility === 'fan' ? '.hot' : ''), VIS[pl.visibility] || pl.visibility) : h('span'),   // keeps the ticks in one column
-    h('input', { type: 'checkbox', checked: given.has(pl.id), onchange: e => { e.target.checked ? given.add(pl.id) : given.delete(pl.id); save(); } }));
-  function draw() {
-    const mine = o.save ? [] : pls.filter(pl => pl.owner === u.id), open = pls.filter(pl => !pl.owner);
-    const missing = (o.roleRels || []).filter(id => !given.has(id) && open.some(pl => pl.id === id));
-    const closed = open.filter(pl => pl.visibility !== 'public'), pub = open.filter(pl => pl.visibility === 'public');
-    const pubOn = pub.filter(pl => given.has(pl.id)).length, closedOn = closed.filter(pl => given.has(pl.id)).length;
-    const det = h('details.acc-pub', { open: pubOn > 0 || null },
-      h('summary', `Public releases — ${pubOn ? `${pubOn} of ${pub.length} ticked` : `${pub.length}, none ticked`}`),
-      h('p.mut', `Everyone can listen to these already. Tick one only if ${first} should get the team extras there: downloads, private links, stats and the team chat.`),
-      h('div.acc-l', pub.map(row)));
-    el.replaceChildren(
-      ...(missing.length ? [h('div.acc-miss', h('span', `The ${u.role} role comes with ${missing.length} release${missing.length > 1 ? 's' : ''} ${first} can’t open yet.`),
-        h('button.btn.sm', { type: 'button', onclick: () => { missing.forEach(id => given.add(id)); save(); } }, `Add ${missing.length === 1 ? 'it' : 'them'}`))] : []),
-      h('div.acc-h', h('b', 'Unreleased, private & superfan'), h('small.mut', `${closedOn} of ${closed.length} ticked`)),
-      closed.length ? h('div.acc-l', closed.map(row)) : h('p.mut', 'Nothing unreleased yet.'),
-      ...(mine.length ? [h('div.acc-h', h('b', `${first}’s own playlists`), h('small.mut', 'always theirs')),
-        h('div.acc-own', mine.map(pl => h('a.btn.sm', { href: '/p/' + pl.slug }, pl.title, h('span.n', pl.n))))] : []),
-      det);
-  }
-  draw();
-  return el;
+    h('span.acc-t', h('b', pl.title), h('small', [pl.kind === 'release' ? 'release' : 'playlist', `${pl.n} track${pl.n === 1 ? '' : 's'}`, (pl.date || '').slice(0, 4), VIS_WORD[pl.visibility]].filter(Boolean).join(' · '))));
+    return row; }));
+}
+/* the releases that are not public and not a member's own playlist: what a role or a person can be given */
+const closedOf = t => t.playlists.filter(pl => !pl.owner && pl.visibility !== 'public');
+const viaRole = (t, R) => !R || !R.rights.listen ? new Set() : new Set(R.all ? closedOf(t).map(pl => pl.id) : R.releases);
+/* What one person on the team can open. Their role gives the same to everyone who has it and is changed at the role:
+   here it is one sentence. Below it, one list with ticks: what this person alone gets on top. Public releases need no
+   tick. Their own playlists are theirs; other members' own playlists are left out. */
+function personAccess(u, t, counted) {
+  const R = t.role_rights.find(r => r.name === u.role), first = String(u.name || '').split(/\s+/)[0] || 'them';
+  const closed = closedOf(t), via = viaRole(t, R), viaPls = closed.filter(pl => via.has(pl.id)), rest = closed.filter(pl => !via.has(pl.id));
+  const own = new Set(u.access.filter(id => rest.some(pl => pl.id === id))), mine = t.playlists.filter(pl => pl.owner === u.id);
+  const old = u.access.filter(id => t.playlists.some(pl => pl.id === id && pl.visibility === 'public' && !pl.owner));   // ticked before public releases stopped needing a tick
+  const n = h('span.tag'), count = () => { n.textContent = `${own.size} ticked`; counted?.(R && R.rights.listen ? via.size + own.size : 0); };
+  const give = async (id, on) => { try { await api('admin/access', { playlist: id, user: u.id, on }); u.access = on ? [...u.access, id] : u.access.filter(x => x !== id); toast('Saved'); return true; } catch (e) { toast(e.message); return false; } };
+  const toggle = async (id, on) => { on ? own.add(id) : own.delete(id); count(); await give(id, on); };
+  count();
+  const toRoles = h('a', { href: '#roles', onclick: e => { e.preventDefault(); document.getElementById('roles')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); } }, 'Change it in Roles');
+  const oldEl = old.length ? h('p.mut.acc-note', `${old.length} public release${old.length > 1 ? 's are' : ' is'} still ticked for ${first} from before: there ${first} gets what the role may do. `,
+    h('button.linkish', { type: 'button', onclick: async () => { for (const id of old) await give(id, false); oldEl.remove(); } }, 'Untick')) : null;
+  return h('div.acc',
+    h('div.via' + (R?.all && R.rights.listen ? '.all' : ''),
+      h('b', !R ? `The role “${u.role}” no longer exists. Choose another.` : !R.rights.listen ? `The ${u.role} role may not open releases.`
+        : R.all ? `As ${u.role}, ${first} gets everything unreleased.` : viaPls.length ? `As ${u.role}, ${first} gets: ${viaPls.map(pl => pl.title).join(', ')}.` : `The ${u.role} role has no releases yet.`),
+      R && h('small', !R.rights.listen ? `Until “${RIGHT_LABELS.listen}” is ticked for the role, ${first} opens nothing but the public site.` : (R.all ? 'Also what you add later. ' : '') + 'This comes from the role and is the same for everyone who has it.'),
+      R && h('small', toRoles)),
+    R && !R.all && R.rights.listen && [h('div.acc-h', h('b', `Also give ${first}`), n, h('small', `Only for ${first}, on top of the role.`)),
+      rest.length ? relTicks(rest, own, toggle) : h('p.mut', closed.length ? 'The role already gives everything that is not public.' : 'Nothing unreleased yet.')],
+    mine.length ? [h('div.acc-h', h('b', `${first}’s own playlists`), h('small', 'always theirs')),
+      h('div.acc-own', mine.map(pl => h('a.btn.sm', { href: '/p/' + pl.slug }, pl.title, h('span.n', pl.n))))] : null,
+    h('p.mut.acc-note', R?.pub ? 'Public releases need no tick: what the role may do holds there too.' : `Public releases need no tick: ${first} listens to them like everyone else.`), oldEl);
 }
 
 /* deleting a track: it goes for good, into the Removed log, and the sync tool won't bring it back */
@@ -3529,20 +3556,32 @@ async function viewAdmin(tab, quiet) {
     };
     const name = inp('Name, e.g. Maya'), email = inp('Email', 'email'), role = select({ 'aria-label': 'Role' }, t.roles);
     const roleHint = h('p.mut');
-    const showRole = () => { const n = t.role_rights.find(r => r.name === role.value)?.releases.length || 0;
-      roleHint.textContent = n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} from the start (set in Roles, below). Tick more after adding.` : `The ${role.value} role has no releases yet: tick them after adding, or set them for the role in Roles, below.`; };
+    const showRole = () => { const R = t.role_rights.find(r => r.name === role.value), n = viaRole(t, R).size;
+      roleHint.textContent = !R ? '' : !R.rights.listen ? `The ${role.value} role may not open releases yet (Roles, below).` : R.all ? `As ${role.value} they can open everything unreleased, also what you add later.`
+        : n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} (set in Roles, below). You can give them more after adding.` : `The ${role.value} role has no releases yet: pick them in Roles, below, or give them some after adding.`; };
     role.onchange = showRole; showRole();
-    add(section('Team', { n: t.users.length, about: 'People with their own sign-in. They see only the releases you tick; what they may do there comes from their role (Roles, below). They can’t change anything else. No passwords: they get a one-time link by email and stay signed in for 90 days. Remove signs them out at once; links they made keep working until you revoke them.' },
-      h('div.list', t.users.map(u => h('div.person',
-        h('div.person-top', avatarEl(u.name, u.color),
-          h('div.g', h('b', u.name), h('small', `${u.email} · ${u.role} · ${u.last ? 'last sign-in ' + ago(u.last) : 'not signed in yet'}`)),
+    const remove = async u => {   // the links they made outlive them unless you say otherwise
+      let q = '';
+      if (u.links) { const r = await ask({ title: `Remove ${u.name}?`, lead: `They are signed out at once. They made ${u.links} link${u.links > 1 ? 's' : ''} to your releases: keep ${u.links > 1 ? 'those' : 'it'} working, or take ${u.links > 1 ? 'them' : 'it'} back too?`,
+        buttons: [{ label: u.links > 1 ? 'Remove, keep their links' : 'Remove, keep their link', value: 'keep' }, { label: u.links > 1 ? 'Remove and take the links back' : 'Remove and take the link back', value: 'take', solid: true }] });
+        if (!r) return; if (r === 'take') q = '?links=1'; }
+      else if (!await sure(`Remove ${u.name} from the team?`, 'They are signed out at once.', 'Remove')) return;
+      try { await api('admin/team/' + u.id + q, undefined, 'DELETE'); again(); } catch (e) { toast(e.message); }
+    };
+    add(section('Team', { n: t.users.length, about: 'People who help you. Each has one role and signs in with their email: a one-time link by mail, no password, and they stay signed in for 90 days. What they can open comes from their role, plus anything you give just to them. They can’t change anything else.' },
+      h('div.list', t.users.map(u => { const R = t.role_rights.find(r => r.name === u.role), sum = h('small.person-sum');
+        const counted = n => sum.replaceChildren(h('span.role-dot', { style: `--pc:${R?.color || 'var(--mut)'}` }), R?.all && R.rights.listen ? `${u.role} · everything unreleased` : `${u.role} · ${n} unreleased`);
+        const acc = personAccess(u, t, counted);
+        return h('div.person',
+        h('div.person-top', avatarEl(u.name, R?.color || u.color),
+          h('div.g', h('b', u.name), sum, h('small', `${u.email} · ${u.last ? 'last sign-in ' + ago(u.last) : 'not signed in yet'}`)),
           h('button.btn.sm', { onclick: () => invite(u) }, 'Sign-in link'),
-          h('button.btn.sm.danger', { onclick: del('admin/team/' + u.id, `${u.name} from the team (they’re signed out at once)`) }, 'Remove')),
+          h('button.btn.sm.danger', { onclick: () => remove(u) }, 'Remove')),
         h('details.person-more', { open: (S.teamOpen ||= new Set()).has(u.id), ontoggle: e => e.target.open ? S.teamOpen.add(u.id) : S.teamOpen.delete(u.id) },
           h('summary', 'Role and releases'),
           h('div.person-edit',
-            select({ 'aria-label': `Role of ${u.name}`, value: u.role, onchange: async e => { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); } }, t.roles),
-            accessList(u, t.playlists, { roleRels: t.role_rights.find(r => r.name === u.role)?.releases })))))),
+            h('label.person-role', h('span.t-cap', 'Role'), select({ 'aria-label': `Role of ${u.name}`, value: u.role, onchange: async e => { try { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); again(); } catch (x) { toast(x.message); } } }, t.roles)),
+            acc))); })),
       subSection('Add someone', h('div.two', name, email), h('div.inline.mt-3', role,
         h('button.btn.solid', { onclick: async () => {
           try { const r = await api('admin/team', { name: name.value, email: email.value, role: role.value });
@@ -4268,37 +4307,45 @@ const MODULE_LIST = [['superfan', 'Superfan pass', 'a 12-month pass that opens s
   ['promo', 'Promo pool', 'DJs, labels and press apply for promo links'], ['chat', 'Chat and notes', 'team chat and timed notes on private links, and the superfan chat'],
   ['qr', 'QR stickers', 'count scans of printed stickers that point at /q']];
 
-/* Admin → Team → Roles: what each role may do on the releases its members are given */
-const RIGHT_LABELS = { listen: 'Open & stream', download: 'Download', share: 'Make share links', stats: 'See who listened', chat: 'Team chat & notes', vote: 'Vote', stems: 'Stems', playlists: 'Make own playlists' };
+/* Admin → Team → Roles. A role answers two questions, in the same two boxes for every role so they line up down the
+   page: what may its people do, and on which releases. Both count at once for everyone who has the role. */
+const RIGHT_LABELS = { listen: 'Open & stream', download: 'Download', share: 'Make links to a release', stats: 'See who listened', chat: 'Team chat & notes', vote: 'Vote', stems: 'Stems', playlists: 'Make own playlists' };
 function rolesPanel(t, again, del, inp) {
-  const save = async (name, row) => {
-    const rights = Object.fromEntries([...row.querySelectorAll('input[data-r]')].map(x => [x.dataset.r, x.checked]));
-    row.querySelector('.role-sum').textContent = sum(Object.values(rights).filter(Boolean).length);
-    try { await api('admin/role', { name, rights }); toast('Saved'); } catch (e) { toast(e.message); }
-  };
-  /* on a phone each role is a card that folds: closed, it shows its name, its people and how much it may do */
-  const open = S.rolesOpen ||= new Set(), sum = n => `${n} of ${t.rights.length} allowed`;
-  const used = r => t.users.filter(u => u.role === r).length;
-  const nu = inp('New role, e.g. booker');
-  return section('Roles', { about: 'Tick what each role may do on the releases its members are given. Changes apply at once to everyone with that role.' },
-    h('div.roles', h('table.roles-t',
-      h('tr', h('th', ''), t.rights.map(k => h('th', RIGHT_LABELS[k] || k)), h('th', 'Releases'), h('th', '')),
-      t.role_rights.map(r => { const tog = h('button.role-tog', { type: 'button', 'aria-expanded': String(open.has(r.name)), onclick: () => { const on = row.classList.toggle('open'); on ? open.add(r.name) : open.delete(r.name); tog.setAttribute('aria-expanded', String(on)); } },
-          h('span', h('b', r.name), h('small.mut', ` · ${used(r.name) === 1 ? '1 person' : used(r.name) + ' people'}`)), h('small.mut.role-sum', sum(t.rights.filter(k => r.rights[k]).length)), admIc('next', '.role-chev'));
-        const row = h('tr' + (open.has(r.name) ? '.open' : ''), h('td', tog),
-        // on a phone each role is a card and each tick has its name beside it (data-l), instead of a table wider than the screen
-        t.rights.map(k => h('td', { 'data-l': RIGHT_LABELS[k] || k }, h('input', { type: 'checkbox', checked: !!r.rights[k], 'data-r': k, 'aria-label': `${r.name}: ${RIGHT_LABELS[k] || k}`, onchange: () => save(r.name, row) }))),
-        h('td', h('button.btn.sm', { title: 'The releases everyone you add with this role can open from the start', onclick: () => {
-          openModal(h('h2', `Releases for “${r.name}”`),
-            h('p.dlg-lead', `Everyone you add with this role can open these from the start; what they may do there comes from the ticks in the table. People already on the team keep their own list, and get a button to add these.`),
-            accessList({ name: r.name, role: r.name, access: r.releases }, t.playlists, { who: `people with this role`, save: ids => { r.releases = ids; return api('admin/role-releases', { name: r.name, releases: ids }); } }),
-            h('div.actions', h('button.btn.solid', { onclick: () => { closeModal(); again(); } }, 'Done')));
-        } }, `${r.releases?.length || 0} release${r.releases?.length === 1 ? '' : 's'}`)),
-        h('td', h('button.btn.sm.danger', { disabled: used(r.name) > 0, title: used(r.name) ? 'Give its members another role first' : '',
-          onclick: del('admin/role/' + encodeURIComponent(r.name), `the role “${r.name}”`) }, 'Delete')));
-        return row; }))),
-    h('div.inline', nu, h('button.btn.sm', { onclick: async () => {
-      try { await api('admin/role', { name: nu.value, rights: { listen: 1, chat: 1, vote: 1 } }); again(); } catch (e) { toast(e.message); } } }, 'Add role')));
+  const save = async (name, patch) => { try { await api('admin/role', { name, ...patch }); toast('Saved'); return true; } catch (e) { toast(e.message); return false; } };
+  const closed = closedOf(t), nu = inp('New role, e.g. booker');
+  const sec = section('Roles', { about: 'A role answers two questions: what may its people do, and on which releases. Changes apply at once to everyone with that role.' },
+    h('div.roles', t.role_rights.map(r => {
+      const who = t.users.filter(u => u.role === r.name), names = who.map(u => String(u.name || '').split(/\s+/)[0]).join(', '), rights = { ...r.rights };
+      const picked = closed.filter(pl => r.releases.includes(pl.id));
+      const choose = () => { const on = new Set(picked.map(pl => pl.id));
+        openModal(h('h2', `Releases for “${r.name}”`), h('p.dlg-lead', `Everyone who is ${r.name} can open these, at once. What they may do there comes from the role’s ticks.`),
+          closed.length ? relTicks(closed, on, (id, yes) => api('admin/access', { playlist: id, role: r.name, on: yes }).then(() => toast('Saved'), e => toast(e.message))) : h('p.mut', 'Nothing unreleased yet.'),
+          h('div.actions', h('button.btn.solid', { onclick: () => { closeModal(); again(); } }, 'Done'))); };
+      const scope = async e => {   // everything unreleased is a lot to hand over: asked once, in the names of who gets it
+        const all = e.target.value === 'all';
+        if (all && !await sure(`Give ${r.name} everything unreleased?`, `${names || 'Everyone you add with this role'} can then open every release that is not public, also the ones you add later.`, 'Give everything')) return again();
+        if (await save(r.name, { all })) again();
+      };
+      const opt = (cls, input, title, ...small) => h('label.role-opt' + cls, input, h('span', title, small.map(x => h('small', x))));
+      return h('div.role-blk', { 'data-role': r.name },
+        h('div.role-h', h('span.role-dot', { style: `--pc:${r.color}` }), h('b', r.name), h('span.role-who', who.length ? `${who.length === 1 ? '1 person' : who.length + ' people'}: ${names}` : 'nobody yet'),
+          h('span.swatches', { role: 'group', 'aria-label': `Colour of ${r.name}` }, t.colors.map((c, i) => h('button.sw' + (c === r.color ? '.on' : ''), { type: 'button', 'aria-label': `Colour ${i + 1} of ${t.colors.length}`, 'aria-pressed': String(c === r.color), style: `--pc:${c}`, onclick: async () => { if (await save(r.name, { color: c })) again(); } }))),
+          !who.length && h('button.linkish.role-del', { type: 'button', onclick: del('admin/role/' + encodeURIComponent(r.name), `the role “${r.name}”`) }, 'Delete role')),
+        h('div.role-b',
+          h('div.role-box', h('span.t-cap', 'May do'), h('div.role-may', t.rights.map(k => h('label', h('input', { type: 'checkbox', checked: !!rights[k], 'data-r': k, onchange: e => { rights[k] = e.target.checked ? 1 : 0; save(r.name, { rights }); } }), RIGHT_LABELS[k] || k)))),
+          h('div.role-box', h('span.t-cap', 'On which releases'), h('div.role-gets',
+            opt('', h('input', { type: 'radio', name: 'scope-' + r.name, value: 'pick', checked: !r.all, onchange: scope }), 'Only what I pick',
+              r.all ? 'You tick them, here or at the release.' : [`${picked.length} picked${picked.length ? ': ' + picked.map(pl => pl.title).join(', ') : ''}. `, h('button.linkish', { type: 'button', onclick: choose }, 'Choose releases')]),
+            opt('.warn', h('input', { type: 'radio', name: 'scope-' + r.name, value: 'all', checked: !!r.all, onchange: scope }), h('b', 'Everything unreleased'),
+              r.all ? `${names || 'Everyone you add with this role'} can open every release that is not public, also the ones you add later.` : 'Every release that is not public, also the ones you add later. Only for people who should hear things first.'),
+            h('hr'),
+            opt('', h('input', { type: 'checkbox', checked: !!r.pub, 'data-pub': '', onchange: async e => { if (await save(r.name, { pub: e.target.checked })) again(); } }), 'Public releases too',
+              r.pub ? 'What the role may do also holds on your public releases.' : 'On public releases they listen like everyone else.'))))); })),
+    subSection('Add a role', h('div.inline', nu, h('button.btn.sm', { onclick: async () => {
+      try { await api('admin/role', { name: nu.value, rights: { listen: 1, chat: 1, vote: 1 } }); again(); } catch (e) { toast(e.message); } } }, 'Add role')),
+      h('p.mut', 'A new role starts with “Only what I pick” and may listen, chat and vote.')));
+  sec.id = 'roles';
+  return sec;
 }
 
 /* ================================================================ Add music: the upload popup

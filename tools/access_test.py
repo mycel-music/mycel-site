@@ -4,7 +4,8 @@
 
 It takes one playlist (default: first-release), switches it through every visibility and asks, as seven different
 people, for the playlist and for a stream of its first track. Every answer is compared with what should happen.
-It makes its own private links, a team member with and without access and a superfan, and removes them afterwards.
+It makes its own private links, its own roles, team members with and without access (given to them alone, through
+their role, or through a role that gets everything) and a superfan, and removes them afterwards.
 Then it checks whose name a play, a chat message and a vote get: a signed-in team member must never
 become the person a remembered link was made for. Its test plays stay in the local database.
 The upload routes may only be used by the owner's own browser: their session and X-Site: 1, never a key.
@@ -147,32 +148,44 @@ def main():
     assert code == 200 and p.get('tracks'), 'admin cannot open the playlist: is the dev server running and the admin session valid?'
     pid, tid, before = p['id'], p['tracks'][0]['id'], p['visibility']
     stamp = str(int(time.time()))
-    made = {'shares': [], 'users': []}
+    made = {'shares': [], 'users': [], 'roles': []}
     try:
         good = call('/api/admin/share', {'playlist': pid, 'label': 'test valid'}, ADM)[1]['token']
         old = call('/api/admin/share', {'playlist': pid, 'label': 'test expired', 'expires': time.time() - 60}, ADM)[1]['token']
         made['shares'] += [good, old]
-        role = call('/api/admin/team', None, ADM)[1]['roles'][0]   # any role the site has: the starting set differs between old and new sites
-        def member(name, access):
+        # its own roles, so that what the site's roles give cannot decide a row: one that picks nothing, one that
+        # was given this playlist, one that gets everything unreleased, and one that gets everything but may not listen
+        def new_role(name, **more):
+            name = f'{name} {stamp}'
+            assert call('/api/admin/role', {'name': name, **more}, ADM)[0] == 200
+            made['roles'].append(name)
+            return name
+        role = new_role('at none')
+        role_pick, role_all = new_role('at pick'), new_role('at all', all=True)
+        role_mute = new_role('at mute', all=True, rights={'listen': 0, 'chat': 1, 'download': 1})
+        assert call('/api/admin/access', {'playlist': pid, 'role': role_pick, 'on': True}, ADM)[0] == 200
+        def member(name, access, role=role):
             _, d, _ = call('/api/admin/team', {'email': f'{name}-{stamp}@example.test', 'name': name, 'role': role}, ADM)
             made['users'].append(d['id'])
             if access:
-                call('/api/admin/team/' + d['id'], {'access': [pid]}, ADM)
+                assert call('/api/admin/access', {'playlist': pid, 'user': d['id'], 'on': True}, ADM)[0] == 200
             return signin(d['link'])
         team_in, team_out = member('team-in', True), member('team-out', False)
+        team_pick, team_all, team_mute = member('team-pick', False, role_pick), member('team-all', False, role_all), member('team-mute', False, role_mute)
         _, d, _ = call('/api/admin/fan/new', {'email': f'fan-{stamp}@example.test', 'name': 'fan'}, ADM)
         assert d.get('link'), 'no sign-in link came back: is mail switched on? Run this locally.'
         made['users'].append(d['id'])
         fan = signin(d['link'])
 
         people = [('visitor', None, ''), ('private link', None, '&k=' + good), ('expired link', None, '&k=' + old),
-                  ('team, has access', team_in, ''), ('team, no access', team_out, ''), ('superfan', fan, '')]
-        #            visitor link  expired team+ team-  fan
-        want = {'private':  [0, 1, 0, 1, 0, 0],
-                'unlisted': [1, 1, 1, 1, 1, 1],
-                'teaser':   [0, 1, 0, 1, 0, 0],
-                'fan':      [0, 1, 0, 1, 0, 1],
-                'public':   [1, 1, 1, 1, 1, 1]}
+                  ('team, has access', team_in, ''), ('team, no access', team_out, ''), ('superfan', fan, ''),
+                  ('team, role was given it', team_pick, ''), ('team, role gets all', team_all, ''), ('team, role may not listen', team_mute, '')]
+        #            visitor link  expired team+ team-  fan  pick  all  mute
+        want = {'private':  [0, 1, 0, 1, 0, 0, 1, 1, 0],
+                'unlisted': [1, 1, 1, 1, 1, 1, 1, 1, 1],
+                'teaser':   [0, 1, 0, 1, 0, 0, 1, 1, 0],
+                'fan':      [0, 1, 0, 1, 0, 1, 1, 1, 0],
+                'public':   [1, 1, 1, 1, 1, 1, 1, 1, 1]}
         bad = 0
         for vis, row in want.items():
             assert call('/api/admin/playlist/' + pid, {'visibility': vis}, ADM)[0] == 200
@@ -184,11 +197,33 @@ def main():
                 c3 = call(f'/media/s/{tid}', ck=ck, headers={'range': 'bytes=0-1'})[0]
                 c4 = call(f'/api/thread/{SLUG}?x=1{qs}', ck=ck)
                 chat = c4[0] == 200 and bool(c4[1].get('team'))
-                exp_chat = bool(ok) and name in ('private link', 'team, has access')
+                # "everything unreleased" stops at public releases: there that member is a visitor, unless the role says "public releases too"
+                exp_chat = bool(ok) and (name in ('private link', 'team, has access', 'team, role was given it') or (name == 'team, role gets all' and vis != 'public'))
                 exp_bare = vis == 'public'
                 fine = tracks == bool(ok) and (c2 in (200, 206)) == bool(ok) and (c3 in (200, 206)) == exp_bare and chat == exp_chat
                 bad += not fine
-                print(f"  {'ok  ' if fine else 'FAIL'} {name:17} tracks {'yes' if tracks else 'no ':3}  stream {c2}  stream without playlist {c3}  team chat {'yes' if chat else 'no'}")
+                print(f"  {'ok  ' if fine else 'FAIL'} {name:25} tracks {'yes' if tracks else 'no ':3}  stream {c2}  stream without playlist {c3}  team chat {'yes' if chat else 'no'}")
+        # the playlist is public now. A role's "public releases too" makes its people team members there; taking a
+        # release back from a role, or the role from a person, closes it at once
+        chat = lambda ck: bool(call(f'/api/thread/{SLUG}?x=1', ck=ck)[1].get('team'))
+        opens = lambda ck: call(f'/api/p/{SLUG}?x=1', ck=ck)[0] == 200
+        print('\nroles, live')
+        steps = [('public, role gets all: a visitor there', not chat(team_all))]
+        call('/api/admin/role', {'name': role_all, 'pub': True}, ADM)
+        steps.append(('"public releases too": team there', chat(team_all)))
+        call('/api/admin/role', {'name': role_all, 'pub': False}, ADM)
+        steps.append(('switched off again: a visitor there', not chat(team_all)))
+        call('/api/admin/playlist/' + pid, {'visibility': 'private'}, ADM)
+        steps.append(('private: the role that was given it opens it', opens(team_pick)))
+        call('/api/admin/access', {'playlist': pid, 'role': role_pick, 'on': False}, ADM)
+        steps.append(('taken back from the role: closed at once', not opens(team_pick)))
+        call('/api/admin/role', {'name': role_all, 'all': False}, ADM)
+        steps.append(('"only what I pick" again: closed at once', not opens(team_all)))
+        steps.append(('a team member cannot change who opens what', call('/api/admin/access', {'playlist': pid, 'user': made['users'][1], 'on': True}, team_out)[0] in (401, 403)
+                      and call('/api/admin/role', {'name': role, 'all': True}, team_in)[0] in (401, 403) and not opens(team_out)))
+        for what, fine in steps:
+            bad += not fine
+            print(f"  {'ok  ' if fine else 'FAIL'} {what}")
         bad += names(pid, tid, good, {'team, has access': (team_in, 'team-in'), 'team, no access': (team_out, 'team-out')}, fan)
         bad += uploads([('visitor', None), ('superfan', fan), ('team, has access', team_in), ('team, no access', team_out)])
         bad += look([('visitor', None), ('superfan', fan), ('team, has access', team_in), ('team, no access', team_out)])
@@ -208,6 +243,8 @@ def main():
             call('/api/admin/share/' + t, method='DELETE', ck=ADM)
         for u in made['users']:
             call('/api/admin/team/' + u, method='DELETE', ck=ADM)
+        for n in made['roles']:
+            call('/api/admin/role/' + urllib.parse.quote(n), method='DELETE', ck=ADM)
 
 
 if __name__ == '__main__':

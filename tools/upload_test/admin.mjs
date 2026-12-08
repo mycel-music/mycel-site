@@ -3,7 +3,7 @@
    Checks: Add music from the editor of an existing release (its tracks stay first, its settings and cover stay, closing
    never deletes it, dropping files there works), Merch (picture with preview, add, edit, home page), Live (the site's own
    date field, edit), the set-up lists in Payments, Email & alerts and Newsletter (drawn icons, no typed ✓ ✗ +), the empty
-   Sales chart and QR chart, Team roles on a phone, and every admin page at 390 px and on a laptop, light and dark: no stray
+   Sales chart and QR chart, the Team roles, and every admin page at 390 px and on a laptop, light and dark: no stray
    false/null/undefined/NaN, nothing wider than the screen. The sidebar: every page is in it with a drawing, the search,
    the list on a phone, the addresses of the old tabs, a page that goes away with its feature, and every section the
    tabs had is still on some page. SHOTS=<folder> keeps screenshots. Downloads nothing. */
@@ -91,28 +91,57 @@ try {
       check(!found.length, `${sz} ${theme}: no stray text, no typed ✓ ✗ +, nothing wider than the screen`, found.join('; '));
       if (sz === 'laptop' && theme === 'light') check(!lost.length, 'every section and field the old tabs had is on its new page, each page with its name, drawing and who sees it', lost.join('; '));
       check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, `${sz} ${theme}: no errors in the page`, errs.slice(0, 2).join(' | '));
-      if (sz === 'laptop') {   // the table: it fits its panel, the names are whole, the tick columns are equally wide, headers break instead of running off
-        await page.goto(site.front + '/admin/team'); await page.waitForTimeout(700);
-        const tb = await page.evaluate(() => { const t = document.querySelector('.roles-t'), box = t.parentElement.getBoundingClientRect(), tr = t.querySelector('tr'), w = e => Math.round(e.getBoundingClientRect().width);
-          const cells = [...t.querySelectorAll('th, td')];
-          return { table: getComputedStyle(tr).display !== 'none', fits: t.getBoundingClientRect().right <= box.right + 1 && t.getBoundingClientRect().left >= box.left - 1 && t.parentElement.scrollWidth <= t.parentElement.clientWidth + 1,
-            ticks: [...new Set([...tr.children].slice(1, 9).map(w))], cut: cells.filter(c => c.scrollWidth > c.clientWidth + 1 || [...c.children].some(k => k.getBoundingClientRect().left < c.getBoundingClientRect().left - 1 || k.getBoundingClientRect().right > c.getBoundingClientRect().right + 1)).length,
-            names: [...t.querySelectorAll('.role-tog b')].every(b => b.getBoundingClientRect().left >= box.left - 1 && b.getBoundingClientRect().width > 10), lines: Math.round(tr.getBoundingClientRect().height),
-            mid: [...t.querySelectorAll('tr')].slice(1).every(r => [...r.querySelectorAll('input[data-r]')].every((i, n) => Math.abs((i.getBoundingClientRect().left + i.getBoundingClientRect().right) / 2 - (tr.children[n + 1].getBoundingClientRect().left + tr.children[n + 1].getBoundingClientRect().right) / 2) < 1.5)) }; });
-        check(tb.table && tb.fits && tb.ticks.length === 1 && !tb.cut && tb.names && tb.lines > 30 && tb.mid, `${sz} ${theme}: Team roles are a table that fits its panel: whole names, tick columns of one width with each tick under its heading, headings on more than one line`, JSON.stringify(tb));
-      }
-      if (sz === 'phone') {
-        await page.goto(site.front + '/admin/team'); await page.waitForTimeout(700);
-        const roles = await page.evaluate(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));   // each tick saves by itself: give it time, or two saves cross
-          const t = document.querySelector('.roles-t'), row = t?.querySelectorAll('tr')[1], td = row?.querySelector('td[data-l]'), tog = row?.querySelector('.role-tog');
-          if (!tog) return null;
-          const shut = { ticks: getComputedStyle(td).display, sum: tog.querySelector('.role-sum').textContent, h: Math.round(row.getBoundingClientRect().height), chev: !!tog.querySelector('.role-chev svg'), exp: tog.getAttribute('aria-expanded') };
-          tog.click(); await wait(400);
-          const r = { shut, fits: t.getBoundingClientRect().right <= innerWidth, label: getComputedStyle(td, '::before').content, head: getComputedStyle(t.querySelector('tr')).display, ticks: getComputedStyle(td).display, exp: tog.getAttribute('aria-expanded'), h: Math.round(row.getBoundingClientRect().height), turn: getComputedStyle(tog.querySelector('.role-chev')).transform };
-          row.querySelector('input[data-r]').click(); await wait(700); r.sum = tog.querySelector('.role-sum').textContent; row.querySelector('input[data-r]').click(); await wait(700); tog.click(); r.again = getComputedStyle(td).display; return r; });
-        check(roles && roles.fits && /Open & stream/.test(roles.label) && roles.head === 'none' && roles.ticks === 'flex', `${sz} ${theme}: Team roles are cards, each tick named, nothing off screen`, JSON.stringify(roles));
-        check(roles && roles.shut.ticks === 'none' && roles.shut.exp === 'false' && roles.shut.chev && /^6 of 8 allowed$/.test(roles.shut.sum) && roles.shut.h < 80 && roles.exp === 'true' && roles.turn !== 'none' && roles.h > 300 && roles.sum === '5 of 8 allowed' && roles.again === 'none',
-          `${sz} ${theme}: a role is folded at first (name, people, how much it may do), opens on a tap, counts its ticks, and folds again`, JSON.stringify(roles));
+      {   // Roles: one block per role with the same two boxes, lined up down the page; stacked on a phone
+        await page.goto(site.front + '/admin/team'); await page.waitForSelector('.role-blk'); await page.waitForTimeout(400);
+        const rl = await page.evaluate(() => { const r = e => e.getBoundingClientRect(), blocks = [...document.querySelectorAll('.role-blk')], boxes = blocks.map(b => [...b.querySelectorAll('.role-box')]);
+          const uniq = xs => [...new Set(xs.map(Math.round))], line = parseFloat(getComputedStyle(document.querySelector('.role-may label')).lineHeight);
+          const col = e => getComputedStyle(e).color;
+          return { n: blocks.length, two: boxes.every(b => b.length === 2), lefts: [uniq(boxes.map(b => r(b[0]).left)), uniq(boxes.map(b => r(b[1]).left))], side: boxes.every(b => Math.abs(r(b[0]).top - r(b[1]).top) < 1), stacked: boxes.every(b => r(b[1]).top >= r(b[0]).bottom),
+            wrapped: [...document.querySelectorAll('.role-may label')].filter(l => r(l).height > line * 1.6 + 6).length, tickCols: uniq([...blocks[0].querySelectorAll('.role-may input')].map(i => r(i).left)).length,
+            wide: blocks.some(b => r(b).right > innerWidth + 1) || document.documentElement.scrollWidth > innerWidth + 1,
+            order: blocks.every(b => { const v = [...b.querySelectorAll('input[type=radio]')].map(i => i.value); return v.join() === 'pick,all'; }), pick: blocks.every(b => b.querySelector('input[value=pick]').checked),
+            warn: col(blocks[0].querySelector('.role-opt.warn b')) !== col(blocks[0].querySelector('.role-opt:not(.warn) > span')), names: blocks.map(b => b.dataset.role).join(),
+            dots: uniq(blocks.map(b => 0)).length && new Set(blocks.map(b => getComputedStyle(b.querySelector('.role-dot')).backgroundColor)).size, rights: blocks[0].querySelectorAll('.role-may input').length }; });
+        check(rl.n === 3 && rl.names === 'collaborator,label,press' && rl.two && rl.rights === 8 && rl.dots === 3 && !rl.wide && !rl.wrapped, `${sz} ${theme}: three roles, each a block with “May do” (eight named ticks, none wrapping) and “On which releases”, each role its own colour, nothing off screen`, JSON.stringify(rl));
+        check(rl.order && rl.pick && rl.warn, `${sz} ${theme}: every role starts with “Only what I pick”; “Everything unreleased” comes second, in the warning colour`, JSON.stringify(rl));
+        if (sz === 'laptop') check(rl.side && rl.lefts[0].length === 1 && rl.lefts[1].length === 1 && rl.tickCols === 2, `${sz} ${theme}: the two boxes stand side by side and line up down the page, ticks in two columns`, JSON.stringify(rl));
+        else check(rl.stacked && rl.tickCols === 1, `${sz} ${theme}: the boxes stack and the ticks are one column`, JSON.stringify(rl));
+        if (sz === 'laptop' && theme === 'light') {   // what the controls do, asked back from the site
+          const role = async n => (await site.api('GET', '/api/admin/team')).role_rights.find(r => r.name === n);
+          const blk = page.locator('.role-blk[data-role="label"]');
+          await blk.locator('input[data-r="download"]').click(); await page.waitForTimeout(600);
+          const off = (await role('label')).rights.download; await page.locator('.role-blk[data-role="label"] input[data-r="download"]').click(); await page.waitForTimeout(600);
+          check(!off && (await role('label')).rights.download, 'a tick under “May do” is saved at once, and back', String(off));
+          const before = (await role('label')).color; await blk.locator('.sw:not(.on)').last().click(); await page.waitForTimeout(700);
+          const after = (await role('label')).color;
+          check(after !== before && await page.locator('.role-blk[data-role="label"] .sw.on').count() === 1, 'a dot changes the role’s colour', `${before} → ${after}`);
+          await page.locator('.role-blk[data-role="label"] input[value=all]').click(); await page.waitForSelector('#modal:not([hidden]) button');
+          const asked = await page.locator('#modal').innerText();
+          await page.locator('#modal button', { hasText: 'Cancel' }).click(); await page.waitForTimeout(700);
+          const kept = !(await role('label')).all && await page.locator('.role-blk[data-role="label"] input[value=pick]').isChecked();
+          await page.locator('.role-blk[data-role="label"] input[value=all]').click(); await page.locator('#modal button', { hasText: 'Give everything' }).click(); await page.waitForTimeout(800);
+          const given = (await role('label')).all, says = await page.locator('.role-blk[data-role="label"] .role-opt.warn small').innerText();
+          await page.locator('.role-blk[data-role="label"] input[value=pick]').click(); await page.waitForTimeout(800);
+          check(/everything unreleased/i.test(asked) && kept && given && /every release that is not public/.test(says) && !(await role('label')).all,
+            '“Everything unreleased” asks first: Cancel leaves “Only what I pick”, a yes switches it and says so, and it can be switched back', JSON.stringify({ asked: asked.slice(0, 120), kept, given, says }));
+          await page.locator('.role-blk[data-role="press"] input[data-pub]').click(); await page.waitForTimeout(700);
+          const pub = (await role('press')).pub; await page.locator('.role-blk[data-role="press"] input[data-pub]').click(); await page.waitForTimeout(700);
+          check(pub && !(await role('press')).pub, '“Public releases too” is saved, and back', String(pub));
+          // the release's side of the same store: one group per role, its people under it
+          const who = await site.api('POST', '/api/admin/team', { name: 'Lena Example', email: 'lena@example.test', role: 'press' });
+          const rel = await site.api('POST', '/api/admin/playlist', { title: 'Team check', kind: 'release' });
+          const team = async () => { const t = await site.api('GET', '/api/admin/team'); return { own: t.users.find(u => u.id === who.id).access.includes(rel.id), role: t.role_rights.find(r => r.name === 'press').releases.includes(rel.id) }; };
+          await page.goto(site.front + '/p/' + rel.slug); await page.locator('button.btn', { hasText: /^Edit$/ }).first().click().catch(() => {});
+          await page.waitForSelector('.panel.who .who-g'); await page.waitForTimeout(300);
+          const groups = await page.locator('.panel.who .who-g').evaluateAll(gs => gs.map(g => g.querySelector('b').innerText.trim() + ':' + [...g.querySelectorAll('.who-r.sub')].map(l => l.innerText.trim()).join('+')).join());
+          const person = page.locator('.panel.who .who-r.sub', { hasText: 'Lena Example' }).locator('input'), wholeRole = page.locator('.panel.who .who-r:not(.sub)', { hasText: 'press' }).locator('input');
+          await person.click(); await page.waitForTimeout(700); const one = await team();
+          await wholeRole.click(); await page.waitForTimeout(700); const both = await team(), fixed = await person.isDisabled() && await person.isChecked();
+          await wholeRole.click(); await page.waitForTimeout(700); await person.click(); await page.waitForTimeout(700); const none = await team();
+          check(groups === 'collaborator:,label:,press:Lena Example' && !/\[object/.test(await page.locator('.panel.who').innerText()), 'a release asks “Who on your team can hear this?”: one group per role, its people under it', groups);
+          check(one.own && !one.role && both.role && fixed && !none.own && !none.role, 'there a tick on one person gives only them the release, a tick on the role gives everyone in it (their own box is then ticked and fixed), and both can be taken back', JSON.stringify({ one, both, fixed, none }));
+          await site.api('DELETE', '/api/admin/playlist/' + rel.id).catch(() => {}); await site.api('DELETE', '/api/admin/team/' + who.id);
+        }
       }
       await ctx.close();
     }

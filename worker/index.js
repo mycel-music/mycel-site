@@ -171,7 +171,7 @@ class Ctx {
       const key = bearer && (this.env.ADMIN_TOKEN || await syncKey(this.env));   // read fresh: a new key counts at once
       if (bearer && key && await same(bearer, key)) w = { owner: true };
       else if (tok) {
-        const r = await this.first(`SELECT s.user_id, u.id, u.name, u.nick, u.role, u.color, u.email, u.fan_until, u.seen, u.seen_prev, u.visit_start FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+        const r = await this.first(`SELECT s.user_id, u.id, u.name, u.nick, u.role, COALESCE((SELECT r.color FROM roles r WHERE r.name = u.role), u.color) AS color, u.email, u.fan_until, u.seen, u.seen_prev, u.visit_start FROM sessions s LEFT JOIN users u ON u.id = s.user_id
           WHERE s.token=? AND s.created>?`, tok, now() - 90 * 86400);
         if (r) w = !r.user_id ? { owner: true } : r.id ? { id: r.id, name: r.name, nick: r.nick, seen: r.seen, seen_prev: r.seen_prev, visit_start: r.visit_start, role: r.role, color: r.color, email: r.email, fan_until: r.fan_until || 0 } : null;
       }
@@ -315,6 +315,19 @@ const MIGRATIONS = [
   async env => {
     if (!await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) return;
     await env.DB.batch([['first_steps', 'off'], ['adm_menu', 'open']].map(([k, v]) => env.DB.prepare('INSERT OR IGNORE INTO settings(k, v) VALUES(?, ?)').bind(k, v)));
+  },
+  /* 9: a role decides which releases its people open, and it counts at once (before, a role's releases were only
+     copied to a person when they were added). scope: 'pick' = the releases in roles.releases, 'all' = every release
+     that is not public; pub: what the role may do also holds on public releases; color: the role's colour, worn by
+     its people. team_access is what a person can open: their own ticks (user_access) and what their role gives. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(roles)').all()).results.map(r => r.name);
+    const add = [['scope', 'TEXT'], ['pub', 'INT'], ['color', 'TEXT']].filter(([n]) => !have.includes(n));
+    if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE roles ADD COLUMN ${n} ${t}`)));
+    await env.DB.prepare("UPDATE roles SET releases='[]' WHERE releases IS NULL OR NOT json_valid(releases)").run();
+    const names = (await env.DB.prepare('SELECT name FROM roles WHERE color IS NULL ORDER BY created, name').all()).results.map(r => r.name);
+    if (names.length) await env.DB.batch(names.map((n, i) => env.DB.prepare('UPDATE roles SET color=? WHERE name=?').bind(ROLE_COLORS[i % ROLE_COLORS.length], n)));
+    await env.DB.batch([env.DB.prepare('DROP VIEW IF EXISTS team_access'), env.DB.prepare(TEAM_ACCESS)]);
   },
 ];
 let ready = null;
@@ -512,7 +525,7 @@ async function apiApply(c) {
 /* a team member who was given this release (Admin → Team) */
 async function memberOf(c, pid) {
   const u = await c.member();
-  if (!u || !await c.first('SELECT 1 AS ok FROM user_access WHERE user_id=? AND playlist_id=?', u.id, pid)) return null;
+  if (!u || !await c.first('SELECT 1 AS ok FROM team_access WHERE user_id=? AND playlist_id=?', u.id, pid)) return null;
   if (!u.rights) u.rights = await rightsOf(c, u.role);
   return u;
 }
@@ -589,7 +602,7 @@ async function apiSite(c) {
   const mb = await c.member(), fan = await c.fan(), team = mb && mb.role !== FAN_ROLE;
   if (!admin && s.mod_superfan === 'off') for (let i = pls.length - 1; i >= 0; i--) if (pls[i].visibility === 'fan') pls.splice(i, 1);
   /* team members see the superfan playlists they were given as normal cards (their role decides listen/download) */
-  const given = team && (await rightsOf(c, mb.role)).listen ? new Set((await c.all('SELECT playlist_id FROM user_access WHERE user_id=?', mb.id)).map(r => r.playlist_id)) : new Set();
+  const given = team && (await rightsOf(c, mb.role)).listen ? new Set((await c.all('SELECT playlist_id FROM team_access WHERE user_id=?', mb.id)).map(r => r.playlist_id)) : new Set();
   /* team visits, for the greeting: a visit starts after two hours away; it remembers when the one before ended */
   let visit = null;
   if (team) {
@@ -708,7 +721,7 @@ async function apiPlaylist(c, slug) {
 async function accessNote(c, p, admin, canDl, forSale) {
   const pl = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   const [team, links] = await c.batch([
-    c.st(`SELECT u.id, u.name, u.role FROM user_access a JOIN users u ON u.id = a.user_id WHERE a.playlist_id=? AND u.role != ? ORDER BY u.name`, p.id, FAN_ROLE),
+    c.st(`SELECT u.id, u.name, u.role FROM team_access a JOIN users u ON u.id = a.user_id WHERE a.playlist_id=? AND u.role != ? ORDER BY u.name`, p.id, FAN_ROLE),
     c.st('SELECT token, label, download, created_by FROM shares WHERE playlist_id=? AND (expires IS NULL OR expires > ?)', p.id, now())]);
   const dlTeam = [];
   for (const u of team) if ((await rightsOf(c, u.role)).download) dlTeam.push(u);
@@ -1973,6 +1986,15 @@ async function apiLogout(c) {
    listened to those, join the team chat and download. They can't edit anything else. Removing them signs them out. */
 const TEAM_ROLES = ['collaborator', 'label', 'press'];   // what a new site starts with: people you make music with, the business side, the media. Sites from before keep theirs; more are added in Admin → Team → Roles
 const RIGHTS = ['listen', 'download', 'share', 'stats', 'chat', 'vote', 'stems', 'playlists'];
+/* What a person on the team can open: what was ticked for them alone, what was picked for their role, every release
+   that is not public when their role gets everything, and the public ones when the role's rights hold there too.
+   A member's own playlists (owner) are theirs alone and never come through a role. */
+const TEAM_ACCESS = `CREATE VIEW team_access AS
+  SELECT user_id, playlist_id FROM user_access
+  UNION SELECT u.id, j.value FROM users u JOIN roles r ON r.name = u.role, json_each(r.releases) j
+  UNION SELECT u.id, p.id FROM users u JOIN roles r ON r.name = u.role AND r.scope = 'all' JOIN playlists p ON p.visibility != 'public' AND p.owner IS NULL
+  UNION SELECT u.id, p.id FROM users u JOIN roles r ON r.name = u.role AND r.pub = 1 JOIN playlists p ON p.visibility = 'public' AND p.owner IS NULL`;
+const ROLE_COLORS = ['#b07cc6', '#5b9bd5', '#7fb069', '#d4a53c', '#4fb3a6', '#d9738f', '#8a9a5b', '#d0694a'];   // the palette of the links, starting away from the accent colour
 const RIGHT_DEFAULT = { listen: 1, download: 1, share: 1, stats: 1, chat: 1, vote: 1, stems: 0, playlists: 0 };
 const roleNames = async c => (await c.all('SELECT name FROM roles ORDER BY created, name')).map(r => r.name);
 async function signinLink(c, uid, minutes) {
@@ -1981,13 +2003,16 @@ async function signinLink(c, uid, minutes) {
   return `${c.url.origin}/signin?t=${t}`;
 }
 async function admTeam(c) {
-  const [users, access, pls] = await c.batch([c.st("SELECT * FROM users WHERE role != 'superfan' ORDER BY created"), c.st('SELECT * FROM user_access'),
+  const [users, access, pls] = await c.batch([c.st("SELECT u.*, (SELECT COUNT(*) FROM shares s WHERE s.created_by = u.id) AS links FROM users u WHERE u.role != 'superfan' ORDER BY u.created"), c.st('SELECT * FROM user_access'),
     c.st(`SELECT p.id, p.slug, p.title, p.visibility, p.kind, p.cover, p.date, p.owner, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS n
       FROM playlists p ORDER BY CASE p.visibility WHEN 'public' THEN 1 ELSE 0 END, COALESCE(NULLIF(p.date,''),'0') DESC, p.created DESC`)]);
-  const roles = (await c.all('SELECT name, rights, releases FROM roles ORDER BY created, name')).map(r => ({ name: r.name, rights: JSON.parse(r.rights || '{}'), releases: relsOf(r) }));
-  return json({ roles: roles.map(r => r.name), role_rights: roles, rights: RIGHTS, users: users.map(u => ({ ...u, access: access.filter(a => a.user_id === u.id).map(a => a.playlist_id) })), playlists: pls });
+  const ids = new Set(pls.map(p => p.id));
+  const roles = (await c.all('SELECT name, rights, releases, scope, pub, color FROM roles ORDER BY created, name')).map(r => ({ name: r.name, rights: JSON.parse(r.rights || '{}'), releases: relsOf(r).filter(id => ids.has(id)),
+    all: r.scope === 'all', pub: !!r.pub, color: r.color || ROLE_COLORS[0] }));
+  /* access: what is ticked for this person alone; what their role gives comes on top (see TEAM_ACCESS) */
+  return json({ roles: roles.map(r => r.name), role_rights: roles, rights: RIGHTS, colors: ROLE_COLORS, users: users.map(u => ({ ...u, access: access.filter(a => a.user_id === u.id).map(a => a.playlist_id) })), playlists: pls });
 }
-/* A role's default releases: who gets added with that role can open these from the start. */
+/* The releases picked for a role: everyone who has the role can open them, at once. */
 const relsOf = r => { try { const v = JSON.parse(r && r.releases || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
 async function admRoleReleases(c) {
   const b = await c.body(), name = String(b.name || '');
@@ -1995,6 +2020,23 @@ async function admRoleReleases(c) {
   const ids = Array.isArray(b.releases) ? [...new Set(b.releases.map(String))].slice(0, 300) : [];
   const ok = new Set((await c.all('SELECT id FROM playlists WHERE owner IS NULL')).map(r => r.id));
   await c.run('UPDATE roles SET releases=? WHERE name=?', JSON.stringify(ids.filter(id => ok.has(id))), name);
+  return json({ ok: true });
+}
+/* The same store from the release's side ("Who can hear this?"): give this release to a whole role, or to one person
+   on top of their role, or take it back. */
+async function admAccess(c) {
+  const b = await c.body(), pid = String(b.playlist || '');
+  if (!await c.first('SELECT 1 AS x FROM playlists WHERE id=? AND owner IS NULL', pid)) throw new Err(404, 'No such release.');
+  if (b.role !== undefined) {
+    const r = await c.first('SELECT releases FROM roles WHERE name=?', String(b.role));
+    if (!r) throw new Err(404, 'No such role.');
+    const ids = relsOf(r).filter(id => id !== pid);
+    await c.run('UPDATE roles SET releases=? WHERE name=?', JSON.stringify(b.on ? [...ids, pid] : ids), String(b.role));
+  } else {
+    const u = await c.first('SELECT id FROM users WHERE id=? AND role != ?', String(b.user || ''), FAN_ROLE);
+    if (!u) throw new Err(404, 'That person is not on the team.');
+    await c.run(b.on ? 'INSERT OR IGNORE INTO user_access(user_id, playlist_id) VALUES(?,?)' : 'DELETE FROM user_access WHERE user_id=? AND playlist_id=?', u.id, pid);
+  }
   return json({ ok: true });
 }
 async function admTeamAdd(c) {
@@ -2005,9 +2047,7 @@ async function admTeamAdd(c) {
   const id = rid(8), n = (await c.first('SELECT COUNT(*) AS n FROM users')).n;
   const names = await roleNames(c), role = names.includes(b.role) ? b.role : names.includes('other') ? 'other' : null;   // 'other': the catch-all of sites from before
   if (!role) throw new Err(400, 'Choose a role for them.');
-  const rels = relsOf(await c.first('SELECT releases FROM roles WHERE name=?', role));
-  await c.batch([c.st('INSERT INTO users(id, email, name, role, color, created) VALUES(?,?,?,?,?,?)', id, email, name, role, PALETTE[(n + 3) % PALETTE.length], now()),
-    ...rels.map(pid => c.st('INSERT OR IGNORE INTO user_access(user_id, playlist_id) SELECT ?, id FROM playlists WHERE id=?', id, pid))]);
+  await c.run('INSERT INTO users(id, email, name, role, color, created) VALUES(?,?,?,?,?,?)', id, email, name, role, PALETTE[(n + 3) % PALETTE.length], now());   // what they open comes from the role, live
   return admTeamInvite(c, id);
 }
 async function admTeamInvite(c, id) {
@@ -2042,8 +2082,17 @@ async function admTeamEdit(c, id) {
 async function admRoleSave(c) {
   const b = await c.body(), name = String(b.name || '').trim().toLowerCase().slice(0, 40);
   if (!/^[\p{L}\p{N} _-]+$/u.test(name)) throw new Err(400, 'Give the role a name (letters, numbers, spaces).');
-  const rights = Object.fromEntries(RIGHTS.map(k => [k, b.rights && b.rights[k] ? 1 : 0]));
-  await c.run('INSERT INTO roles(name, rights, created) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET rights=excluded.rights', name, JSON.stringify(rights), now());
+  const old = await c.first('SELECT name FROM roles WHERE name=?', name);
+  if (!old) {   // a new role starts with "only what I pick", nothing on public releases, and a colour no other role has
+    const used = (await c.all('SELECT color FROM roles')).map(r => r.color);
+    await c.run("INSERT INTO roles(name, rights, releases, scope, pub, color, created) VALUES(?,?,'[]','pick',0,?,?)", name, JSON.stringify(RIGHT_DEFAULT), ROLE_COLORS.find(x => !used.includes(x)) || ROLE_COLORS[used.length % ROLE_COLORS.length], now());
+  }
+  const st = [];
+  if (b.rights && typeof b.rights === 'object') st.push(c.st('UPDATE roles SET rights=? WHERE name=?', JSON.stringify(Object.fromEntries(RIGHTS.map(k => [k, b.rights[k] ? 1 : 0]))), name));
+  if ('all' in b) st.push(c.st('UPDATE roles SET scope=? WHERE name=?', b.all ? 'all' : 'pick', name));
+  if ('pub' in b) st.push(c.st('UPDATE roles SET pub=? WHERE name=?', b.pub ? 1 : 0, name));
+  if ('color' in b && ROLE_COLORS.includes(b.color)) st.push(c.st('UPDATE roles SET color=? WHERE name=?', b.color, name));
+  if (st.length) await c.batch(st);
   return json({ ok: true });
 }
 async function admRoleDel(c, name) {
@@ -2054,6 +2103,7 @@ async function admRoleDel(c, name) {
   return json({ ok: true });
 }
 async function admTeamDel(c, id) {
+  if (c.q.get('links') === '1') await c.batch([c.st('DELETE FROM share_devs WHERE token IN (SELECT token FROM shares WHERE created_by=?)', id), c.st('DELETE FROM shares WHERE created_by=?', id)]);   // the links they made stop working too
   await c.batch([c.st('DELETE FROM users WHERE id=?', id), c.st('DELETE FROM user_access WHERE user_id=?', id), c.st('UPDATE shares SET user_id=NULL WHERE user_id=?', id),
     c.st('DELETE FROM sessions WHERE user_id=?', id), c.st('DELETE FROM signins WHERE user_id=?', id)]);
   return json({ ok: true });
@@ -2098,7 +2148,7 @@ async function apiTeamHome(c) {
   const rel = await c.all(`SELECT p.id, p.slug, p.title, p.cover, p.visibility, p.kind, p.date, p.owner = ? AS own,
       (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS n,
       (SELECT COUNT(*) FROM shares s WHERE s.playlist_id = p.id AND s.created_by = ?) AS links
-    FROM user_access a JOIN playlists p ON p.id = a.playlist_id WHERE a.user_id=? ORDER BY p.created DESC`, u.id, u.id, u.id);
+    FROM team_access a JOIN playlists p ON p.id = a.playlist_id WHERE a.user_id=? ORDER BY p.created DESC`, u.id, u.id, u.id);
   const sent = await sentOf(c, u, false, 30);
   if (sent.some(x => !x.seen)) c.ex.waitUntil(c.run('UPDATE sends SET seen=? WHERE user_id=? AND seen IS NULL', now(), u.id));
   const archived = (await c.first('SELECT COUNT(*) AS n FROM sends WHERE user_id=? AND archived IS NOT NULL AND gone IS NULL', u.id)).n;
@@ -2193,7 +2243,7 @@ async function rehomeTrackLinks(c, pid) {
       c.st('UPDATE listens SET playlist_id=? WHERE share=?', home.id, g.token));
   }
   for (const l of lost) {   // a send without a link: follow the track to a playlist this person can open
-    const home = await c.first(`SELECT p.id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id JOIN user_access a ON a.playlist_id = p.id AND a.user_id = ?
+    const home = await c.first(`SELECT p.id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id JOIN team_access a ON a.playlist_id = p.id AND a.user_id = ?
       WHERE pt.track_id=? AND p.id != ? ORDER BY p.updated DESC LIMIT 1`, l.user_id, l.track_id, pid);
     if (home) st.push(c.st('UPDATE sends SET playlist_id=? WHERE id=?', home.id, l.id));
   }
@@ -2251,10 +2301,10 @@ async function teamMaker(c) {
   return u;
 }
 /* the tracks a member may put into their playlists: everything on the releases they can open (own playlists included) */
-const TEAM_TRACKS = `SELECT DISTINCT pt.track_id FROM playlist_tracks pt JOIN user_access a ON a.playlist_id = pt.playlist_id WHERE a.user_id=?`;
+const TEAM_TRACKS = `SELECT DISTINCT pt.track_id FROM playlist_tracks pt JOIN team_access a ON a.playlist_id = pt.playlist_id WHERE a.user_id=?`;
 async function teamLibrary(c) {
   const u = await teamMaker(c);
-  const rows = await c.all(`SELECT p.id AS pid, p.title AS ptitle, p.owner, t.id, t.title, t.artist, t.remixer, t.duration FROM user_access a
+  const rows = await c.all(`SELECT p.id AS pid, p.title AS ptitle, p.owner, t.id, t.title, t.artist, t.remixer, t.duration FROM team_access a
     JOIN playlists p ON p.id = a.playlist_id JOIN playlist_tracks pt ON pt.playlist_id = p.id JOIN tracks t ON t.id = pt.track_id
     WHERE a.user_id=? ORDER BY p.created DESC, pt.pos`, u.id);
   const out = new Map();
@@ -2491,7 +2541,7 @@ async function teamPeople(c) {
 async function apiRadio(c) {
   const admin = await c.admin(), w = await c.who(), fan = await c.fan();
   const team = w && !w.owner && w.role !== FAN_ROLE && (await rightsOf(c, w.role)).listen;
-  const given = team ? new Set((await c.all('SELECT playlist_id FROM user_access WHERE user_id=?', w.id)).map(r => r.playlist_id)) : new Set();
+  const given = team ? new Set((await c.all('SELECT playlist_id FROM team_access WHERE user_id=?', w.id)).map(r => r.playlist_id)) : new Set();
   const pls = (await c.all(`SELECT id, slug, title, artist, cover, kind, visibility, tracklist FROM playlists
       ORDER BY CASE kind WHEN 'release' THEN 0 ELSE 1 END, COALESCE(NULLIF(date,''),'0') DESC, created DESC`))
     .filter(p => admin || given.has(p.id) || p.visibility === 'public' || (p.visibility === 'fan' && fan));
@@ -2561,7 +2611,7 @@ async function admSend(c) {
   if (!(await rightsOf(c, u.role)).listen) throw new Err(400, `${u.name}’s role can’t open releases. Change it in Team → Roles first.`);
   const note = String(b.note || '').trim().slice(0, 2000);
   let tok = null, own = false;
-  if (!await c.first('SELECT 1 AS x FROM user_access WHERE user_id=? AND playlist_id=?', u.id, p.id)) {
+  if (!await c.first('SELECT 1 AS x FROM team_access WHERE user_id=? AND playlist_id=?', u.id, p.id)) {
     own = true; tok = rid(9);
     const n = (await c.first('SELECT COUNT(*) AS n FROM shares WHERE playlist_id=?', p.id)).n;
     await c.run('INSERT INTO shares(token, playlist_id, label, download, created, role, color, avatar, stems, expires, created_by, track_id, note, user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -3220,6 +3270,7 @@ const ROUTES = [
   R('DELETE', '/api/admin/removed/(\\d+)', async (c, id) => { await c.run('DELETE FROM removed WHERE id=?', +id); return json({ ok: true }); }, true),
   R('POST', '/api/admin/role', admRoleSave, true),
   R('POST', '/api/admin/role-releases', admRoleReleases, true),
+  R('POST', '/api/admin/access', admAccess, true),
   R('DELETE', '/api/admin/role/([^/]+)', (c, n) => admRoleDel(c, n), true),
   R('POST', '/api/admin/team', admTeamAdd, true),
   R('POST', '/api/admin/team/([\\w-]+)/invite', (c, id) => admTeamInvite(c, id), true),

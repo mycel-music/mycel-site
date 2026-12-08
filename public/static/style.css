@@ -141,7 +141,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 /* the caption role: small mono capitals for labels and small headings (capitals need air, lowercase does not).
    The elements below take it wherever they appear. */
 .t-cap, .label, label.f span, .kv div span, .sheet h5, .panel h4, th, .nt-h, .tl h4, .trk.hd, .tile small, .rank h5, .sec-add h3,
-.name-price label, .access-h, .acc-h b, .sel-bar label.inline, .pl-recent h5, .sup-h, .sr-h {
+.name-price label, .access-h, .sel-bar label.inline, .pl-recent h5, .sup-h, .sr-h {
   font: var(--cap); letter-spacing: var(--ls-cap); text-transform: uppercase; color: var(--mut); }
 /* figures: tabular wherever numbers stand in columns or change (track numbers, lengths, prices, counts) */
 .n, .d, .meta, .mono, small, .tile b, .kv, .tag, .inbox, .chat-n-c, input.price, .acc-t small, .stat, td {
@@ -1022,35 +1022,38 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .access .tag { margin-left: var(--sp-1); }
 .team-home { padding-top: var(--sp-10); }
 .team-home > .grid, .team-home > .empty { margin-bottom: var(--sp-12); }   /* room before the next section heading */
-/* The roles table always fits its panel: equal columns for the ticks, headers that break onto two lines. When the panel
-   is too narrow for that (a phone, or a small window beside the sidebar), each role is a card instead (below). */
+/* Roles: one block per role, and the same two boxes in each ("May do", "On which releases"), so the ticks and the
+   choices line up down the page. In a narrow panel (a phone, a small window beside the sidebar) the boxes stack and
+   the ticks are one column, so no name of a tick wraps beside one that does not. */
 .roles { margin: var(--sp-2) 0 var(--sp-3); container-type: inline-size; }
-.roles-t { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-small); }
-.roles-t th { font: var(--fw-medium) var(--fs-small)/var(--lh-snug) var(--sans); letter-spacing: 0; text-transform: none; text-align: center; vertical-align: bottom; padding: var(--sp-1) var(--sp-0) var(--sp-2); color: var(--mut); }
-.roles-t th:first-child { width: 20%; }
-.roles-t th:nth-last-child(2) { width: 100px; }
-.roles-t th:last-child { width: 76px; }
-.roles-t td { padding: var(--sp-3) var(--sp-1); text-align: center; vertical-align: middle; border-top: 1px solid var(--line); }
-.roles-t td:first-child { text-align: left; padding-left: 0; overflow-wrap: anywhere; }
-.roles-t td:last-child { text-align: right; padding-right: 0; }
-/* the role's name is a button: on a phone it folds the card (below); in the table it is plain text */
-.role-tog { display: block; width: 100%; text-align: left; font-size: inherit; cursor: default; }
-.role-sum, .role-chev { display: none; }
-@container (max-width: 860px) {   /* each role a card: its name, then one line per right, its name on the left and the tick on the right */
-  .roles-t, .roles-t tbody, .roles-t tr, .roles-t td { display: block; }
-  .roles-t tr:first-child { display: none; }
-  .roles-t tr { padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
-  .roles-t td, .roles-t td:last-child { border: 0; padding: var(--sp-1) 0; text-align: left; }
-  .roles-t td[data-l] { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
-  .roles-t td[data-l]::before { content: attr(data-l); color: var(--mut); }
-  .roles-t td:first-child { padding-bottom: var(--sp-2); }
-  .roles-t td:nth-last-child(-n+2) { display: inline-block; margin: var(--sp-2) var(--sp-2) 0 0; }
-  .roles-t tr:not(.open) td:not(:first-child) { display: none; }
-  .roles-t tr:not(.open) td:first-child { padding-bottom: var(--sp-1); }
-  .role-tog { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: var(--sp-2); min-height: 44px; cursor: pointer; }
-  .role-sum { display: block; font-size: var(--fs-small); }
-  .role-chev { display: block; width: 16px; height: 16px; color: var(--dim); transition: transform var(--dur); }
-  .open .role-chev { transform: rotate(90deg); }
+.role-blk { padding: var(--sp-5) 0 var(--sp-6); border-top: 1px solid var(--line); }
+.role-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
+.role-h b { font-size: var(--fs-title); font-weight: var(--fw-semi); letter-spacing: var(--ls-snug); overflow-wrap: anywhere; }
+.role-who { font-size: var(--fs-small); color: var(--mut); }
+.role-h .swatches { margin-left: auto; gap: var(--sp-2); }
+.role-h .sw { width: 18px; height: 18px; opacity: .45; } .role-h .sw.on, .role-h .sw:hover { opacity: 1; }
+.role-del { font-size: var(--fs-small); color: var(--mut); }
+.role-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: var(--r-round); background: var(--pc); }
+.role-h .role-dot { width: 14px; height: 14px; }
+.person .person-sum { display: flex; align-items: center; gap: var(--sp-2); color: var(--body); }
+.role-b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3) var(--sp-8); }
+.role-box { background: var(--sunk); border-radius: var(--r); padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+.role-box > .t-cap { display: block; margin-bottom: var(--sp-3); }
+.role-may { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
+.role-may label, .role-opt { display: flex; align-items: flex-start; gap: var(--sp-3); cursor: pointer; font: var(--fs-text)/var(--lh-snug) var(--sans); }
+.role-may label:has(input:not(:checked)) { color: var(--mut); }
+.role-box input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--fg); }
+.role-gets { display: grid; gap: var(--sp-3); }
+.role-gets hr { width: 100%; margin: var(--sp-0) 0; border: 0; border-top: 1px solid var(--line); }
+.role-opt > span { display: block; min-width: 0; }
+.role-opt small { display: block; margin-top: var(--sp-0); font-size: var(--fs-small); color: var(--mut); }
+.role-opt.warn b { font-weight: var(--fw-medium); color: var(--acc); }
+.role-opt.warn:has(input:checked) small { color: var(--acc); }
+@container (max-width: 640px) {
+  .role-b { grid-template-columns: minmax(0, 1fr); }
+  .role-may { grid-template-columns: minmax(0, 1fr); }
+  .role-h .swatches { margin-left: 0; flex-basis: 100%; }
+}
 }
 /* select all: the head of the track list, pinned while you scroll; its tick sits exactly over the tracks' ticks */
 .sel-bar { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--bg); }
@@ -1311,10 +1314,31 @@ b.fog { filter: blur(5px); user-select: none; opacity: .75; }
 
 /* Admin → Team: which releases a member may open */
 .acc { margin-top: var(--sp-3); }
-.acc-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-small); }
-.acc-h b { font: var(--fs-micro) var(--mono); text-transform: uppercase; letter-spacing: var(--ls-cap); color: var(--mut); font-weight: var(--fw-regular); }
-.acc-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 var(--sp-4); border-top: 1px solid var(--line); }
-.acc-r { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 22px; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-1); border-bottom: 1px solid var(--line); cursor: pointer; }
+.acc-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: var(--sp-5) 0 var(--sp-2); }
+.acc-h b { font-size: var(--fs-lead); font-weight: var(--fw-medium); }
+.acc .acc-h small { flex-basis: 100%; font: var(--fs-small)/var(--lh-text) var(--sans); color: var(--mut); }
+/* "Who on your team can hear this?" on a release: one group per role, its people indented under it, ticks in front */
+.who-g { padding: var(--sp-1) 0; border-top: 1px solid var(--line); }
+.who-r { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: var(--sp-2) 0; cursor: pointer; font: var(--fs-text)/var(--lh-snug) var(--sans); }
+.who-r input { width: 20px; height: 20px; margin: 0; accent-color: var(--fg); }
+.who-r b { display: flex; align-items: center; gap: var(--sp-2); font-weight: var(--fw-medium); }
+.who-r small { display: block; margin-top: var(--sp-0); font: var(--fs-small)/var(--lh-text) var(--sans); color: var(--mut); }
+.who-r small.warn { color: var(--acc); }
+.who-r small a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.who-r:not(.sub) { align-items: start; }
+.who-r.sub { margin-left: var(--sp-8); padding: var(--sp-1) 0; }
+.who-r.fixed { cursor: default; } .who-r.sub.fixed { color: var(--body); }
+/* what the role gives: one sentence on a recessed panel; an accent edge when the role gets everything */
+.via { max-width: 62ch; padding: var(--sp-3) var(--sp-4); background: var(--sunk); border-radius: var(--r); }
+.via b { font-weight: var(--fw-medium); }
+.acc .via small { display: block; margin-top: var(--sp-0); font: var(--fs-small)/var(--lh-text) var(--sans); color: var(--mut); }
+.via a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.via.all { box-shadow: inset 3px 0 0 var(--acc); }
+.acc-note { margin: var(--sp-3) 0 0; font-size: var(--fs-small); max-width: 62ch; }
+.person-role { display: flex; align-items: center; gap: var(--sp-3); }
+.person-role .dd { width: 13em; max-width: 100%; }
+.acc-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 0 var(--sp-4); border-top: 1px solid var(--line); }
+.acc-r { display: grid; grid-template-columns: 20px 40px minmax(0, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-1); border-bottom: 1px solid var(--line); cursor: pointer; }
 .acc-r:hover { background: var(--hover); }
 .acc-r img { width: 40px; height: 40px; object-fit: cover; border-radius: var(--r); opacity: .55; transition: opacity var(--dur-fast); }
 .acc-r.on img { opacity: 1; }
@@ -1322,25 +1346,18 @@ b.fog { filter: blur(5px); user-select: none; opacity: .75; }
 .acc-t b { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mut); }
 .acc-r.on .acc-t b { color: var(--fg); }
 .acc-t small { font: var(--fs-cap) var(--mono); color: var(--mut); }
-.acc-r .tag { margin: 0; }
-.acc-r input { width: 18px; height: 18px; margin: 0; accent-color: var(--fg); justify-self: end; }
+.acc-r input { width: 20px; height: 20px; margin: 0; accent-color: var(--fg); }
 .acc-own { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.acc-pub { margin-top: var(--sp-4); }
-.acc-pub summary { cursor: pointer; font-size: var(--fs-small); color: var(--mut); padding: var(--sp-2) 0; font: var(--fs-small)/var(--lh-text) var(--sans); letter-spacing: 0; }
-.acc-pub > p { font-size: var(--fs-small); margin: var(--sp-1) 0 var(--sp-2); }
 .acc-own .btn { white-space: nowrap; gap: var(--sp-2); } .acc-own .n { font: var(--fs-cap) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }
 
 
 /* menus: tab bars and pick lists share one rhythm */
 .tabs a, .pill a { line-height: var(--lh-snug); }
 .person-edit .acc, .acc { flex: 1 1 100%; width: 100%; }
-.acc-h small { font: var(--fs-cap) var(--mono); }
 /* small dropdowns keep room for the chevron */
 
 .edit .row > .tt > i.note { grid-column: 3 / -1; }
 label.f .who-hint span, .who-hint span { display: inline; margin: 0; font: var(--fs-meta)/var(--lh-text) var(--sans); letter-spacing: 0; text-transform: none; color: var(--mut); }
-.acc-miss { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); margin: var(--sp-2) 0 var(--sp-1); padding: var(--sp-2) var(--sp-3);
-  border: 1px dotted var(--ex-line); border-radius: var(--r-m); font-size: var(--fs-small); }
 #modal .acc-l { grid-template-columns: 1fr; }
 
 /* player: keep playing and shuffle */
