@@ -270,7 +270,7 @@ const MIGRATIONS = [
         WHERE user_id IS NULL AND EXISTS (SELECT 1 FROM users u WHERE LOWER(TRIM(u.name)) = LOWER(TRIM(shares.label)) AND u.role != 'superfan')`).run();
       await env.DB.prepare("INSERT OR REPLACE INTO settings(k, v) VALUES('mig_linkpeople', ?)").bind(String(r.meta?.changes ?? '')).run();
     }
-    if (!(await env.DB.prepare('SELECT COUNT(*) AS n FROM roles').first()).n)   // the old fixed roles, with the rights every member had
+    if (!(await env.DB.prepare('SELECT COUNT(*) AS n FROM roles').first()).n)   // a site with no roles yet gets the starting set, with the rights every member had
       await env.DB.batch(TEAM_ROLES.map(r => env.DB.prepare('INSERT OR IGNORE INTO roles(name, rights, created) VALUES(?,?,?)').bind(r, JSON.stringify(RIGHT_DEFAULT), now())));
   },
   /* 2: keep the name and tagline a site already shows (from ARTIST / TAGLINE), so they no longer depend on the vars */
@@ -1967,11 +1967,11 @@ async function apiLogout(c) {
   return json({ ok: true }, 200, { 'set-cookie': sessCookie(c, '') });
 }
 
-/* Team: people who get their own sign-in (an agent, a label, management). No passwords — they sign in with a
+/* Team: people who get their own sign-in (a collaborator, a label, press). No passwords — they sign in with a
    one-time link sent by email (or one you copy and send them), then stay signed in for 90 days on that device.
    A member sees only the releases you gave them; there they can make and revoke their own private links, see who
    listened to those, join the team chat and download. They can't edit anything else. Removing them signs them out. */
-const TEAM_ROLES = ['agent', 'label', 'management', 'press', 'other'];   // the starting set; edit them in Admin → Team → Roles
+const TEAM_ROLES = ['collaborator', 'label', 'press'];   // what a new site starts with: people you make music with, the business side, the media. Sites from before keep theirs; more are added in Admin → Team → Roles
 const RIGHTS = ['listen', 'download', 'share', 'stats', 'chat', 'vote', 'stems', 'playlists'];
 const RIGHT_DEFAULT = { listen: 1, download: 1, share: 1, stats: 1, chat: 1, vote: 1, stems: 0, playlists: 0 };
 const roleNames = async c => (await c.all('SELECT name FROM roles ORDER BY created, name')).map(r => r.name);
@@ -2003,7 +2003,8 @@ async function admTeamAdd(c) {
   if (!name) throw new Err(400, 'Add their name.');
   if (await c.first('SELECT 1 AS ok FROM users WHERE email=?', email)) throw new Err(400, 'They are already on the team.');
   const id = rid(8), n = (await c.first('SELECT COUNT(*) AS n FROM users')).n;
-  const role = (await roleNames(c)).includes(b.role) ? b.role : 'other';
+  const names = await roleNames(c), role = names.includes(b.role) ? b.role : names.includes('other') ? 'other' : null;   // 'other': the catch-all of sites from before
+  if (!role) throw new Err(400, 'Choose a role for them.');
   const rels = relsOf(await c.first('SELECT releases FROM roles WHERE name=?', role));
   await c.batch([c.st('INSERT INTO users(id, email, name, role, color, created) VALUES(?,?,?,?,?,?)', id, email, name, role, PALETTE[(n + 3) % PALETTE.length], now()),
     ...rels.map(pid => c.st('INSERT OR IGNORE INTO user_access(user_id, playlist_id) SELECT ?, id FROM playlists WHERE id=?', id, pid))]);
