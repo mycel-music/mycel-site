@@ -282,7 +282,7 @@ try {
     const gotBy = () => new Set(parts().filter(e => e.status === 200).map(e => `${e.key} ${e.n}`));
     proxy.seen.length = 0;
     let n = 0;
-    proxy.rules = [e => (e.path.endsWith('/part') && ++n > 3 ? 'drop' : null)];
+    proxy.rules = [e => (e.path === '/api/site' || (e.path.endsWith('/part') && ++n > 3) ? 'drop' : null)];   // the site does not answer a small question either: the connection is lost
     const [cutOff] = await upload([big], { known: 'new', names: ['resume.wav'] }, { waits: [0.1, 0.1] });
     const first = gotBy();
     check(cutOff.state === 'failed' && cutOff.error.code === 'connection' && cutOff.log.includes('retry') && first.size === 3, 'lost connection: tries again, then stops with a clear message', `${cutOff.state}, ${cutOff.error?.message}, ${first.size} parts sent`);
@@ -302,7 +302,8 @@ try {
     const [muted] = await upload([big], { known: 'new', names: ['muted.wav'] }, { waits: [0.1, 0.1] });
     check(muted.state === 'done' && n > 2, 'a lost answer to "complete" does no harm', `${muted.state} ${muted.error?.message || ''}`);
     n = 0; proxy.seen.length = 0; proxy.rules = [e => (e.path.endsWith('/part') && ++n > 3 ? 'drop' : null)];
-    await upload([big], { known: 'new', names: ['expired.wav'] }, { waits: [0.1] });
+    const [heldBack] = await upload([big], { known: 'new', names: ['expired.wav'] }, { waits: [0.1] });
+    check(heldBack.state === 'failed' && heldBack.error.code === 'held' && /did not get through/.test(heldBack.error.message), 'parts that do not arrive while the site answers: stops as held back, not as a lost connection', `${heldBack.state}, ${heldBack.error?.code}, ${heldBack.error?.message}`);
     const open = [...new Map(parts().filter(e => e.status === 200).map(e => [e.uploadId, e])).values()];
     proxy.rules = [];
     for (const e of open) await site.api('POST', `/api/admin/upload/mpu/abort?key=${encodeURIComponent(e.key)}&uploadId=${encodeURIComponent(e.uploadId)}`, {});

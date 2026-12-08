@@ -226,7 +226,7 @@ export class Job {
   }
   renew() { this.finished = new Promise(ok => { this.end = ok; }); }
   /* on({ type, … }): state, details (tags and cover are read), format, progress { read, sent, made, copy, peaks, of },
-     retry { seconds, lost }, note ('no-resume': can't continue after a reload) */
+     retry { seconds, lost, held }, through (a request got through after failed tries), note ('no-resume': can't continue after a reload) */
   tell(type, more = {}) { try { this.on?.({ type, job: this, ...more }); } catch (e) { console.error(e); } }
   set(state) {
     if (this.state === 'cancelled') return;
@@ -276,6 +276,7 @@ export class Job {
         else if (data.format) this.tell('format', { format: this.format = data.format });
         else if (data.progress) this.tell('progress', data.progress);
         else if (data.retry) this.tell('retry', data.retry);
+        else if (data.through) this.tell('through');
         else if (data.note) this.tell('note', { note: data.note });
       };
       w.postMessage({ job: { file, key: this.key, target, newId: token(6), original: !!opts.original, noFlac: this.queue.noFlac, meta: this.meta,

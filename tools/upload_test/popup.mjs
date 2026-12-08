@@ -38,6 +38,7 @@ const ownPic = join(dir, 'own cover.png'); ff('-f', 'lavfi', '-i', 'testsrc2=s=7
 const loose = ['idea.wav', 'sketch b.wav', 'take.wav'].map((n, i) => tone(join(dir, n), 3 + i, 44100, 'pcm_s16le'));
 const six = wav(join(dir, 'six channels.wav'), 16, 48000, 6, Array(6000).fill(1));
 const bigFor = Object.fromEntries(engines.map((e, i) => [e, tone(join(dir, `big ${e}.wav`), 150 + i, 48000, 'pcm_s24le')]));   // needs several parts; one per browser, because the site knows a file it has seen
+const heldFor = Object.fromEntries(engines.map((e, i) => [e, tone(join(dir, `held ${e}.wav`), 180 + i, 48000, 'pcm_s24le')]));   // its own file: the held-back test needs one the site does not know
 
 const stopFor = Object.fromEntries(engines.map((e, i) => [e, [0, 1, 2, 3, 4].map(j => tone(join(dir, `stop ${e} ${j}.wav`), 160 + i * 5 + j, 48000, 'pcm_s24le'))]));   // files that get stuck, for Stop the upload
 const site = await startSite(dir);
@@ -302,6 +303,37 @@ try {
       check((await release(st.slug)).visibility === 'public', 'once the missing file is taken out, it becomes public');
       await closeUp();
 
+      console.log(`\n${engine}: files held back on the way (the site answers, but a part does not arrive)`);
+      site.proxy.rules.length = 0;
+      let hold = true, deaf = false;   // 408: the site waited for the part in vain, as behind an ad blocker that slows large requests
+      site.proxy.rules.push(e => { if (e.path.endsWith('/mpu/part') && e.n === 2 && hold) return { status: 408 }; if (deaf && e.path === '/api/site') return 'drop'; });
+      await page.getByRole('button', { name: 'Add music' }).first().click();
+      await pane('.up-opt').filter({ hasText: 'A release' }).click();
+      await choose(page, () => page.locator('.up-pick').click(), [heldFor[engine]]);
+      await page.waitForFunction(() => document.querySelector('.up-row[data-state="err"]'), null, { timeout: 90000 });
+      const early = await page.evaluate(() => ({ note: !document.querySelector('.up-held').hidden, text: document.querySelector('.up-row .up-err').textContent }));
+      check(!early.note && /The site did not answer\. Trying again in \d+ s/.test(early.text), 'the first failed tries say what they said before, without the note', JSON.stringify(early));
+      await page.waitForFunction(() => !document.querySelector('.up-held').hidden, null, { timeout: 60000 });
+      await page.waitForFunction(() => /held up/.test(document.querySelector('.up-line').textContent), null, { timeout: 15000 }).catch(() => {});
+      const heldNow = await page.evaluate(() => { const r = document.querySelector('.up-row'), e = r.querySelector('.up-err'), acc = getComputedStyle(document.documentElement).getPropertyValue('--acc').trim();
+        const probe = document.createElement('i'); probe.style.color = acc; document.body.append(probe); const red = getComputedStyle(probe).color; probe.remove();
+        return { note: document.querySelector('.up-held').innerText, attr: r.hasAttribute('data-held'), word: r.querySelector('.up-word').textContent, text: e.textContent, line: document.querySelector('.up-line').textContent,
+          red: [getComputedStyle(e).color, getComputedStyle(r.querySelector('.up-word')).color].includes(red), art: !!document.querySelector('.up-held svg circle') }; });
+      check(/holding your files back/.test(heldNow.note) && /Your site answers/.test(heldNow.note) && /Nothing is lost/.test(heldNow.note) && heldNow.art, 'after the third failed try in a row, with the site answering, one note says the files are held back', heldNow.note.replace(/\n/g, ' | '));
+      check(heldNow.attr && heldNow.word === 'Trying again' && /^Not getting through\. Trying again in \d+ s$/.test(heldNow.text) && !heldNow.red, 'the row says so calmly, not in red', JSON.stringify(heldNow));
+      check(/held up, trying again/.test(heldNow.line), 'the header says held up, not offline', heldNow.line);
+      await shot(page, `${engine}-12b-held`); await scan(page, 'held');
+      let blink = 0; for (let i = 0; i < 24; i++) { await page.waitForTimeout(500); if (await page.evaluate(() => document.querySelector('.up-held').hidden)) blink++; }   // 12 s: over the wait and the next try
+      check(!blink, 'the note stays between two tries', `hidden in ${blink} of 24 looks`);
+      deaf = true;   // now the site does not answer the small question either: the connection really is the trouble, and the note goes
+      await page.waitForFunction(() => document.querySelector('.up-held').hidden && document.querySelector('.up-row[data-state="err"]:not([data-held])'), null, { timeout: 60000 });
+      const gone = await page.evaluate(() => ({ attr: document.querySelector('.up-row').hasAttribute('data-held'), text: document.querySelector('.up-row .up-err').textContent, line: document.querySelector('.up-line').textContent }));
+      check(!gone.attr && /The site did not answer\. Trying again in \d+ s/.test(gone.text) && !/held up/.test(gone.line), 'when the site does not answer either, the note goes and the row says what it said before', JSON.stringify(gone));
+      hold = false; deaf = false;
+      await done(page); st = await up(page);
+      check(st.files.join() === 'done' && await page.evaluate(() => document.querySelector('.up-held')?.hidden !== false), 'once the part gets through, the file arrives and no note is left', st.files.join());
+      await closeUp();
+
       console.log(`\n${engine}: Stop the upload`);
       site.proxy.rules.length = 0;
       site.proxy.rules.push(e => { if (e.path.endsWith('/mpu/part') && e.n >= 2) return { status: 503 }; });   // the large file never gets past its first part
@@ -310,7 +342,8 @@ try {
         await page.getByRole('button', { name: 'Add music' }).first().click();
         await pane('.up-opt').filter({ hasText: 'A release' }).click();
         await choose(page, () => page.locator('.up-pick').click(), files);
-        await page.waitForFunction(n => UP.files.length === n && UP.files.filter(f => f.state === 'done').length === n - 1 && UP.files.some(f => f.retry > Date.now()), files.length, { timeout: 120000 });
+        await page.waitForFunction(n => UP.files.length === n && UP.files.filter(f => f.state === 'done').length === n - 1 && UP.files.some(f => f.retry > Date.now()), files.length, { timeout: 120000 })
+          .catch(async e => { console.log('  begin() timed out:', JSON.stringify(await page.evaluate(() => UP.files.map(f => [f.name, f.state, f.error, f.retry > Date.now()])))); throw e; });
       };
       /* keep what has arrived */
       let n0 = await lib();
