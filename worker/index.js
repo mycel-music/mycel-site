@@ -2213,6 +2213,7 @@ async function admAll(c) {
     notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
     // Set-up → Address: where the site is open now, and whether its main address is fixed in the config (SITE_URL)
     address: { here: c.url.origin, main: canonBase(c), fixed: !!c.env.SITE_URL, own: ownAddress(c.url.hostname) },
+    hello: { at: +s.hello_at || 0, to: s.hello_to || '', from: helloAddress(c) },   // "I'm here" (sayHello()): what the Mycel network was last told, and whether this address says it
   });
 }
 
@@ -3150,12 +3151,42 @@ async function robots(c) {
   return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
 }
 /* "I am a Mycel site": the one answer any other page may read (it allows every origin). Mycel's setup guide asks it from
-   the artist's own browser, to see that the new address answers, so the address never passes through Mycel. It says only
-   what every visitor can already read: that this is a Mycel site, its name, and the version of Mycel it runs (which
-   /api/site gives too). No cookies are read, nothing is counted. */
+   the artist's own browser, to see that the new address answers, and the Mycel network reads it after this site has said
+   hello (sayHello() below). It says only what every visitor can already read: that this is a Mycel site, its name, and
+   the version of Mycel it runs (which /api/site gives too). No cookies are read, nothing is counted. */
 async function mycelHello(c) {
   const s = await c.settings();
   return json({ mycel: 1, name: s.artist || DEFAULTS.artist, version: VERSION.version }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' });
+}
+/* "I'm here": the site tells the Mycel network that it exists, so the network knows who is part of it. It sends one
+   thing, its own address. Mycel then reads the name and the version from /.well-known/mycel above, as anyone can, so
+   nobody can announce a site that is not theirs. Nothing about music, releases or listeners is sent, and Mycel shows
+   nothing of a site before it has looked at it once.
+   When: at most once a day, set off by an ordinary request and sent after that request is answered (a site has no
+   timer of its own). Sooner when the address has changed. A site nobody visits says nothing that day.
+   From where: only the address the site counts as its own. That is its main address when it has one, else its
+   …workers.dev address. Never a computer, a test name, or the preview of a single version.
+   There is no setting for it in the admin; Admin → Set-up → Address says what was sent and when. MYCEL_HUB in the
+   config names another network (the tests use it). */
+const MYCEL_HUB = 'https://mycelmusic.com', HELLO_EVERY = 86400, HELLO_RETRY = 3600;
+let helloWait = 0;   // this copy of the Worker says nothing before this time: one hello at a time, and an hour's pause after one that failed
+function helloAddress(c) {
+  const host = c.url.hostname, main = c.env.SITE_URL || c._settings?.site_url;
+  if (main) return host === new URL(main).hostname ? main.replace(/\/$/, '') : '';
+  return /^(?![0-9a-f]{8}-)[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(host) ? 'https://' + host : '';
+}
+function sayHello(c) {
+  const s = c._settings || {}, address = helloAddress(c), t = now();
+  if (!address || t < helloWait) return;
+  if (s.hello_to === address && t - (+s.hello_at || 0) < HELLO_EVERY) return;
+  helloWait = t + HELLO_RETRY;
+  c.ex.waitUntil((async () => {
+    const r = await fetch((c.env.MYCEL_HUB || MYCEL_HUB).replace(/\/$/, '') + '/api/hello', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address }), signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('the Mycel network answered ' + r.status);
+    await c.batch(['hello_at', 'hello_to'].map((k, i) => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, i ? address : String(Math.floor(t)))));
+    helloWait = 0;
+  })().catch(e => console.error('hello', e && e.message || e)));
 }
 async function sitemap(c) {
   const base = canonBase(c);
@@ -3357,6 +3388,7 @@ export default {
         s.site_url = 'https://' + c.url.host;
         await c.run("INSERT INTO settings(k, v) VALUES('site_url', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE settings.v=''", s.site_url);
       }
+      sayHello(c);
       for (const [m, d] of Object.entries(MODULES)) if (s['mod_' + m] === 'off' && d.paths.test(path)) throw new Err(404, `${d.label} is switched off on this site.`);
       if (BRAND_FILES.test(path)) return await brandFile(c, path);
       for (const [m, rx, fn, admin] of ROUTES) {

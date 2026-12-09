@@ -181,7 +181,13 @@ to test uploads. Before changing anything about access, run
 - **WAV/AIFF are made in the visitor's browser.** They are written piece by piece into the browser's own storage, so the
   phone needs free space for the file. In a private window on a phone, files above 600 MB are refused; FLAC and MP3 always work.
 - **Every site says that it is a Mycel site.** `/.well-known/mycel` answers any page that asks with the site's name
-  and nothing else. Mycel's setup guide uses it to see that a new site is up; it holds nothing a visitor does not see.
+  and the version of Mycel it runs, nothing else. Mycel's setup guide uses it to see that a new site is up; it holds
+  nothing a visitor does not see.
+- **Every site says hello to the Mycel network.** At most once a day, on a visit, a site sends its own address to
+  mycelmusic.com; the network then reads the name and the version from the answer above. Nothing about music,
+  releases or listeners is sent, and the network shows nothing of a site before it has looked at it once. The admin
+  has no switch for it; Admin → Set-up → Address shows what was sent and when. A site on a computer, a test name or
+  the preview of one version says nothing.
 - **The promo check trusts the typed email.** Anyone who knows a pool member's address can use it.
 - **Donations are an honour system.** The site doesn't check that a payment arrived.
 - **The legal page is written for Germany** (Impressum, § 19 UStG note). Other countries need their own text for now.

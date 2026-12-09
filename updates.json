@@ -5,6 +5,7 @@
       "version": "2026-12-09.1",
       "date": "2026-12-09",
       "lines": [
+        "Your site now says hello to the Mycel network: at most once a day it sends its address, and Mycel reads your artist name and your version of Mycel from your site, as any visitor can. That is how Mycel knows who is part of the network. Nothing about your music, your releases or your listeners is sent, and Mycel shows nothing of your site before it has looked at it once. There is no switch for this. Set-up → Address shows what was sent and when, and your privacy page has a new line about it.",
         "Set-up → Storage now says that Cloudflare raises its storage price: from $0.015 to $0.0185 per GB a month, from 1 Jan 2027 for accounts opened from that day and from 15 Mar 2027 for every account. The first 10 GB stay free."
       ]
     },

@@ -74,7 +74,10 @@ in every change.
   or starts anywhere with `C.sow(x, y, angle)`.
 - **`/.well-known/mycel` is the one answer other websites may read** (`mycelHello()` in the worker): `{mycel: 1, name, version}`
   with `Access-Control-Allow-Origin: *`. Mycel's setup guide asks it from the artist's own browser to see that a new
-  site is up. It never carries more than every visitor sees, and nothing else on a site sends that header
+  site is up, and the Mycel network reads it after a site has said hello: `sayHello()` sends the site's own address,
+  and only that, to `MYCEL_HUB`, at most once a day, after an ordinary request is answered (test:
+  `node tools/upload_test/hello.mjs`). What a site sends there is named on its privacy page and in Admin → Set-up →
+  Address: change those texts in the same commit as the code. It never carries more than every visitor sees, and nothing else on a site sends that header
   (`tools/upload_test/firstrun.mjs` checks both).
 - `h()` drops `false`, `null` and `undefined` children; **`replaceChildren` and `append` do not** and print `false`,
   `null` or `0` as text. Filter the list first (`.filter(Boolean)`) or build it with `h()`.
