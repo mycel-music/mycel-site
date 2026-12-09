@@ -2,6 +2,13 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-09.1",
+      "date": "2026-12-09",
+      "lines": [
+        "Set-up → Storage now says that Cloudflare raises its storage price: from $0.015 to $0.0185 per GB a month, from 1 Jan 2027 for accounts opened from that day and from 15 Mar 2027 for every account. The first 10 GB stay free."
+      ]
+    },
+    {
       "version": "2026-12-08.1",
       "date": "2026-12-09",
       "lines": [

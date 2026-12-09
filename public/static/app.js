@@ -3243,6 +3243,11 @@ const subSection = (title, ...kids) => h('div.sec-add', h('h3', title), h('div.m
    1,000,000,000 bytes (Cloudflare's price page does not say which GB it means; if it means 2^30 bytes, we show a little too much, not too little).
    Cloudflare bills the month's average, rounded up to a whole GB, so the real bill can be a cent or two higher.
    Checked on developers.cloudflare.com/r2/pricing on 29 Nov and again, unchanged, on 1 Dec 2026. */
+/* Cloudflare's notice of December 2026: storage goes from $0.015 to $0.0185 per GB a month, for accounts opened from
+   1 Jan 2027 at once and for older ones from 15 Mar 2027. When the second date has passed: put the new price into
+   R2_USD_PER_GB, a new date into R2_CHECKED, and set R2_NEXT_USD_PER_GB to 0 (no change announced). */
+const R2_NEXT_USD_PER_GB = 0.0185, R2_NEXT_NEW = '1 Jan 2027', R2_NEXT_ALL = '15 Mar 2027';
+const r2Next = () => R2_NEXT_USD_PER_GB ? ` Cloudflare has announced $${R2_NEXT_USD_PER_GB} per GB: from ${R2_NEXT_NEW} for accounts opened from that day, from ${R2_NEXT_ALL} for every account.` : '';
 const R2_FREE_GB = 10, R2_USD_PER_GB = 0.015, R2_CHECKED = '1 Dec 2026', R2_ASK_AGAIN = 1000;   // asked again after $1 a month more (tenths of a cent; decided 2 Dec 2026)
 const r2GB = b => b >= 1e8 ? (Math.round(b / 1e8) / 10).toFixed(1) + ' GB' : b < 1e6 ? 'less than 1 MB' : Math.round(b / 1e6) + ' MB';
 /* the monthly cost in tenths of a cent, as Cloudflare bills it: the total rounded up to a whole GB, minus the free GB
@@ -3303,7 +3308,7 @@ function storageSection(d) {   // Admin → Set-up → Storage
   const keepCard = (v, title, text) => upCard('st-keep', v, S.site.settings.keep_originals === 'on' ? 'on' : 'off', title, text, null, x =>
     saveKeep(x).then(() => toast('Saved'), e => { toast(`Not saved: ${e.message}`); route(); }));
   const kept = d.tracks.filter(t => t.orig_size > 0);
-  return section('Storage', { about: `The FLAC and MP3 of every track, and the originals you kept. Cloudflare stores ${R2_FREE_GB} GB for free, then it costs about $${R2_USD_PER_GB} per GB a month (checked ${R2_CHECKED}).` },
+  return section('Storage', { about: `The FLAC and MP3 of every track, and the originals you kept. Cloudflare stores ${R2_FREE_GB} GB for free, then it costs about $${R2_USD_PER_GB} per GB a month (checked ${R2_CHECKED}).${r2Next()}` },
     h('div.measure-m', meter),
     subSection('What an upload keeps', h('div.up-opts', { role: 'radiogroup', 'aria-label': 'What an upload keeps' },
         keepCard('off', 'Compact', 'FLAC + MP3 320. FLAC is lossless: nothing you can hear or measure is lost. WAV and AIFF downloads are made in the listener’s browser from it.'),
