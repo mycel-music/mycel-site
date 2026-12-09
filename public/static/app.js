@@ -1568,7 +1568,8 @@ async function viewPlaylist(slug) {
   if (!S.site.admin) S.edit = false;
   document.title = `${p.title} – ${p.artist || S.site.settings.artist}`;
   const ctx = ctxOf(p), edit = S.edit, admin = S.site.admin;
-  const save = async (body, key) => { const r = await api('admin/playlist/' + p.id, body); if (r.slug !== p.slug) { const ks = store.get('keys', {}); ks[r.slug] = ks[p.slug]; store.set('keys', ks); go('/p/' + r.slug, true); } };
+  const save = async (body, key) => { const r = await api('admin/playlist/' + p.id, body); if (r.slug !== p.slug) { const ks = store.get('keys', {}); ks[r.slug] = ks[p.slug]; store.set('keys', ks); go('/p/' + r.slug, true); }
+    else if ('kind' in body) { await loadSite(); route(); } };   // another type: the editor's words and parts follow (a mix has its tracklist under the file)
   const reload = async () => {
     if (S.pl !== p && S.pl?.id !== p.id) return;
     const np = await fetchPl(p.slug); p.tracks = np.tracks; p.count = np.count; p.duration = np.duration; drawTracks();
@@ -1679,7 +1680,12 @@ async function viewPlaylist(slug) {
       h('div.actions.ed-acts', h('button.btn.sm', { title: 'A private copy with the same tracks, cover and texts. The tracks themselves are shared, not copied.', onclick: async () => {
           try { const r = await api('admin/playlist/' + p.id + '/duplicate', {}); await loadSite(); toast('Copy made — it is private'); go('/p/' + r.slug); } catch (e) { toast(e.message); } } }, `Duplicate ${word}`),
         h('button.btn.sm.danger', { onclick: () => delPlaylist(p) }, `Delete ${word}…`)));
-    var extra = [h('div.actions.mt-4', h('button.btn.solid', { type: 'button', onclick: () => upInto(p.slug) }, I('plus'), 'Add music'), h('button.btn', { onclick: addTracks }, I('plus'), 'Add from library…')),
+    /* a mix or live set: its tracklist is the first thing under the file, open, not a folded row further down */
+    const mixTl = p.kind === 'mix' && h('div.panel.ed-box', { 'data-ed': 'mixtl' }, h('h4', 'Tracklist and chapters'),
+      fld('One track per line', p, 'tracklist', save, { area: true, rows: 6, ph: '00:00 Artist – Title\n06:40 Artist – Title [Label]' }),
+      h('p.msg', 'Start a line with its time, like 06:40, and it becomes a chapter your listeners can jump to.'),
+      p.tracks.length !== 1 && h('p.msg', p.tracks.length ? 'Chapters show when a mix is one file. This one has more, so the lines show as a plain tracklist.' : 'Chapters show once the mix’s file is here. Until then the lines show as a plain tracklist.'));
+    var extra = [mixTl, h('div.actions.mt-4', h('button.btn.solid', { type: 'button', onclick: () => upInto(p.slug) }, I('plus'), 'Add music'), h('button.btn', { onclick: addTracks }, I('plus'), 'Add from library…')),
       h('p.msg', `Add music uploads files from this device straight into this ${word}, after its tracks. Add from library takes tracks that are already on your site.`), syncHint(),
       h('div.panel.ed-box', h('h4', 'Notes and links'),
         fld('Notes', p, 'notes', save, { area: true }),
@@ -1687,7 +1693,7 @@ async function viewPlaylist(slug) {
         fld('Links — one per line: Spotify, Apple Music, Bandcamp, articles…', p, 'links', save, { area: true, get: linksText, set: parseLinks, ph: 'https://name.bandcamp.com/album/…\nReview | https://…' })),
       teamPanel(p), sharePanel(p),
       teaser,
-      fold('Tracklist', !!p.tracklist, 'for mixes and sets', fld('One track per line; a time at the start becomes a chapter', p, 'tracklist', save, { area: true, rows: 6, ph: 'Artist – Title [Label]' })),
+      p.kind !== 'mix' && fold('Tracklist', !!p.tracklist, 'for mixes and sets', fld('One track per line; a time at the start becomes a chapter', p, 'tracklist', save, { area: true, rows: 6, ph: 'Artist – Title [Label]' })),
       fold('More', false, 'page address, stems',
         fld('Page address  /p/…', p, 'slug', save),
         fld('Stems — a shared folder link (Dropbox, Drive…); only links with “stems” and roles with “Stems” see it', p, 'stems', save, { ph: 'https://www.dropbox.com/scl/fo/…' }))];
