@@ -1500,6 +1500,10 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .dd-o.on, .sr-o:hover, .sr-o:focus-visible { background: var(--sunk); }
 .dd-o[aria-selected="true"]::after { content: ""; flex: none; width: 9px; height: 5px; margin: 0 var(--sp-1) var(--sp-1) auto; border: solid var(--acc); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
 .dd-o img, .sr-o img, .cho-i img, .dd-ph { width: 34px; height: 34px; flex: none; }
+.dd-art { border-radius: var(--r-xs); background: var(--sunk); color: var(--mut); }   /* a drawing in a cover's place, for a choice that is no release */
+.dd-art svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.dd-art .b { opacity: .5; }
+.dd-art .f { fill: var(--sunk); }
 .dd-o img, .sr-o img, .cho-i img { object-fit: cover; border-radius: var(--r-xs); background: var(--sunk); }   /* .dd-ph, for rows without a picture, only keeps the texts in line */
 .dd-t { display: grid; min-width: 0; }
 .dd-t b { font-weight: var(--fw-medium); font-size: var(--fs-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

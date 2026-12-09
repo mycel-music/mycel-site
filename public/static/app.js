@@ -161,12 +161,17 @@ function art(seed) {
   const orb = `<circle cx="${Math.floor(70 + r() * 260)}" cy="${Math.floor(60 + r() * 90)}" r="${Math.floor(14 + r() * 34)}" fill="${day ? '#252926' : '#dedbd1'}"/>`;
   return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><rect width="400" height="400" fill="${day ? '#dcdbd2' : '#171816'}"/>${orb}${s}</svg>`);
 }
+/* a playlist row is a release, a mix or live set the artist uploaded (kind 'mix': one long file with a tracklist, listed
+   under Mixes on the home page), or a playlist. A mix counts as a release wherever a track looks for its home. */
+const isRel = p => p.kind === 'release' || p.kind === 'mix';
+const KIND_AT = { playlist: 0, mix: 1, release: 2 };   // the order of the groups where tracks are put somewhere
+const KIND_WORD = p => p.kind === 'playlist' ? 'playlist' : p.kind === 'mix' ? 'mix' : 'release';
 const coverOf = (p, small) => cover(p.cover, small) || art(p.title || p.id);
 /* A track's small picture: its own cover, else the cover of a release it is on, else of a playlist; with no cover
    anywhere, the drawn one. Needs t.appears. */
 function trackCover(t) {
   const on = (t.appears || []).map(a => S.site.playlists.find(p => p.slug === a.slug)).filter(Boolean);
-  const home = on.find(p => p.cover && p.kind === 'release') || on.find(p => p.cover) || on[0];
+  const home = on.find(p => p.cover && isRel(p)) || on.find(p => p.cover) || on[0];
   return cover(t.cover, true) || coverOf(home || t, true);
 }
 
@@ -193,6 +198,7 @@ const ICON = {
   prev: '<path d="M18.75 5.5v13L9.35 12zM5.25 5.5h2.2v13h-2.2z" fill="currentColor"/>',
   next: '<path d="M5.25 5.5v13L14.65 12zM16.55 5.5h2.2v13h-2.2z" fill="currentColor"/>',
   out: '<path d="M7.5 16.5 16.5 7.5M9.5 7.5h7v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',
+  into: '<path d="M5.5 12h13M13 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',   // to a page of this site (out: to another site)
   down: '<path d="M12 4.5v11M7 11l5 5 5-5M5.5 19.5h13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',
   more: '<circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/>',
   edit: '<path d="M5 19h3.5L18.5 9 15 5.5l-10 10z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
@@ -406,7 +412,7 @@ const rCtx = p => ({ title: p.title, artist: p.artist, cover: p.cover, id: p.id,
 const rTracks = p => p.tracks.map(t => ({ ...t, status: 'ready', formats: ['mp3'], _ctx: rCtx(p) }));
 async function shuffled(skip = []) {
   const seen = new Set(skip), all = [];
-  for (const p of await radio()) for (const t of rTracks(p)) if (!seen.has(t.id)) { seen.add(t.id); all.push(t); }
+  for (const p of await radio()) if (p.kind !== 'mix' || PM.mixes) for (const t of rTracks(p)) if (!seen.has(t.id)) { seen.add(t.id); all.push(t); }
   if (PM.mixes) all.push(...mediaItems(S.site.media, 'listen').map(m => ({ ...m, _ctx: { title: 'Mixes & live', href: '/#mixes' } })));
   for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
   return all;
@@ -567,6 +573,7 @@ const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>';
 
 /* the home page's sections in the artist's order, without the hidden ones (Admin → Sections; sectionsOf() in look.js is the same rule) */
+const hasMixes = s => (s.media || []).some(m => m.kind === 'listen') || s.playlists.some(p => p.kind === 'mix');
 const SEC_KEYS = ['music', 'mixes', 'live', 'press', 'merch', 'bio'];
 const secOrder = st => { const first = String(st.look_order || '').split(',').filter(k => SEC_KEYS.includes(k)), hid = String(st.look_hidden || '').split(',');
   return [...new Set([...first, ...SEC_KEYS])].filter(k => !hid.includes(k)); };
@@ -574,7 +581,7 @@ const secOrder = st => { const first = String(st.look_order || '').split(',').fi
 const homeOrder = (st, parts, list) => { const o = secOrder(st), out = o.map(k => parts[k]); out.splice(o[o.length - 1] === 'bio' ? o.length - 1 : o.length, 0, list); return out; };
 function shell() {
   const s = S.site, st = s.settings, home = location.pathname === '/';
-  const items = [['music', 'Music', s.playlists.length], ['mixes', 'Mixes', (s.media || []).some(m => m.kind === 'listen')], ['live', 'Live', s.shows.length],
+  const items = [['music', 'Music', s.playlists.length], ['mixes', 'Mixes', hasMixes(s)], ['live', 'Live', s.shows.length],
     ['press', 'Press', (s.media || []).some(m => m.kind === 'press')], ['merch', 'Merch', s.merch.length],
     ['bio', 'Bio', st.bio || st.socials.length || st.contact]].filter(i => i[2]).map(i => [secOrder(st).indexOf(i[0]), i]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   const sw = h('div.theme', { role: 'group', 'aria-label': 'Colour theme' },
@@ -913,6 +920,23 @@ const mediaRow = (m, i, list) => h('div.row', { 'data-tid': m.id, onclick: e => 
   h('span.d', fmtDate(m.date)),
   h('span.ops', h('a.ic', { href: m.url, target: '_blank', rel: 'noopener', title: 'Open on ' + PROVIDER[m.provider] }, I('out'))));
 
+/* a mix or live set the artist uploaded: a row in the same list, played from this site. The row plays it (the player
+   knows its tracklist as chapters); its arrow opens the mix's own page. A locked or not yet playable one opens its page. */
+function mixRow(p) {
+  const fan = p.visibility === 'fan', url = '/p/' + p.slug;
+  const row = h('div.row', { onclick: async e => {
+    if (e.target.closest('a')) return;
+    const rp = !p.locked && (await radio().catch(() => [])).find(x => x.slug === p.slug), ts = rp ? rTracks(rp) : [];
+    ts.length ? playTrack(ts, ts[0], rCtx(rp)) : go(url);
+  } },
+    h('img.th', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
+    h('span.tt', h('b', p.title, p.visibility !== 'public' && h('span.tag' + (fan ? '.hot' : ''), fan ? 'Superfan' : p.visibility === 'teaser' ? p.soon || 'coming soon' : p.visibility), p.artist && p.artist !== ART() && h('span.tag', p.artist)),
+      h('i', [p.duration && !p.locked ? fmtTime(p.duration) : '', p.label].filter(Boolean).join(' · '))),
+    h('span.d', fmtDate(p.date)),
+    h('span.ops', h('a.ic', { href: url, title: 'Open this mix, with its tracklist' }, I('into'))));
+  radio().then(l => { const t = l.find(x => x.slug === p.slug)?.tracks[0]; if (t) { row.dataset.tid = t.id; syncRows(); } }).catch(() => {});
+  return row;
+}
 
 function card(p) {
   const soon = p.visibility === 'teaser', fan = p.visibility === 'fan';
@@ -974,18 +998,21 @@ async function viewHome() {
   await loadSite();
   const s = S.site, st = s.settings;
   document.title = st.artist;
-  const rel = s.playlists.filter(p => p.kind === 'release'), pls = s.playlists.filter(p => p.kind !== 'release');
+  const rel = s.playlists.filter(p => p.kind === 'release'), mx = s.playlists.filter(p => p.kind === 'mix'), pls = s.playlists.filter(p => !isRel(p));
   const listen = mediaItems(s.media, 'listen'), press = (s.media || []).filter(m => m.kind === 'press');
-  /* the highlighted release: a different one on each visit (never the one shown last time), kept for the whole visit so
+  /* the highlighted release. The artist's choice comes first (the setting home_pick, Admin → Sections): none at all, or
+     one release for every visitor, as long as it is public and can be played; else, and by itself: a different one on each visit (never the one shown last time), kept for the whole visit so
      going back to the home page doesn't reshuffle it under you. It draws from what this visitor can play: the public
      releases, plus what is unlocked for them — superfan playlists for superfans, releases shared with a team member,
      and private links opened in this browser (those are only known here, so they are checked when picked). */
   const playable = p => p.playable ?? p.count;
+  /* Mixes & live: the ones uploaded here and the ones linked from elsewhere, one list, the newest first */
+  const mixList = [...mx, ...listen].map((x, i) => [x, i]).sort((a, b) => (b[0].date || '0').localeCompare(a[0].date || '0') || a[1] - b[1]).map(x => x[0]);
   const unlocked = s.admin ? [] : [...s.playlists.filter(p => p.visibility === 'fan' && !p.locked), ...(s.shared || [])].filter(playable);
   const known = new Set([...s.playlists, ...(s.shared || [])].map(p => p.slug));
   const linked = s.admin ? [] : Object.keys(store.get('keys', {})).filter(sl => !known.has(sl)).map(sl => ({ id: 'k:' + sl, slug: sl, linked: true }));
   const pub = rel.filter(p => playable(p) && p.visibility === 'public' && p.cover);   // releases with a cover first, else anything public
-  const pool2 = [...(pub.length ? pub : [...rel, ...pls].filter(p => playable(p) && p.visibility === 'public')), ...unlocked, ...linked];
+  const pool2 = [...(pub.length ? pub : [...rel, ...mx, ...pls].filter(p => playable(p) && p.visibility === 'public')), ...unlocked, ...linked];
   const draw = () => {
     if (!pool2.some(p => p.id === S.featId)) {
       const last = store.get('lastFeat', ''), pick = pool2.filter(p => p.id !== last);
@@ -994,7 +1021,8 @@ async function viewHome() {
     }
     return pool2.find(p => p.id === S.featId);
   };
-  const feat = draw();
+  const chosen = st.home_pick && st.home_pick !== 'off' && s.playlists.find(p => p.id === st.home_pick && p.visibility === 'public' && playable(p));
+  const feat = st.home_pick === 'off' ? null : chosen || draw();
   const up = s.shows.filter(x => x.date >= s.today), past = s.shows.filter(x => x.date < s.today).reverse();
   const sec = (id, title, count, ...body) => folding(id, title, count, body);
   const app = $('#app');
@@ -1005,7 +1033,7 @@ async function viewHome() {
       h('h1', st.tagline || st.artist),
       h('p.intro', introText(st)),   // the bio has its own section below; the card beside (or below) the hero leads to /why
       up.length ? h('a.next', { href: up[0].url || '#live', target: up[0].url ? '_blank' : null, rel: 'noopener' }, h('span.mono', fmtDate(up[0].date)), `${up[0].city} — ${up[0].venue}`) : null,
-      [...rel, ...pls].some(p => p.count && !p.locked && !p.teaser) ? h('div.hero-play',
+      [...rel, ...mx, ...pls].some(p => p.count && !p.locked && !p.teaser) ? h('div.hero-play',
         h('button.btn.shuf-all' + (PM.shuf ? '.on' : ''), { type: 'button', onclick: shuffleAll }, I('shuffle'), 'Shuffle all'),
         h('label.inline.mono', { title: 'Mixes and live sets from SoundCloud, Mixcloud and YouTube join the shuffle. On a locked phone they may not start by themselves.' },
           h('input', { type: 'checkbox', checked: PM.mixes, onchange: e => { PM.mixes = e.target.checked; store.set('pmMixes', PM.mixes); syncModes(); } }), 'with mixes')) : null),
@@ -1015,7 +1043,7 @@ async function viewHome() {
       s.shared?.length ? sec('shared', 'Shared with you', s.shared.length, ex(h('div.grid.ex-grid', s.shared.map(card)), null, 'shared')) : null,
       rel.length ? sec('releases', 'Releases', rel.length, preview(h('div.grid', rel.map(card)), 4, 'releases')) : null,
       pls.length ? sec('playlists', 'Playlists', pls.length, preview(h('div.grid', pls.map(card)), 4, 'playlists')) : null),
-      mixes: listen.length ? sec('mixes', 'Mixes & live', listen.length, preview(h('div.tracks.media', listen.map((m, i) => mediaRow(m, i, listen))), 4, 'mixes & sets')) : null,
+      mixes: mixList.length ? sec('mixes', 'Mixes & live', mixList.length, preview(h('div.tracks.media', mixList.map((x, i) => x.kind === 'mix' ? mixRow(x) : mediaRow(x, i, listen))), 4, 'mixes & sets')) : null,
       live: s.shows.length ? sec('live', 'Live', 0,
       up.length ? up.map(x => showRow(x)) : h('p.empty', 'No dates announced.'),
       past.length ? h('details', h('summary.mono', 'Past dates'),
@@ -1033,7 +1061,7 @@ async function viewHome() {
   let p = null;
   for (let f = feat, tries = 0; f && !p && tries < 4; tries++) {   // a private link can have run out: then pick again
     p = await fetchPl(f.slug).catch(() => null);
-    if (!p || p.locked || p.teaser || !p.tracks?.some(t => t.status === 'ready')) { p = null; pool2.splice(pool2.indexOf(f), 1); S.featId = null; f = draw(); }
+    if (!p || p.locked || p.teaser || !p.tracks?.some(t => t.status === 'ready')) { p = null; if (pool2.includes(f)) pool2.splice(pool2.indexOf(f), 1); S.featId = null; f = draw(); }
   }
   if (p) {
     const ctx = ctxOf(p), only = p.visibility !== 'public';   // unlocked for this visitor: marked like elsewhere on the site
@@ -1077,7 +1105,7 @@ async function viewHome() {
       h('div.actions.f-act',
         first && (only ? x => ex(x, p, 'play') : x => x)(h('button.btn.solid', { onclick: () => playTrack(p.tracks, first, ctx) }, I('play'), 'Play')),
         p.shop && h('button.btn', { onclick: () => openBuy(p) }, p.shop.whole ? `Buy · ${eur(p.shop.whole.mp3)}` : 'Buy tracks'),
-        h('a.btn', { href: url }, 'Open release')),
+        h('a.btn', { href: url }, 'Open ' + KIND_WORD(p))),
       list && h('div.f-list', list, n > FEAT_N && h('a.f-more', { href: url }, `All ${n} tracks →`))))));
     syncRows();
   }
@@ -1262,7 +1290,7 @@ function viewWhy() {
 
 /* ------------------------------------------------------------ playlist page */
 
-const metaLine = p => [p.kind === 'release' ? 'Release' : 'Playlist', p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
+const metaLine = p => [p.kind === 'release' ? 'Release' : p.kind === 'mix' ? 'Mix' : 'Playlist', p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
 /* The private link for a release: the one in the address if that release's page is open, else the one remembered. The
    player also asks for releases that are not on the page; they must not take over the link in the address. */
 const onPage = slug => { try { return decodeURIComponent(location.pathname).replace(/\/$/, '') === '/p/' + slug; } catch { return false; } };
@@ -1621,7 +1649,7 @@ async function viewPlaylist(slug) {
     /* The editor follows the release page: cover and facts on the left, then who can see it in the same box as
        “Who sees this”; texts, the share links and the rarer fields on the right, under the tracks. What is only
        needed sometimes is folded: the teaser (open while it is a teaser), the tracklist (open once it has one), more. */
-    const word = p.kind === 'playlist' ? 'playlist' : 'release';
+    const word = KIND_WORD(p);
     const date = fld('Release date — sorts the list', p, 'date', save, { date: true, ph: DATE_PH });
     /* from the check before you offer (here, or from Shop): to the field that needs filling in */
     var edJump = it => {
@@ -1643,7 +1671,7 @@ async function viewPlaylist(slug) {
         h('button.btn.sm.solid', { onclick: () => { S.edit = false; route(); } }, 'Done'))),
       h('div.more.ed-facts',
         fld('Title', p, 'title', save),
-        h('div.two', fld('Type', p, 'kind', save, { opts: [['release', 'Release'], ['playlist', 'Playlist']] }), fld('Artist', p, 'artist', save)),
+        h('div.two', fld('Type', p, 'kind', save, { opts: [['release', 'Release'], ['mix', 'Mix or live set'], ['playlist', 'Playlist']] }), fld('Artist', p, 'artist', save)),
         h('div.two', fld('Label', p, 'label', save), fld('Cat. no.', p, 'catno', save)), date, date.note),
       h('div.access.ex-panel.ed-access', h('span.access-h', I('lock'), 'Who sees this'), vis,
         fld('Downloads', p, 'download', save, { opts: [['off', 'Off'], ['promo', 'Promo pool (feedback gate)'], ['free', 'Free for everyone']],
@@ -1886,7 +1914,7 @@ function sharePanel(p) {
   const shHint = h('div');
   whoField(shLabel, { onPick: pr => { shPick = pr; } }).then(hn => shHint.replaceChildren(hn));
   return h('div.panel', h('h4', owner ? 'Private share links' : 'Your private links'),
-    h('p', owner ? `For someone who is not on your team. A link opens this one ${p.kind === 'playlist' ? 'playlist' : 'release'} and nothing else, even while it is private; whoever has the link can listen. Give it an end date, and revoke it any time.`
+    h('p', owner ? `For someone who is not on your team. A link opens this one ${KIND_WORD(p)} and nothing else, even while it is private; whoever has the link can listen. Give it an end date, and revoke it any time.`
       : 'Make one link per club, promoter or podcast and copy it into your mail. You see when each was opened and what was played; “Revoke” switches a link off.'),
         shareList, h('div.inline.mt-3', shLabel, h('label.inline.mono', shDl, 'can download'), h('label.inline.mono', 'until', shExp),
           h('button.btn.sm', { onclick: async () => { await api('team/share', { playlist: p.id, label: shLabel.value, download: shDl.checked, color: shPick?.color, expires: endOfDay(shExp.value) }); shLabel.value = ''; shPick = null; shHint.firstChild?.replaceChildren(); exp90(); drawShares(); } }, 'Create link')), shHint);
@@ -2289,7 +2317,8 @@ function supForm(p, me, done) {
    it where there is more room. Never use a plain <select> or <datalist>: they open the browser's own list. */
 const plain = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const ddItem = x => Array.isArray(x) ? { value: String(x[0]), label: String(x[1]) } : typeof x === 'object' ? { ...x, value: String(x.value) } : { value: String(x), label: String(x) };
-const ddRow = (x, pic) => [pic && (x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : h('span.dd-ph')), h('span.dd-t', h('b', x.label), x.sub && h('small', x.sub))];
+/* img: a cover; art: instead of it, a small drawing for a choice that is no release */
+const ddRow = (x, pic) => [pic && (x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : x.art ? h('span.dd-ph.dd-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 34 34">${x.art}</svg>` }) : h('span.dd-ph')), h('span.dd-t', h('b', x.label), x.sub && h('small', x.sub))];
 const plOpt = (p, o) => ({ value: p.id, label: p.title, img: coverOf(p, true), ...o });   // a release or playlist as an option
 const ddMatch = text => { const w = plain(text).split(/\s+/).filter(Boolean); return x => w.every(y => plain(`${x.label} ${x.sub || ''}`).includes(y)); };
 const ddRows = (shown, row) => { let g; return shown.length ? shown.flatMap((x, i) => { const head = x.group && x.group !== g && h('div.dd-g', { role: 'presentation' }, x.group); g = x.group; return [head, row(x, i)].filter(Boolean); }) : [h('p.dd-none', 'Nothing matches.')]; };
@@ -2844,7 +2873,7 @@ function openTrack(t, p) {
     appears,
     h('div.actions', h('button.btn.solid', { onclick: done }, 'Done'),
       h('button.btn', { onclick: () => pickImage('/api/admin/cover/track/' + t.id, () => toast('Track artwork saved')) }, 'Track artwork'),
-      p.id && h('button.btn', { title: 'It stays in your library and on its other playlists', onclick: async () => { if (await removeTracks([t], p)) route(); } }, `Remove from this ${p.kind === 'release' ? 'release' : 'playlist'}…`),
+      p.id && h('button.btn', { title: 'It stays in your library and on its other playlists', onclick: async () => { if (await removeTracks([t], p)) route(); } }, `Remove from this ${KIND_WORD(p)}…`),
       h('button.btn.danger', { title: 'Its audio is deleted for good', onclick: () => delTrack(t, async () => { await loadSite(); route(); }) }, 'Delete everywhere…')));
 }
 
@@ -3107,8 +3136,8 @@ function moveCopy(ts, p, done) {
     await loadSite(); await done?.(move, to);
   };
   const items = S.site.playlists.filter(x => x.id !== p.id && !x.locked)
-    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'release' ? 1 : -1) || a.title.localeCompare(b.title))   // playlists first: that's where tracks usually go
-    .map(x => { const n = inIt(x); return plOpt(x, { pl: x, all: n === ts.length, group: x.kind === 'release' ? 'Releases' : 'Playlists',
+    .sort((a, b) => (KIND_AT[a.kind] ?? 0) - (KIND_AT[b.kind] ?? 0) || a.title.localeCompare(b.title))   // playlists first: that's where tracks usually go
+    .map(x => { const n = inIt(x); return plOpt(x, { pl: x, all: n === ts.length, group: x.kind === 'release' ? 'Releases' : x.kind === 'mix' ? 'Mixes' : 'Playlists',
       sub: [nn(x.count), x.visibility !== 'public' && (x.visibility === 'fan' ? 'superfan' : x.visibility), n > 0 && (n === ts.length ? 'already in it' : `${n} of ${ts.length} already in it`)].filter(Boolean).join(' · ') }); });
   choosePlaylist({ title: `Copy or move ${what}`, lead: `Copy keeps ${ts.length === 1 ? 'it' : 'them'} in “${p.title}” too. Move takes ${ts.length === 1 ? 'it' : 'them'} out.`,
     items, acts: x => x?.all ? [] : [['Copy', put(x?.pl, false)], ['Move', put(x?.pl, true), true]] });
@@ -3139,7 +3168,7 @@ function relTicks(pls, on, toggle) {
   return h('div.acc-l', pls.map(pl => { const row = h('label.acc-r' + (on.has(pl.id) ? '.on' : ''),
     h('input', { type: 'checkbox', checked: on.has(pl.id), onchange: e => { row.classList.toggle('on', e.target.checked); toggle(pl.id, e.target.checked); } }),
     h('img', { src: coverOf(pl, true), 'data-art': pl.cover ? null : (pl.title || pl.id), alt: '', loading: 'lazy' }),
-    h('span.acc-t', h('b', pl.title), h('small', [pl.kind === 'release' ? 'release' : 'playlist', `${pl.n} track${pl.n === 1 ? '' : 's'}`, (pl.date || '').slice(0, 4), VIS_WORD[pl.visibility]].filter(Boolean).join(' · '))));
+    h('span.acc-t', h('b', pl.title), h('small', [KIND_WORD(pl), `${pl.n} track${pl.n === 1 ? '' : 's'}`, (pl.date || '').slice(0, 4), VIS_WORD[pl.visibility]].filter(Boolean).join(' · '))));
     return row; }));
 }
 /* the releases that are not public and not a member's own playlist: what a role or a person can be given */
@@ -3222,7 +3251,7 @@ function r2Over(bytes) {
    the one made first), or else on a playlist it is in; the rest is 'nowhere'. Together they make the total */
 function r2Shares(tracks, pls) {
   const at = new Map(pls.map((p, i) => [p.slug, i])), by = new Map(), nowhere = { size: 0, n: 0 };
-  const rank = p => [p.kind === 'release' ? 0 : 1, p.date ? 0 : 1, p.date || '', -at.get(p.slug)];
+  const rank = p => [isRel(p) ? 0 : 1, p.date ? 0 : 1, p.date || '', -at.get(p.slug)];
   const before = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
   for (const t of tracks) {
     const home = (t.appears || []).map(a => pls[at.get(a.slug)]).filter(Boolean).reduce((a, b) => !a || before(b, a) ? b : a, null);
@@ -3399,7 +3428,7 @@ async function viewAdmin(tab, quiet) {
     const ctx = { title: 'Library', artist: S.site.settings.artist, href: '/admin/releases' };
     const lp = { tracks: d.tracks, artist: S.site.settings.artist, can_download: false };
     add(
-      section('Playlists & releases', { n: S.site.playlists.length, about: 'A release is a record: a single, EP or album, with its date, label and cover. A playlist is anything else: sketches, a set of tracks for one person, a selection. Both start private; in each one’s editor you choose who can see it and whether it can be downloaded.',
+      section('Playlists & releases', { n: S.site.playlists.length, about: 'A release is a record: a single, EP or album, with its date, label and cover. A mix or live set is one long recording with a tracklist; your home page lists it under “Mixes & live”. A playlist is anything else: sketches, a set of tracks for one person, a selection. All start private; in each one’s editor you choose who can see it and whether it can be downloaded.',
         acts: [h('button.btn.sm.solid', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music'), h('button.btn.sm', { onclick: mk('playlist') }, I('plus'), 'New playlist'), h('button.btn.sm', { onclick: mk('release') }, I('plus'), 'New release')] },
       h('div.list.cols.cols-lib', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
         h('a.g', { href: '/p/' + p.slug }, h('b', p.title), metaCols([p.kind, p.visibility, 'downloads ' + p.download, nn(p.count), ...libSize(p)])),
@@ -3495,6 +3524,10 @@ async function viewAdmin(tab, quiet) {
       } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
     } }, 'Add');
     const fill = m => { editing = m.id; for (const k in f) f[k].value = m[k] || ''; f.date.value = dateWords(readDate(m.date).iso ?? m.date); f.date.removeAttribute('aria-invalid'); dateNote.hidden = true; kind.value = m.kind; artist.value = m.artist || ART(); btn.textContent = 'Save changes'; window.scrollTo(0, 0); };
+    const own = S.site.playlists.filter(p => p.kind === 'mix').map(p => h('div',   // uploaded here: edited in the mix's own editor
+      h('img.fit', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
+      h('div.g', h('b', p.title), h('small', [fmtDate(p.date), 'on this site', p.visibility].filter(Boolean).join(' · '))),
+      h('a.btn.sm', { href: '/p/' + p.slug }, 'Open'), h('button.btn.sm', { onclick: () => { S.edit = true; go('/p/' + p.slug); } }, 'Edit')));
     const list = k => media.filter(m => m.kind === k).map(m => h('div',
       m.thumb ? h('img.fit', { src: m.thumb, width: 40, height: 40, alt: '' }) : null,
       h('div.g', h('b', m.title, m.artist && m.artist !== ART() && h('span.tag', m.artist)), h('small', [fmtDate(m.date), m.by, PROVIDER[m.provider] || 'link'].filter(Boolean).join(' · '))),
@@ -3502,7 +3535,8 @@ async function viewAdmin(tab, quiet) {
       h('button.ic', { onclick: async () => { if (await sure(`Remove “${m.title}”?`, null, 'Remove')) { await api('admin/media/' + m.id, undefined, 'DELETE'); await loadSite(); again(); } } }, I('close'))));
     add(section('Add a mix, video or article', { about: 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.', form: true }, f.url, h('div.two.mt-3', f.title, f.by), h('div.mt-3', f.date), dateNote, h('div.two.mt-3', kind, artist),
       h('div.actions', btn), msg),
-      ...[['Mixes & live', 'listen', 'No mixes yet.'], ['Press', 'press', 'No articles yet.']].map(([t, k, none]) => { const l = list(k); return section(t, { n: l.length }, l.length ? h('div.list', l) : h('p.empty', none)); }));
+      ...[['Mixes & live', 'listen', 'No mixes yet. Paste a link above, or upload a mix you recorded with Add music.'], ['Press', 'press', 'No articles yet.']].map(([t, k, none]) => { const l = [...(k === 'listen' ? own : []), ...list(k)];
+        return section(t, { n: l.length, ...(k === 'listen' ? { about: 'Everything your home page lists under “Mixes & live”. First the mixes and live sets you uploaded here, then the ones you linked from SoundCloud, Mixcloud or YouTube. On your home page they are one list, the newest first.', acts: [h('button.btn.sm', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Upload a mix')] } : {}) }, l.length ? h('div.list', l) : h('p.empty', none)); }));
   }
 
   if (tab === 'merch') {
@@ -3804,6 +3838,9 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       look: () => lookEditor(st),
       sections: async () => [section('Sections on your home page', { about: 'Their order, and which of them show. The menu at the top of your page follows this order. A section with nothing in it stays hidden by itself. Changes save at once.', form: true },
           await sectionsEditor(st)),
+        section('“Picked for you”', { form: true, about: 'The release shown large at the top of your home page, with a Play button. By itself it is a different public release on each visit. You can choose one that every visitor sees, or show none. ' + saves },
+        h('label.f', h('span', 'At the top of your home page'), sel('home_pick', homePickOpts(st))),
+        homePickNote(st)),
         section('The page “Why this page exists”', { form: true, about: 'A page at /why that tells visitors why you run your own site. ' + saves },
         h('label.f', h('span', 'Page “Why this page exists” (/why)'), sel('why', [['on', 'on'], ['off', 'off']]))),
         admSee('Colours, type and background are in ', 'look'),
@@ -3930,9 +3967,25 @@ function range(o) {
 }
 /* The sections of the home page: their order, and hiding one (Admin → Sections). They are kept in the look's settings
    (look_order, look_hidden; look.js), so a saved theme can hold them and the Look page's sketch follows. */
+/* the two choices that are no release, drawn the size of a cover: covers one behind the other, and an empty place */
+const HOME_PICK_ART = {
+  any: '<rect class="b" x="6" y="14" width="14" height="14" rx="1.5"/><rect class="b" x="10" y="10" width="14" height="14" rx="1.5"/><rect class="f" x="14" y="6" width="14" height="14" rx="1.5"/>',
+  none: '<rect x="8" y="8" width="18" height="18" rx="1.5" stroke-dasharray="3 3"/>' };
+/* “Picked for you” (the setting home_pick): by itself, none, or one of what is public and can be played */
+function homePickOpts(st) {
+  const can = S.site.playlists.filter(p => p.visibility === 'public' && (p.playable ?? p.count));
+  return [{ value: '', label: 'A different release on each visit', sub: 'chosen by chance', art: HOME_PICK_ART.any }, { value: 'off', label: 'Nothing', sub: 'your page starts with your releases', art: HOME_PICK_ART.none },   // then: always this one
+    ...can.sort((a, b) => (KIND_AT[b.kind] ?? 0) - (KIND_AT[a.kind] ?? 0)).map(p => plOpt(p, { group: p.kind === 'release' ? 'Releases' : p.kind === 'mix' ? 'Mixes' : 'Playlists', sub: nn(p.count) }))];   // groups and the small line as in the other lists of releases
+}
+/* said only when the chosen one can no longer be shown: it was made private, emptied or deleted */
+function homePickNote(st) {
+  const v = st.home_pick, p = v && v !== 'off' && S.site.playlists.find(x => x.id === v);
+  if (!v || v === 'off' || (p && p.visibility === 'public' && (p.playable ?? p.count))) return null;
+  return h('p.msg', p ? `“${p.title}” was chosen here, but it is no longer public, so visitors get a different release on each visit. Choose again, or make it public.` : 'The release chosen here is gone, so visitors get a different release on each visit. Choose again.');
+}
 async function sectionsEditor(st) {
   const L = S.lookLib ||= await import('/static/look.js'), names = Object.fromEntries(L.SECTIONS), el = h('div.look-order');
-  const has = { music: S.site.playlists.length, mixes: (S.site.media || []).some(m => m.kind === 'listen'), live: S.site.shows.length, press: (S.site.media || []).some(m => m.kind === 'press'), merch: S.site.merch.length, bio: st.bio || (st.socials || []).length || st.contact };
+  const has = { music: S.site.playlists.length, mixes: hasMixes(S.site), live: S.site.shows.length, press: (S.site.media || []).some(m => m.kind === 'press'), merch: S.site.merch.length, bio: st.bio || (st.socials || []).length || st.contact };
   const save = patch => { Object.assign(st, patch); Object.assign(S.site.settings, patch); shell(); draw();
     return S.saves = (S.saves || Promise.resolve()).then(() => api('admin/settings', patch)).then(() => toast('Saved'), e => toast(`Not saved: ${e.message}`, { label: 'Try again', run: () => save(patch) })); };
   function draw() {
@@ -4538,7 +4591,7 @@ function upGuess(fs) {   // one long file is a mix; an album tag, a folder or tr
 const upSaves = (U, fn) => U.saves = U.saves.then(fn).catch(e => toast(`Not saved: ${e.message}`));   // one after another, so the last change wins
 /* the private draft everything goes into */
 const upPl = U => U.plP ||= (async () => {
-  U.pl = await api('admin/playlist', { title: U.title.trim() || (U.kind === 'loose' ? 'New tracks' : 'New release'), kind: U.kind === 'loose' ? 'playlist' : 'release' });
+  U.pl = await api('admin/playlist', { title: U.title.trim() || (U.kind === 'loose' ? 'New tracks' : 'New release'), kind: upPlKind(U.kind) });
   const more = {};
   for (const k of ['artist', 'date', 'label', 'catno', 'notes', 'tracklist']) if (U[k] && U[k] !== U.pl[k]) more[k] = U[k];
   if (Object.keys(more).length) Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, more));
@@ -4766,10 +4819,11 @@ function upRowMore(U, f, st) {
 function upCard(name, value, cur, title, text, side, pick) {   // one choice among a few: a radio button drawn as a card
   return h('label.up-opt', h('input', { type: 'radio', name, value, checked: cur === value, onchange: () => pick(value) }), h('b', title), side && h('span.up-opt-n', side), h('small', text));
 }
+const upPlKind = k => k === 'loose' ? 'playlist' : k === 'mix' ? 'mix' : 'release';   // what the choice is saved as
 function upKind(k) {
   const U = UP;
   if (U.chosen && U.kind === k) return upStep(2);
-  const was = U.kind === 'loose' ? 'playlist' : 'release', now = k === 'loose' ? 'playlist' : 'release';
+  const was = upPlKind(U.kind), now = upPlKind(k);
   U.kind = k; U.chosen = true; U.guessed = false; U.step = 2;
   if (U.pl && was !== now) upSaves(U, async () => { Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, { kind: now })); });
   upDraw();

@@ -309,6 +309,15 @@ try {
       await to('/admin/sections');
       const first = await page.evaluate(() => ({ ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join(), top: document.querySelector('.sec h2')?.textContent, why: [...document.querySelectorAll('.sec')].some(x => /Why this page exists/.test(x.querySelector('h2')?.textContent) && x.querySelector('label.f')) }));
       check(first.ord === 'music,mixes,live,press,merch,bio' && first.top === 'Sections on your home page' && first.why, `${sz}: the Sections page starts with the sections of the home page, in their order; the Why page switch is still there`, JSON.stringify(first));
+      // “Picked for you”: by itself, none, or one release (only what is public and can be played is offered: here nothing)
+      { const dd = page.locator('.sec', { hasText: '“Picked for you”' }).locator('.dd');
+        const was = await dd.innerText(); await dd.click();
+        const opts = await page.locator('[role=option]').allInnerTexts();
+        await page.locator('[role=option]', { hasText: 'Nothing' }).click(); s = await saved();
+        check(was === 'A different release on each visit' && opts.length === 2 && s.home_pick === 'off', `${sz}: “Picked for you” starts as a different release on each visit, and Nothing is saved`, JSON.stringify([was, opts, s.home_pick]));
+        await site.api('POST', '/api/admin/settings', { home_pick: 'a b' });
+        check((await site.api('GET', '/api/site')).settings.home_pick === 'off', `${sz}: a value that could be no release is refused`);
+        await set({ home_pick: '' }); }
       await tap('.look-ord[data-sec=live] button', 0); s = await saved();
       check(s.look_order === 'music,live,mixes,press,merch,bio' && (await page.evaluate(() => [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join())) === 'music,live,mixes,press,merch,bio', `${sz}: Up moves a section`, s.look_order);
       await tap('.look-ord[data-sec=merch] button', 2); s = await saved();

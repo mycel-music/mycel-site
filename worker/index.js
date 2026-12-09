@@ -47,6 +47,7 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
+  home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
   site_url: '',   // the main address (Admin → Set-up → Address); fills itself, see ownAddress()
   /* the admin of a new site (B3): first_steps is a list of words: 'off' (put away), 'seen' (the welcome window was shown),
@@ -375,6 +376,9 @@ async function uniqueSlug(c, base, skipId) {
 }
 
 /* ---------------------------------------------------------------- json shapes */
+/* What a playlist row can be: a release, a mix or live set the artist uploaded (one long file with a tracklist; the home
+   page lists it under Mixes), or a playlist. A mix is its file's album, as a release is. */
+const PL_KINDS = ['release', 'mix', 'playlist'], isRel = r => r.kind === 'release' || r.kind === 'mix';
 const PL_COLS = ['id', 'slug', 'title', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'cover', 'visibility', 'download', 'soon', 'credit'];
 const PL_AGG = `SELECT p.*, COUNT(t.id) AS n, SUM(CASE WHEN t.mp3_size > 0 THEN 1 ELSE 0 END) AS np, COALESCE(SUM(t.duration), 0) AS d FROM playlists p
   LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.id = pt.track_id`;
@@ -1204,9 +1208,9 @@ async function albumsFor(c, ids, ctx) {
   const rows = await c.all(`SELECT pt.track_id AS tid, p.id, p.kind, p.title, p.artist, p.label, p.catno, p.date, p.cover, p.credit, p.created,
       (SELECT COUNT(*) FROM playlist_tracks x JOIN tracks y ON y.id=x.track_id WHERE x.playlist_id=p.id AND y.mp3_size>0 AND x.pos<pt.pos) + 1 AS n,
       (SELECT COUNT(*) FROM playlist_tracks x JOIN tracks y ON y.id=x.track_id WHERE x.playlist_id=p.id AND y.mp3_size>0) AS total
-    FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id WHERE pt.track_id IN (SELECT value FROM json_each(?)) AND (p.id=? OR (p.kind='release' AND p.visibility='public'))`,
+    FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id WHERE pt.track_id IN (SELECT value FROM json_each(?)) AND (p.id=? OR (p.kind IN ('release','mix') AND p.visibility='public'))`,
   JSON.stringify(ids), ctx?.id || '');
-  const rank = r => [r.id === ctx?.id && r.kind === 'release' ? 0 : 1, r.kind === 'release' ? 0 : 1, r.date ? 0 : 1, r.date || '', r.created || 0];
+  const rank = r => [r.id === ctx?.id && isRel(r) ? 0 : 1, isRel(r) ? 0 : 1, r.date ? 0 : 1, r.date || '', r.created || 0];
   const before = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
   const out = new Map();
   for (const r of rows) if (!out.has(r.tid) || before(r, out.get(r.tid))) out.set(r.tid, r);
@@ -1293,7 +1297,7 @@ async function tagEntries(c, list, ctx, wantCrc, withId3) {   // list: [{ t, fmt
   const albums = await albumsFor(c, [...new Set(list.map(x => x.t.id))], ctx);
   const budget = { reads: wantCrc ? 8 : 6, bytes: 1e6 };
   const parts = await Promise.all(list.map(x => (ORIG_EXTS.includes(x.fmt) ? origPart(c, x.t, budget) : audioPart(c, x.t, x.fmt, budget, wantCrc)).catch(() => null)));
-  const coverOf = x => { const a = albums.get(x.t.id); return a && a.kind === 'release' ? a.cover || x.t.cover : x.t.cover || a?.cover || ctx?.cover; };
+  const coverOf = x => { const a = albums.get(x.t.id); return a && isRel(a) ? a.cover || x.t.cover : x.t.cover || a?.cover || ctx?.cover; };
   const names = [...new Set(list.filter((x, i) => withId3 || parts[i] && (!wantCrc || parts[i].acrc != null)).map(coverOf).filter(Boolean))].slice(0, COVER_MAX);
   const covers = new Map((await Promise.all(names.map(async n => {
     const o = await c.env.BUCKET.get(`covers/${n}.jpg`);
@@ -2228,7 +2232,7 @@ async function admPlaylistDup(c, pid) {
 async function admPlaylistNew(c) {
   const b = await c.body();
   const id = rid(), t = now(), title = String(b.title || 'Untitled').slice(0, 300);
-  const kind = b.kind === 'release' ? 'release' : 'playlist';
+  const kind = PL_KINDS.includes(b.kind) ? b.kind : 'playlist';
   await c.run(`INSERT INTO playlists(id, slug, title, kind, artist, links, visibility, download, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)`,
     id, await uniqueSlug(c, title), title, kind, (await c.settings()).artist, '[]', 'private', 'off', t, t);
   return json(plBrief(await c.first(PL_AGG + ' WHERE p.id=? GROUP BY p.id', id)));
@@ -2283,7 +2287,7 @@ async function admPlaylist(c, pid) {
     if (k === 'links') v = cleanLinks(v);
     else if (k === 'slug') v = await uniqueSlug(c, String(v), pid);
     else if ((k === 'visibility' && !['private', 'unlisted', 'teaser', 'fan', 'public'].includes(v)) || (k === 'download' && !['off', 'promo', 'free'].includes(v)) ||
-             (k === 'kind' && !['release', 'playlist'].includes(v))) continue;
+             (k === 'kind' && !PL_KINDS.includes(v))) continue;
     upd[k] = String(v).slice(0, 20000);
   }
   if ('title' in upd && !('slug' in upd) && /^new-(release|playlist)(-\d+)?$/.test(p.slug)) upd.slug = await uniqueSlug(c, upd.title, pid);
@@ -2486,6 +2490,7 @@ const FIRST_STEPS = ['off', 'seen', 'name', 'music', 'look', 'profile', 'legal']
 async function admSettings(c) {
   const b = await c.body();
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
+  if ('home_pick' in b && !/^[\w-]{0,40}$/.test(String(b.home_pick ?? ''))) throw new Err(400, 'Choose a release, a different one on each visit, or none.');
   if ('adm_menu' in b && !['fold', 'open'].includes(b.adm_menu)) throw new Err(400, 'The admin menu is either fold or open.');
   if ('first_steps' in b) b.first_steps = [...new Set(String(b.first_steps || '').split(/\s+/).filter(w => FIRST_STEPS.includes(w)))].join(' ');
   if (!creditOn(c.env)) for (const k of CREDIT_KEYS) delete b[k];

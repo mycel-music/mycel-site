@@ -7,9 +7,10 @@
       "lines": [
         "Your site now knows which version of Mycel it runs. You find it here, under Set-up → Updates.",
         "Uploading several files of the same length, such as the stems of one track, no longer takes them for the same file.",
-        "A role on your team now decides which releases its people open: only the ones you pick, or everything unreleased. A change counts at once for everyone with that role.",
+        "A role on your team now decides which releases its people open: only the ones you pick, or everything unreleased. A change counts at once for everyone with that role. A role can be renamed.",
         "Each release shows who on your team can hear it. Private links carry no role any more and open one release.",
-        "A role can be renamed. Its people, its rights and its releases stay."
+        "A mix or live set you upload is now listed under Mixes & live on your home page, next to the ones you linked. To move one you uploaded before, open its editor and set Type to Mix or live set.",
+        "“Picked for you” at the top of your home page is now yours to set: a different release on each visit as before, one you choose, or nothing. It is in Your page → Sections."
       ]
     }
   ]
