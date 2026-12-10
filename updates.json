@@ -2,6 +2,14 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-11.1",
+      "date": "2026-12-11",
+      "lines": [
+        "Set-up → Address now takes you to your own domain in six numbered steps, each naming what to click in Cloudflare, and the third tells you what your site is called there. Cloudflare has moved its menus, and the steps follow them.",
+        "A domain you bought somewhere else has its own four steps in plain words: the domain stays where you bought it, and your website and email there keep working."
+      ]
+    },
+    {
       "version": "2026-12-09.1",
       "date": "2026-12-09",
       "lines": [
