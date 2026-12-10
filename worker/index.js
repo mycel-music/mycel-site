@@ -1966,7 +1966,7 @@ async function toolRetag(c) {   // the tag tool replaced the stored files: take 
 /* ---------------------------------------------------------------- handlers: auth */
 async function apiLogin(c) {
   const b = await c.body();
-  if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
+  if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Compute → Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
   if (!await same(String(b.password || ''), c.env.ADMIN_PASSWORD)) {
     await new Promise(r => setTimeout(r, 800));
     throw new Err(401, 'Wrong password.');

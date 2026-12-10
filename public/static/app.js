@@ -3116,7 +3116,7 @@ const mailHow = ['The site sends email through Resend (resend.com, free for smal
 const checkRow = (ok, yes, no, how) => h('li' + (ok ? '.ok' : '.no'), I(ok ? 'check' : 'close'), h('span', ok ? yes : [h('b', no), how && h('small', how)]));
 const checkBox = (rows, note) => h('div.checks-w.measure-m', h('ul.checks', rows), note && h('p.msg', note));   // note: where in Cloudflare the missing things are
 const checkList = (...rows) => checkBox(rows, rows.some(r => r.classList.contains('no')) &&
-  'In Cloudflare, keys and settings like these are under Workers & Pages → this site → Settings → Variables and Secrets.');
+  'In Cloudflare, keys and settings like these are under Compute →\u00a0Workers\u00a0&\u00a0Pages →\u00a0this\u00a0site →\u00a0Settings →\u00a0Variables\u00a0and\u00a0Secrets.');
 
 /* The section every admin page is built from (.panel.sec in style.css); nothing else draws admin sections.
    o.n: a number or short fact beside the title; o.hot: one that needs attention; o.about: one line on what it is;
@@ -3127,6 +3127,13 @@ function section(title, o, ...kids) {
     o.about && h('p.msg.measure-m', o.about), o.form ? h('div.measure-m', kids) : kids);
 }
 const subSection = (title, ...kids) => h('div.sec-add', h('h3', title), h('div.measure-m', kids));
+/* numbered steps for a way through another service's pages (ol.steps): what to do on a line of its own, the
+   explanation under it. One action per step. */
+const howStep = (what, why) => h('li', h('b', what), why && h('span', why));
+const howSteps = (...items) => h('ol.steps.measure-m', items);
+/* the Worker's name, as Cloudflare lists it, while the site is open on its workers.dev address */
+const workerName = (here = location.host) => (/^([^.]+)\.[^.]+\.workers\.dev$/.exec(here.replace(/^https?:\/\//, '')) || [])[1];
+const thisSiteStep = () => { const n = workerName(); return howStep('Click this site in the list', n ? ['It is called ', h('code', n), '.'] : 'It has the name you gave it when you set it up.'); };
 
 /* Storage: what Cloudflare R2 gives for free and what it costs above that. Both numbers are only here. 1 GB is
    1,000,000,000 bytes (Cloudflare's price page does not say which GB it means; if it means 2^30 bytes, we show a little too much, not too little).
@@ -3528,11 +3535,26 @@ async function viewAdmin(tab, quiet) {
 
   if (['shop', 'payments', 'pass', 'superfans', 'sales'].includes(tab)) {
     const sh = await api('admin/shop'), st = sh.settings, rd = sh.ready, base = +st.shop_track_price || 0;
+    const SB_KEYS = ['PAYPAL_SANDBOX_CLIENT_ID', 'PAYPAL_SANDBOX_SECRET'], LIVE_KEYS = ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET'];
     const keyRow = (m, names) => { const k = (rd.keys || {})[m] || 'missing', money = m === 'live' ? 'Real money' : 'Test money';
       return checkRow(rd[m], `${money}: PayPal accepts the ${m} keys`,
         k === 'missing' ? `${money} is not connected to PayPal yet` : k === 'unreachable' ? `PayPal could not be reached just now to check the ${m} keys` : `PayPal ${k.replace('rejected', 'does not accept the ' + m + ' keys')}`,
         k === 'unreachable' ? 'This page checks again each time you open it.'
-          : [`It needs two keys from your PayPal developer account (developer.paypal.com → Apps & Credentials → ${m === 'live' ? 'Live' : 'Sandbox'}): `, ...cfSecrets(names), k === 'missing' ? '.' : ' again.']); };
+          : k === 'missing' ? (m === 'live' && !rd.sandbox ? 'Comes after test money, the same way. See “Real money, later” below.' : 'It needs two keys from PayPal, saved in Cloudflare. The steps are below.') : `Copy the two ${m} keys from PayPal again and save them over the old ones, as in the steps below.`); };
+    /* the way to the keys, one click per step: it was one sentence once, and a pilot artist with a new PayPal business
+       account could not find the keys (the developer site has its own Dashboard) nor the place for them in Cloudflare */
+    const keySteps = (m, names) => { const live = m === 'live', mode = live ? 'Live' : 'Sandbox';
+      return howSteps(
+        howStep('Open developer.paypal.com and log in', 'With your PayPal business account, the same login as on paypal.com. The developer site is where PayPal keeps the keys for websites.'),
+        howStep('Open Dashboard →\u00a0Apps & Credentials', 'Dashboard is at the top of the page; Apps & Credentials is then in the menu on the left.'),
+        howStep(`Switch to ${mode}`, `The switch is at the top left, under the PayPal logo. ${live ? 'Real money needs Live.' : 'Test money needs Sandbox; the page then says “Viewing sandbox API credentials”.'}`),
+        howStep(live ? 'Find your app in the list, or make one' : 'Find “Default Application” in the list', live ? 'If the list is empty, press Create App and give it a name, for example your artist name. Its Client ID and Secret are in the same list.' : 'PayPal makes it for you. If the list is empty, press Create App and give it any name.'),
+        howStep('In Cloudflare, open Compute →\u00a0Workers\u00a0&\u00a0Pages', 'In the menu on the left, under “Build”.'),
+        thisSiteStep(),
+        howStep('Open Settings →\u00a0Variables and Secrets', 'Settings is one of the tabs along the top of the site’s page.'),
+        howStep(['Add a secret named ', h('code', names[0])], ['Choose the type “Secret”, type the name exactly as here, and paste PayPal’s ', h('i', 'Client ID'), ' as its value. The copy button is right of the ID in PayPal.']),
+        howStep(['Add a secret named ', h('code', names[1])], ['Paste PayPal’s ', h('i', 'Secret'), ' as its value. The copy button right of the dots copies it unseen.']),
+        howStep('Save, then open this page again', `Cloudflare asks to deploy the change. When PayPal accepts the keys, ${live ? 'Real' : 'Test'} money above shows a tick.`)); };
     const pick = (opts, v, name) => select({ value: v, 'aria-label': name }, opts);
     const mode = pick([['off', 'Off — nothing is for sale'], ['admin', 'Only me — buy buttons show when I am signed in as admin'], ['on', 'On — for everyone']], st.shop);
     const env = pick([['sandbox', 'PayPal sandbox — test money'], ['live', 'PayPal live — real money']], st.shop_env);
@@ -3703,9 +3725,13 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       listEl)]
       : tab === 'payments' ? section('Payments', { form: true, about: 'PayPal takes the money for the shop and the superfan pass. Start with test money. The menu saves at once; taking real money asks first.' },
       h('label.f', h('span', 'Payments'), env),
-      checkList(keyRow('sandbox', ['PAYPAL_SANDBOX_CLIENT_ID', 'PAYPAL_SANDBOX_SECRET']), keyRow('live', ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET']),
+      checkList(keyRow('sandbox', SB_KEYS), keyRow('live', LIVE_KEYS),
         checkRow(rd.mail, 'Receipts are emailed to buyers (through Resend)', 'No receipt emails yet', mailHow),
         checkRow(rd.legal, 'The legal page is filled in', 'The legal page is empty', ['Fill it in under ', h('a', { href: '/admin/legal' }, 'Your page → Legal page'), '.'])),
+      !rd.sandbox && (rd.keys?.sandbox || 'missing') !== 'unreachable' && subSection('Connect test money', keySteps('sandbox', SB_KEYS)),
+      !rd.live && (rd.keys?.live || 'missing') !== 'unreachable' && (rd.sandbox
+        ? subSection('Connect real money', h('p.msg', 'When test purchases work. The same way as test money, with Live instead of Sandbox and two other names.'), keySteps('live', LIVE_KEYS))
+        : subSection('Real money, later', h('p.msg', ['When test purchases work: the same steps with Live instead of Sandbox, saved as ', h('code', LIVE_KEYS[0]), ' and ', h('code', LIVE_KEYS[1]), '.']))),
       admSee('Whether the shop is open, and the prices, are in ', 'shop'))
       : tab === 'pass' ? [section('Superfan pass', { fan: true, form: true, about: 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal.' },
       h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
@@ -3770,27 +3796,25 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         f('Cloudflare Turnstile site key (bot check on public forms)', 'turnstile_site_key', { ph: '0x4AAAA…' })),
       storage: () => storageSection(d),
       address: () => { const a = d.address, host = u => u.replace(/^https?:\/\//, ''), own = a.fixed || !!st.site_url;
-        const step = (what, why) => h('li', h('b', what), why && h('span', why));
-        const name = (/^([^.]+)\.[^.]+\.workers\.dev$/.exec(host(a.here)) || [])[1];   // the Worker's name, as Cloudflare lists it
         return section('Your site’s address', { about: 'Every site starts on an address from Cloudflare (…workers.dev). With a domain of your own, people and search engines find you under your name. The first address keeps working, so links you already sent stay good.' },
           checkBox([checkRow(own, `Your main address is ${host(a.main)}`, 'No domain of your own yet', `Your site works as it is, at ${host(a.here)}.`)]),
           /* one click per step, what to click on a line of its own and the explanation under it: the whole way was one
              sentence once, and a pilot artist who had just bought a domain could not follow it */
           !own && subSection('Give your site its own name',
             h('ol.steps.measure-m',
-              step('Have a domain in the same Cloudflare account as this site', 'You can buy one there, under Domains →\u00a0Registrations, for about $10 a year. A domain you bought somewhere else works too: the part below says how.'),
-              step('In Cloudflare, open Compute →\u00a0Workers & Pages', 'In the menu on the left, under “Build”.'),
-              step('Click this site in the list', name ? ['It is called ', h('code', name), '.'] : 'It has the name you gave it when you set it up.'),
-              step('Open the “Domains” tab and add a custom domain', 'The tabs run along the top of the site’s page: Overview, Metrics, Deployments and so on. Under Domains, press the button that adds one and choose “Custom domain”.'),
-              step('Type the address you want and confirm', 'Either your domain itself, or a part of it such as music.yourname.com if the domain already leads to another website.'),
-              step('Wait a minute or two, then open your site through the new address', 'It becomes the main address by itself, and this page shows a tick.'))),
+              howStep('Have a domain in the same Cloudflare account as this site', 'You can buy one there, under Domains →\u00a0Registrations, for about $10 a year. A domain you bought somewhere else works too: the part below says how.'),
+              howStep('In Cloudflare, open Compute →\u00a0Workers\u00a0&\u00a0Pages', 'In the menu on the left, under “Build”.'),
+              thisSiteStep(),
+              howStep('Open the “Domains” tab and add a custom domain', 'The tabs run along the top of the site’s page: Overview, Metrics, Deployments and so on. Under Domains, press the button that adds one and choose “Custom domain”.'),
+              howStep('Type the address you want and confirm', 'Either your domain itself, or a part of it such as music.yourname.com if the domain already leads to another website.'),
+              howStep('Wait a minute or two, then open your site through the new address', 'It becomes the main address by itself, and this page shows a tick.'))),
           !own && subSection('Bought your domain somewhere else?',
             h('p.measure-m', 'That works too. The domain stays where you bought it, and you keep paying for it there. What moves to Cloudflare is only its signpost: the list that says where your website and your email live.'),
             h('ol.steps.measure-m',
-              step('Add your domain to Cloudflare', 'In the menu on the left, open Domains →\u00a0Overview, press “Onboard a domain” and type your domain. The free plan is enough.'),
-              step('Check the list Cloudflare shows you', 'Cloudflare copies the signpost entries it can find. If the domain already has a website or email, compare them with the list at the place where you bought it and add any that are missing. That is what makes your website and email keep working.'),
-              step('Enter Cloudflare’s two nameservers where you bought the domain', 'Cloudflare gives you two names. In the domain’s settings at the seller, put them in place of the ones that are there. If a setting called DNSSEC is switched on there, switch it off first.'),
-              step('Wait until Cloudflare says the domain is active', 'Cloudflare sends you an email. It often takes an hour and can take up to a day. Then go on with step 2 above.'))),
+              howStep('Add your domain to Cloudflare', 'In the menu on the left, open Domains →\u00a0Overview, press “Onboard a domain” and type your domain. The free plan is enough.'),
+              howStep('Check the list Cloudflare shows you', 'Cloudflare copies the signpost entries it can find. If the domain already has a website or email, compare them with the list at the place where you bought it and add any that are missing. That is what makes your website and email keep working.'),
+              howStep('Enter Cloudflare’s two nameservers where you bought the domain', 'Cloudflare gives you two names. In the domain’s settings at the seller, put them in place of the ones that are there. If a setting called DNSSEC is switched on there, switch it off first.'),
+              howStep('Wait until Cloudflare says the domain is active', 'Cloudflare sends you an email. It often takes an hour and can take up to a day. Then go on with step 2 above.'))),
           own && a.here !== a.main && h('p.msg.measure-m', `Right now you are looking at the site through ${host(a.here)}. Search engines are pointed to the main address.`),
           a.fixed ? h('p.msg.measure-m', 'The main address is written in this site’s config file (', h('code', 'SITE_URL'), '), so it can’t be changed here.')
             : subSection('Main address', h('p.measure-m', 'The one address search engines list. Leave it empty and it becomes your own domain as soon as the site is opened through it.'), f('Address', 'site_url', { ph: 'music.example.com' })),
@@ -3810,9 +3834,9 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
           try { box.value = (await api('admin/synckey', {})).key; toast('New key made'); } catch (e) { toast(e.message); }
         };
         return [section('Admin password', {},
-          h('p.msg.measure-m', 'To change the admin password, ', ...cfSecrets(['ADMIN_PASSWORD']), ' with the new one (Workers & Pages → this site → Settings → Variables and Secrets).')),
+          h('p.msg.measure-m', 'To change the admin password, ', ...cfSecrets(['ADMIN_PASSWORD']), ' with the new one (Compute →\u00a0Workers & Pages →\u00a0this site →\u00a0Settings →\u00a0Variables and Secrets).')),
         section('Sync key', { about: 'The laptop tool (tools/mycel.py) adds music with this key instead of your password. Keep it to yourself: whoever has it can add and change music. You only need it if you use that tool.' },
-          k.cloudflare ? h('p.msg.measure-m', 'This site’s key is kept in Cloudflare, as ', h('code', 'ADMIN_TOKEN'), ' (Workers & Pages → this site → Settings → Variables and Secrets).')
+          k.cloudflare ? h('p.msg.measure-m', 'This site’s key is kept in Cloudflare, as ', h('code', 'ADMIN_TOKEN'), ' (Compute →\u00a0Workers & Pages →\u00a0this site →\u00a0Settings →\u00a0Variables and Secrets).')
             : h('div.measure-m', box, h('div.actions', show, h('button.btn', { type: 'button', onclick: () => navigator.clipboard.writeText(box.value).then(() => toast('Key copied'), () => { box.type = 'text'; show.textContent = 'Hide'; box.select(); }) }, 'Copy'),
               h('button.btn', { type: 'button', onclick: fresh }, 'Make a new key')))),
         section('Log out', { about: 'Logs you out on every device.' },
