@@ -177,6 +177,18 @@ in every change.
   track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field
   (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
   `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
+- **The sound fingerprint** (`static/sound.js`, `listener()` and `listen()` in `static/upload-worker.js`, `SOUND` and the
+  `sound…` handlers in the worker, `soundCard()` in `app.js`): 512 numbers per track, made in the owner's browser from the
+  sound the upload already decodes, stored in the table `sound`. It is an extra and must never fail an upload: every
+  error in it ends in "no fingerprint". The model (78 MB, over Cloudflare's 25 MB per file) is not in the repository: the
+  worker fetches it once into the site's R2 from huggingface.co, pinned by commit and SHA-256, when the owner asks in
+  Admin → Storage. The browser never asks another website: the library's own defaults (huggingface.co, cdn.jsdelivr.net)
+  are switched off in `sound.js`, and only the plain runtime is in `static/vendor/` (the default one has 27 MB). No
+  public answer carries a fingerprint; sending them anywhere is a new decision and needs its line on the privacy page.
+  The numbers must stay the same as the reference run: a change to the model, its size or the steps in `sound.js` needs a
+  new `ID` there and in `SOUND`. Phones and tablets skip it (memory is unmeasured there). After a change to any of it, run
+  `PLAYWRIGHT=<folder of playwright-core> SOUND_MODEL=<folder with the model> node tools/upload_test/sound.mjs`, and the
+  upload engine's tests above.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
   always go with `static/vendor/`: never send those files without them. After a change to any of them, run
   `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;

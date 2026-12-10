@@ -32,10 +32,20 @@ try {
   const texts = { 'lame-copyright': 'Takehiro Tominaga', 'lgpl-2': 'POSSIBILITY OF SUCH', 'lgpl-2-1': "That's all there is to it!", fft: 'Ron Mayer', wme: 'OTHER DEALINGS IN THE',
     apache: 'limitations under the License', libflac: 'POSSIBILITY OF SUCH DAMAGE', libogg: 'OF THIS SOFTWARE, EVEN IF ADVISED', libflacjs: 'OTHER DEALINGS IN THE',
     'emscripten-licence': 'University of Illinois', musl: 'Valentin Ochs', 'compiler-rt': 'LLVM Exceptions to the Apache 2.0 License', 'musl-files': 'Stephen L. Moshier',
-    md5: 'Josh Coalson: made some changes to integrate with libFLAC.', dlmalloc: 'released to the public domain' };
+    md5: 'Josh Coalson: made some changes to integrate with libFLAC.', dlmalloc: 'released to the public domain',
+    onnxruntime: 'Copyright (c) Microsoft Corporation', jinja: 'OTHER DEALINGS IN THE' };
   const blocks = Object.fromEntries([...html.matchAll(/<details class="tp" id="([^"]+)">[^]*?<pre class="tp-text">([^]*?)<\/pre><\/details>/g)].map(m => [m[1], m[2]]));
   for (const [id, words] of Object.entries(texts)) check(blocks[id]?.includes(words), `text: ${id}`, blocks[id] ? `without “${words}”` : 'not on the page');
   check(Object.keys(blocks).length === Object.keys(texts).length, 'no text this test does not know', Object.keys(blocks).join(' '));
+
+  // the sound fingerprint's libraries: named with their versions, and the notices ONNX Runtime publishes are on this site
+  check(html.includes('Transformers.js 4.3.2') && html.includes('ONNX Runtime Web') && html.includes('href="#apache"'), 'the sound fingerprint’s libraries are named');
+  for (const f of ['transformers.min.js', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) check((await get('/static/vendor/' + f)).ok && html.includes(`<code>${f}</code>`), `${f} is on the site and in the notices`);
+  check(read('public/static/vendor/transformers.min.js').includes('"4.3.2"'), 'transformers.min.js is the version the notices name');
+  const tpn = await get('/static/vendor/onnxruntime-ThirdPartyNotices.txt');
+  check(tpn.ok && tpn.body.length > 1e5 && html.includes('href="/static/vendor/onnxruntime-ThirdPartyNotices.txt"'), 'ONNX Runtime’s third-party notices can be downloaded from this site');
+  check(readdirSync(join(root, 'public/static/vendor')).every(f => f === 'encoder-source.tar.gz' || html.includes(f)), 'every file in static/vendor/ is named in the notices');
+  check(readdirSync(join(root, 'public/static/vendor')).every(f => read('public/static/vendor/' + f).length < 25 * 2 ** 20), 'no file there is over 25 MB (Cloudflare’s limit for a site’s files)');
 
   // the download, through the link on the page
   const link = html.match(/<p id="source">[^]*?href="(\/static\/vendor\/[^"]+\.tar\.gz)"/)?.[1];

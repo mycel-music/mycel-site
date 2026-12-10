@@ -210,6 +210,15 @@ const answerDecode = async (data, w) => {
   try { const pcm = await decodePiece(data.decode); w.postMessage({ pcm }, [pcm.buffer]); } catch { w.postMessage({ pcmError: 1 }); }
 };
 
+/* The sound fingerprint of a track that is already on the site, from its stored MP3 (see listen() in the worker), saved
+   with the track. on(part): how far it is, 0–1. Rejects with { code, message } like an upload. */
+export async function listen(id, on) {
+  const sound = await ask({ listen: { url: '/media/s/' + id } }, (data, w) => { if (data.progress) on?.(data.progress.read); else return answerDecode(data, w); });
+  const r = await fetch(`/api/admin/sound/track/${id}`, { method: 'PUT', headers: { 'X-Site': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(sound) }).catch(() => null);
+  if (!r || !r.ok) throw Object.assign(new Error(r && r.status === 401 ? 'You are signed out. Sign in again.' : 'The fingerprint could not be saved. Try again.'), { code: r && r.status === 401 ? 'signed-out' : 'connection' });
+  return sound;
+}
+
 /* ---------------------------------------------------------------- the queue */
 /* One file. Options:
      folder / release   where the track goes: a private playlist by name, or a release by its address
@@ -280,7 +289,7 @@ export class Job {
         else if (data.note) this.tell('note', { note: data.note });
       };
       w.postMessage({ job: { file, key: this.key, target, newId: token(6), original: !!opts.original, noFlac: this.queue.noFlac, meta: this.meta,
-        cover: this.cover, coverName: token(8), waits: this.queue.waits } });
+        cover: this.cover, coverName: token(8), waits: this.queue.waits, sound: !!this.queue.sound } });
     }));
     if (this.result) this.set('done');
   }
@@ -298,10 +307,11 @@ function withLock(key, fn, wait = false) {
 }
 
 export class Queue {
-  /* atOnce: 2 files on a computer, 1 on a phone or tablet (A0 only measured one at a time there) */
-  constructor({ atOnce, noFlac = false, waits } = {}) {
+  /* atOnce: 2 files on a computer, 1 on a phone or tablet (A0 only measured one at a time there)
+     sound: also make each track's sound fingerprint (sound.js; the caller knows whether the model is in the site's storage) */
+  constructor({ atOnce, noFlac = false, waits, sound = false } = {}) {
     this.atOnce = atOnce || (matchMedia('(pointer: coarse)').matches ? 1 : 2);
-    Object.assign(this, { noFlac, waits, jobs: [] });
+    Object.assign(this, { noFlac, waits, sound, jobs: [] });
     document.addEventListener('visibilitychange', this.awake = () => this.wake());
   }
   add(file, opts = {}) {

@@ -3294,6 +3294,55 @@ function saveKeep(v) {
   return S.keepSave = (S.keepSave || Promise.resolve()).catch(() => {}).then(() => api('admin/settings', { keep_originals: v }))
     .catch(e => { if (st.keep_originals === v) st.keep_originals = was; throw e; });
 }
+/* The sound fingerprint (static/sound.js): the card in Admin → Storage. The listening model lies in the artist's own storage,
+   fetched there once by the site (soundModelGet() in the worker); with it, every upload from a computer also makes the
+   track's 512 numbers. Tracks from before, or uploaded from a phone, get theirs here: one at a time, from the stored MP3. */
+const SOUND_MB = 78;
+function soundCard(d) {
+  const box = h('div.snd', h('p.msg', 'Looking…')), tracks = d.tracks.filter(t => t.status === 'ready');
+  let run = null;   // { stop } while tracks are being listened to
+  const say = e => toast(e.message || 'That did not work.');
+  const draw = st => {
+    const have = new Set(st.have), todo = tracks.filter(t => !have.has(t.id)), line = h('p.msg', { role: 'status' });
+    const status = () => { line.textContent = !tracks.length ? 'No music yet.' : todo.length ? `${tracks.length - todo.length} of ${nn(tracks.length)} ${tracks.length - todo.length === 1 ? 'has' : 'have'} a fingerprint.` : `${tracks.length === 1 ? 'Your track has its' : `All ${tracks.length} tracks have their`} fingerprint.`; };
+    status();
+    if (!st.model.ready) {
+      const get = h('button.btn.sm', { type: 'button', onclick: async () => {
+        get.disabled = true; get.textContent = 'Fetching… about a minute';
+        try { await api('admin/sound/model', {}); toast(`The listening model is in your storage (${SOUND_MB} MB)`); d.sound_model = st.model.bytes; d.storage_bytes += st.model.bytes; route(); } catch (e) { say(e); get.disabled = false; get.textContent = `Fetch the listening model (${SOUND_MB} MB)`; }
+      } }, `Fetch the listening model (${SOUND_MB} MB)`);
+      return box.replaceChildren(h('p.msg', `Off. It needs a listening model in your storage: ${SOUND_MB} MB, counted above. Your site fetches it once from ${st.model.from}, where it is published, and keeps it only if it is exactly the right file. They see your site’s address when it asks, and nothing about your music.`),
+        have.size ? line : '', h('div.inline', get));
+    }
+    const drop = h('button.btn.sm.quiet', { type: 'button', onclick: async () => {
+      if (!await sure('Remove the listening model?', `It frees ${SOUND_MB} MB. Uploads then make no fingerprints; the ones your tracks have stay.`, 'Remove')) return;
+      try { await api('admin/sound/model', undefined, 'DELETE'); d.sound_model = 0; d.storage_bytes -= st.model.bytes; route(); } catch (e) { say(e); }
+    } }, 'Remove the model');
+    const go = h('button.btn.sm', { type: 'button', hidden: !todo.length, onclick: async () => {
+      if (run) { run.stop = true; go.disabled = true; return; }
+      run = { stop: false }; go.textContent = 'Stop after this track'; drop.hidden = true;
+      let failed = 0;
+      try {
+        const E = await upLoad();
+        for (let t; !run.stop && (t = todo[0]);) {
+          const name = t.title || 'Untitled', left = todo.length;
+          try {
+            await E.listen(t.id, part => { line.textContent = `Listening to “${name}”: ${Math.round(part * 100)} %. ${left === 1 ? 'It is the last one.' : `${left - 1} more after it.`}`; });
+          } catch (e) { if (e.code === 'load' || e.code === 'signed-out') throw e; failed++; }
+          todo.shift();
+        }
+      } catch (e) { say(e); }
+      run = null; go.disabled = false; drop.hidden = false;
+      api('admin/sound', undefined, 'GET').then(draw, say);
+      if (failed) toast(`${nn(failed)} could not be listened to. Try again later.`);
+    } }, todo.length === 1 ? 'Listen to the one track without' : `Listen to the ${todo.length} tracks without one`);
+    box.replaceChildren(h('p.msg', `On. The listening model is in your storage (${SOUND_MB} MB, counted above). Tracks you upload from a computer get their fingerprint as they go up. A phone or tablet skips it, so the upload there stays light.`),
+      line, todo.length ? h('p.msg', 'Listening happens in this browser, from the MP3 your site already has, about half a minute for a six-minute track. Keep this page open; you can stop and go on another day.') : '',
+      h('div.inline', go, drop));
+  };
+  api('admin/sound', undefined, 'GET').then(draw, e => box.replaceChildren(h('p.msg', e.message)));
+  return subSection('Sound fingerprint', h('p.msg', 'While a track uploads, your browser can listen to it and note 512 numbers that describe how it sounds. They are kept on your site, with the track. A map of how Mycel’s artists sound would be drawn from numbers like these. Today nothing reads them, and your site sends them nowhere.'), box);
+}
 function storageSection(d) {   // Admin → Set-up → Storage
   const used = d.storage_bytes || 0, over = r2Over(used), { by, nowhere } = r2Shares(d.tracks, S.site.playlists);
   const rows = [...S.site.playlists.filter(p => by.get(p.slug)?.n).map(p => ({ p, ...by.get(p.slug) })), nowhere.n && { p: null, ...nowhere }].filter(Boolean)
@@ -3315,6 +3364,7 @@ function storageSection(d) {   // Admin → Set-up → Storage
         keepCard('off', 'Compact', 'FLAC + MP3 320. FLAC is lossless: nothing you can hear or measure is lost. WAV and AIFF downloads are made in the listener’s browser from it.'),
         keepCard('on', 'Keep my originals', 'Your WAV or AIFF files exactly as they are, plus FLAC + MP3 320. Listeners get your own files and WAV or AIFF zips. Takes about 2.2 times the space.')),
       h('p.msg', 'For WAV and AIFF uploads from now on; the upload popup shows it too and can change it. ' + (kept.length ? `${kept.length === 1 ? 'One track has its' : `${kept.length} tracks have their`} original stored, ${r2GB(kept.reduce((n, t) => n + t.orig_size, 0))}.` : 'No originals stored yet.'))),
+    soundCard(d),
     subSection('Where your storage goes', rows.length ? [list, more] : h('p.empty', 'No music yet.'),
       rows.length > 0 && h('p.msg', 'FLAC, MP3 and kept originals. Each track is counted once: on the first release it came out on, or else on a playlist it is in. Together they make the total above. A playlist whose tracks are all in releases takes no extra storage.')));
 }
@@ -5216,7 +5266,10 @@ function upOpen(files, into) {
     vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', pl: null, cover: null, dateBad: null, el: {}, myc: null, q: null, test: null, used: null, sizes: null, costOk: (x => x === true ? 0 : typeof x === 'number' ? x : null)(store.get('r2-ok', null)), costTenths: 0, costNew: false, costLater: false, asking: false, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0, shown: 0, speed: 0, raf: 0 };
   /* the self-test, before anyone picks a file: this browser must make exactly the right bytes. Both FLAC and
      MP3 must pass (ok), or it can't upload. (A site's own build of LAME counts if it works: ok says so, own doesn't decide.) */
-  U.ready = upLoad().then(async E => { U.E = E; U.test = await E.selfTest(); if (U.test.ok) U.q = new E.Queue(); return U.test.ok; })
+  U.ready = upLoad().then(async E => { U.E = E; U.test = await E.selfTest();
+      // with the listening model in the site's storage, a computer also makes each track's sound fingerprint (Admin → Storage)
+      if (U.test.ok) U.q = new E.Queue({ sound: !matchMedia('(pointer: coarse)').matches && !!(await api('admin/sound', undefined, 'GET').catch(() => null))?.model.ready });
+      return U.test.ok; })
     .catch(e => { U.test = { ok: false, mp3: false, flac: false, error: e.message }; return false; }).finally(() => { if (UP === U) upDraw(); });
   if (into) {
     Object.assign(U, { into, pl: into, plP: Promise.resolve(into), base: (into.tracks || []).map(t => t.id), kind: into.kind === 'playlist' ? 'loose' : 'release', chosen: true, step: 2,

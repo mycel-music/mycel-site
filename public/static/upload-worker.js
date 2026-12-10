@@ -379,7 +379,8 @@ async function decoderShift() {
   return Math.abs(late) < Math.abs(late - 529) ? 529 : 0;
 }
 
-async function mp3Peaks(job, file, f) {
+/* each decoded piece of the music itself (without what the file says to skip), and how far that is: each(piece, part 0–1) */
+async function mp3Pieces(file, f, each) {
   const shift = await decoderShift();
   let at = 0;
   for (const p of f.pieces) {
@@ -388,11 +389,47 @@ async function mp3Peaks(job, file, f) {
     if (got.length < want - 4 * 1152) throw new P.Unsupported('This MP3 file is damaged. Export it again.');
     x.set(got.subarray(Math.max(0, from), from + p.frames), Math.max(0, -from));
     const a = Math.max(0, f.skip - at), b = Math.min(p.frames, f.skip + f.frames - at);
-    if (b > a) job.peaks.push(x.subarray(a, b));
     at += p.frames;
-    job.read = at / (f.skip + f.frames);
-    job.progress();
+    await each(b > a ? x.subarray(a, b) : null, at / (f.skip + f.frames));
   }
+}
+const mp3Peaks = (job, file, f, snd) => mp3Pieces(file, f, async (x, part) => {
+  if (x) { job.peaks.push(x); if (snd) await snd.push(x); }
+  job.read = part;
+  job.progress();
+});
+
+/* ---------------------------------------------------------------- the sound fingerprint (sound.js)
+   Made from the same decoded sound as the waveform, ten seconds at a time. It is an extra: whatever goes wrong here
+   (the model is not in the site's storage, this browser can't run it, it runs out of memory), the upload goes on
+   without it and the track can get its fingerprint later (Admin → Storage). → null, or { push, finish } */
+let Snd;
+async function listener(rate, channels) {
+  try {
+    const M = await import(DIR + 'sound.js');
+    Snd = Snd || await M.open(DIR);
+    const s = Snd.stream(rate, channels);
+    let dead = false;
+    return {
+      async push(x, n) { if (!dead) try { await s.push(x, n); } catch { dead = true; } },
+      async finish() {
+        if (dead) return null;
+        try { const r = await s.finish(); return { model: Snd.id, vec: M.pack(r.vector), windows: r.windows, silent: r.silent }; } catch { return null; }
+      },
+    };
+  } catch { return null; }
+}
+/* a track that is already on the site: its stored MP3 is read, nothing is uploaded but the 512 numbers (by upload.js) */
+async function listen({ url }) {
+  await libs();
+  const r = await fetch(url, { headers: { 'X-Site': '1' } }).catch(() => null);
+  if (!r || !r.ok) throw new Stop(r && r.status === 401 ? 'signed-out' : 'connection', r && r.status === 401 ? 'You are signed out. Sign in again.' : 'This track’s audio could not be read from the site.');
+  const file = await r.blob(), f = await P.openMp3(file), snd = await listener(f.rate, f.channels);
+  if (!snd) throw new Stop('load', 'The listening model could not be loaded in this browser.');
+  await mp3Pieces(file, f, async (x, part) => { if (x) await snd.push(x); postMessage({ progress: { read: part } }); });
+  const sound = await snd.finish();
+  if (!sound) throw new Stop('memory', 'This browser could not finish listening to this track.');
+  return sound;
 }
 
 /* ---------------------------------------------------------------- one file from start to end */
@@ -405,6 +442,7 @@ async function convert(job, pool) {
   else if (kind === 'flac') [f, src] = await openFlac(file);
   else { f = await P.openPcm(file); src = P.readPcm(file, f); }
   job.peaks = new P.Peaks(f.rate, f.frames);
+  const snd = job.sound ? await listener(f.rate, f.channels) : null;
   postMessage({ format: { kind, codec: f.codec, bits: Math.min(24, f.bits), float: !!f.float, rate: f.rate, channels: f.channels, seconds: f.frames / f.rate, cut: !!f.cut } });
 
   const pcm = kind === 'wav' || kind === 'aiff', makeFlac = pcm && !job.noFlac;
@@ -412,7 +450,7 @@ async function convert(job, pool) {
   // what goes up as it is (after the converting): known from the start, so the page counts it in the size and the time left
   job.copy = kind === 'mp3' || kind === 'flac' || (pcm && (job.original || job.noFlac)) ? file.size : 0;
   if (kind === 'mp3') {
-    await mp3Peaks(job, file, f);
+    await mp3Peaks(job, file, f, snd);
   } else {
     const mp3 = files.mp3 = new Output(job, pool, 'mp3'), flac = makeFlac ? files.flac = new Output(job, pool, 'flac') : null;
     await mp3.ready(); if (flac) await flac.ready();
@@ -428,6 +466,7 @@ async function convert(job, pool) {
       else for (let i = 0, o = 0; i < n; i++, o += 2) { a[i] = s.pcm[o] / scale; b[i] = s.pcm[o + 1] / scale; mono[i] = (a[i] + b[i]) / 2; }
       me.encode(f.channels === 1 ? [a.subarray(0, n)] : [a.subarray(0, n), b.subarray(0, n)]);
       job.peaks.push(mono, n);
+      if (snd) await snd.push(mono, n);
       done += n;
       job.read = done / f.frames;
       if (performance.now() - last > 100) { last = performance.now(); job.progress(); await breathe(); }
@@ -437,7 +476,7 @@ async function convert(job, pool) {
     if (fe) { await flac.ready(); fe.finish(); counts.flac = await flac.finish(fe.patch); }
     counts.mp3 = await mp3.finish(me.patch);
   }
-  const wave = job.peaks.finish();
+  const wave = job.peaks.finish(), sound = snd ? await snd.finish() : null;
   job.read = 1;
   job.progress(true);
 
@@ -447,7 +486,7 @@ async function convert(job, pool) {
 
   for (const [ext, t] of Object.entries(files)) full[ext] = { size: t.size, crc: t.crc, parts: counts[ext] };
   const result = { ...wave, codec: f.codec, bits: Math.min(24, f.float ? 24 : f.bits), rate: f.rate, clipped: f.clipped || 0, files: full,
-    original: pcm && full[kind] ? kind : null };
+    original: pcm && full[kind] ? kind : null, ...(sound && { sound }) };
   return [result, files];
 }
 
@@ -460,7 +499,7 @@ async function register(job, r) {
   }
   return job.request('POST', 'track', JSON.stringify({ ...m, id: job.st.id, duration: r.duration, peaks: r.peaks, codec: r.codec, bits: r.bits, rate: r.rate,
     mp3_size: r.files.mp3.size, mp3_crc: r.files.mp3.crc, ...(r.files.flac && { flac_size: r.files.flac.size, flac_crc: r.files.flac.crc }),
-    ...(r.original && { original: { ext: r.original, size: r.files[r.original].size, crc: r.files[r.original].crc } }), ...(name && { cover: name }) }));
+    ...(r.original && { original: { ext: r.original, size: r.files[r.original].size, crc: r.files[r.original].crc } }), ...(name && { cover: name }), ...(r.sound && { sound: r.sound }) }));
 }
 
 /* cancelled: the site drops the parts it has, and this browser forgets about the file */
@@ -574,6 +613,6 @@ self.onmessage = async ({ data }) => {
   if (data.pcmError) return decoded.no(new P.Unsupported('This browser can’t read this MP3 file.'));
   if (data.meta) { if (current) Object.assign(current.meta, data.meta); return; }
   try {
-    postMessage({ done: data.test ? await selfTest() : data.drop ? await drop(data.drop) || true : await run(data.job) });
+    postMessage({ done: data.test ? await selfTest() : data.drop ? await drop(data.drop) || true : data.listen ? await listen(data.listen) : await run(data.job) });
   } catch (e) { postMessage({ error: why(e) }); }
 };

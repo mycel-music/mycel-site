@@ -330,6 +330,12 @@ const MIGRATIONS = [
     if (names.length) await env.DB.batch(names.map((n, i) => env.DB.prepare('UPDATE roles SET color=? WHERE name=?').bind(ROLE_COLORS[i % ROLE_COLORS.length], n)));
     await env.DB.batch([env.DB.prepare('DROP VIEW IF EXISTS team_access'), env.DB.prepare(TEAM_ACCESS)]);
   },
+  /* 10: sound fingerprints (static/sound.js): per track and per measure, the 512 numbers as stored bytes (32-bit floats),
+     how many 10 s windows the track has and how many of them were silent. A fingerprint belongs to the audio it was
+     made from: new audio replaces or removes it (upTrack()). */
+  async env => {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS sound(track_id TEXT NOT NULL, model TEXT NOT NULL, vec BLOB NOT NULL, windows INT, silent INT, made REAL, PRIMARY KEY(track_id, model))').run();
+  },
 ];
 let ready = null;
 function init(env) {
@@ -2205,10 +2211,11 @@ async function admAll(c) {
   settings.socials = JSON.parse(settings.socials || '[]');
   /* real sales this month (UTC, like Money → Sales), for the Overview: from the site's own orders, PayPal is not asked */
   const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0 AND COALESCE(paid, created) >= ?", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
-  const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), 0);
+  const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), 0) + (+s.sound_model || 0);   // the listening model lies in the same storage
   return json({
     tracks: tracks.map(t => ({ ...trackJson(t, true), appears: member.filter(m => m.track_id === t.id).map(({ slug, title }) => ({ slug, title })) })),
-    settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
+    settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sound_model: +s.sound_model || 0,   // > 0: the listening model is in storage, uploads make sound fingerprints
+    sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
     // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
     notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
     // Set-up → Address: where the site is open now, and whether its main address is fixed in the config (SITE_URL)
@@ -2416,7 +2423,7 @@ async function admTrackDel(c, tid) {
   const t = await c.first('SELECT title, artist, path, fingerprint FROM tracks WHERE id=?', tid);
   await c.env.BUCKET.delete([`audio/${tid}.flac`, `audio/${tid}.mp3`, ...originalKeys(tid)]);
   const st = [c.st('DELETE FROM playlist_tracks WHERE track_id=?', tid), c.st('DELETE FROM tracks WHERE id=?', tid),
-    c.st('DELETE FROM votes WHERE track_id=?', tid), c.st('DELETE FROM listens WHERE track_id=?', tid)];
+    c.st('DELETE FROM votes WHERE track_id=?', tid), c.st('DELETE FROM listens WHERE track_id=?', tid), c.st('DELETE FROM sound WHERE track_id=?', tid)];
   if (t) st.push(c.st('INSERT INTO removed(fingerprint, path, title, reason, removed) VALUES(?,?,?,?,?)', t.fingerprint || '', t.path || '',
     [t.artist && t.artist !== c.artist ? t.artist : '', t.title].filter(Boolean).join(' – '), String(c.q.get('reason') || '').slice(0, 300), now()));
   await c.batch(st);
@@ -2898,7 +2905,85 @@ async function upTrack(c) {
   if (want.some(([, size], i) => !have[i] || have[i].size !== size)) throw new Err(409, 'A file is missing or not complete.');
   const keep = new Set(want.map(([k]) => k));
   await c.env.BUCKET.delete([`audio/${id}.flac`, ...originalKeys(id)].filter(k => !keep.has(k)));
-  return toolTrack(c);
+  const r = await toolTrack(c);
+  // the fingerprint of the old audio no longer fits; a missing or unusable new one never stops the upload
+  const snd = soundRow(b.sound);
+  await (snd ? soundSave(c, id, snd) : c.run('DELETE FROM sound WHERE track_id=?', id)).catch(() => {});
+  return r;
+}
+
+/* ---------------------------------------------------------------- sound fingerprints (static/sound.js)
+   The artist's browser listens to each track while it uploads and sends 512 numbers; the site keeps them with the
+   track. Nothing here sends them anywhere, and no public answer carries them.
+   The model that listens (78 MB) is too big for a site's own files, so it lies in the site's storage (R2, models/…).
+   It gets there once, when the owner asks for it in Admin → Storage: this Worker fetches the three files from
+   huggingface.co, where the model is published, and R2 only takes each one if it is exactly the file named here
+   (sha256). The request to Hugging Face carries no cookie and nothing about the music; Cloudflare adds the site's own
+   address to every request a Worker makes (the CF-Worker header), so Hugging Face sees that. The setting sound_model holds
+   the model's size while it is in storage; like hello_at it is not sent to pages. */
+const SOUND = { id: 'Xenova/larger_clap_music_and_speech@q8', dim: 512, repo: 'Xenova/larger_clap_music_and_speech', rev: 'e9fd5ac1dbf3280936a7fc3ec8a020453ff184db',
+  files: [['config.json', 596, '82a388031546d4dd20069ed73a39990baf033fa5f3b057386bc05ed09ece3322', 'application/json'],
+    ['preprocessor_config.json', 541, '9739f58296aa6f9ac18008fd0150fb2649bc554985fbde86d0a4041c882ac753', 'application/json'],
+    ['onnx/audio_model_quantized.onnx', 78155433, '021dd4fb962b4ed20cc3a6730b09e0ccf9f9c49931047032118a3b64828513a6', 'application/octet-stream']] };
+const SOUND_BYTES = SOUND.files.reduce((n, f) => n + f[1], 0), SOUND_FROM = 'https://huggingface.co';
+const soundKey = path => `models/${SOUND.repo}/${path}`;
+const setSetting = (c, k, v) => c.run('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, String(v));
+
+/* what a browser sent → what is stored, or null: this site's measure, 512 finite numbers of length 1 */
+function soundRow(o) {
+  if (!o || o.model !== SOUND.id || typeof o.vec !== 'string' || o.vec.length > 4096) return null;
+  let bytes;
+  try { bytes = Uint8Array.from(atob(o.vec), ch => ch.charCodeAt(0)); } catch { return null; }
+  if (bytes.length !== SOUND.dim * 4) return null;
+  const v = new Float32Array(bytes.buffer);
+  let len = 0;
+  for (const x of v) { if (!Number.isFinite(x)) return null; len += x * x; }
+  if (Math.abs(Math.sqrt(len) - 1) > 0.01) return null;
+  const whole = n => (Number.isInteger(n) && n >= 0 && n < 1e6 ? n : 0);
+  return { bytes, windows: whole(o.windows), silent: whole(o.silent) };
+}
+const soundSave = (c, id, r) => c.run(`INSERT INTO sound(track_id, model, vec, windows, silent, made) VALUES(?,?,?,?,?,?)
+  ON CONFLICT(track_id, model) DO UPDATE SET vec=excluded.vec, windows=excluded.windows, silent=excluded.silent, made=excluded.made`, id, SOUND.id, r.bytes.buffer, r.windows, r.silent, now());
+
+/* Admin → Storage: is the model here, and which tracks have their fingerprint */
+async function soundState(c) {
+  const [heads, rows] = await Promise.all([Promise.all(SOUND.files.map(f => c.env.BUCKET.head(soundKey(f[0])))), c.all('SELECT track_id FROM sound WHERE model=?', SOUND.id)]);
+  const ready = heads.every((h, i) => h && h.size === SOUND.files[i][1]);
+  if (ready !== !!+(await c.settings()).sound_model) await setSetting(c, 'sound_model', ready ? SOUND_BYTES : 0);   // the storage meter counts it
+  return json({ id: SOUND.id, model: { ready, bytes: SOUND_BYTES, from: new URL(SOUND_FROM).hostname }, have: rows.map(r => r.track_id) }, 200, { 'cache-control': 'no-store' });
+}
+async function soundModelGet(c) {
+  for (const [path, size, sha256, contentType] of SOUND.files) {
+    const key = soundKey(path), have = await c.env.BUCKET.head(key);
+    if (have && have.size === size) continue;
+    let r;
+    try { r = await fetch(`${c.env.SOUND_FROM || SOUND_FROM}/${SOUND.repo}/resolve/${SOUND.rev}/${path}`, { headers: { 'user-agent': 'mycel-site' } }); } catch { r = null; }
+    if (!r || !r.ok || !r.body) throw new Err(502, 'The model could not be fetched right now. Try again later.');
+    // R2 refuses the file unless it has exactly this length and these contents
+    try { await c.env.BUCKET.put(key, r.body.pipeThrough(new FixedLengthStream(size)), { sha256, httpMetadata: { contentType } }); }
+    catch { throw new Err(502, 'The model did not arrive whole, so it was not stored. Try again.'); }
+  }
+  await setSetting(c, 'sound_model', SOUND_BYTES);
+  return json({ ok: true, bytes: SOUND_BYTES });
+}
+async function soundModelDrop(c) {
+  await c.env.BUCKET.delete(SOUND.files.map(f => soundKey(f[0])));
+  await setSetting(c, 'sound_model', 0);
+  return json({ ok: true });
+}
+/* the model's files, for the owner's browser only; anything else under that address does not exist */
+function soundFile(c, path) {
+  const f = path.startsWith(SOUND.repo + '/') && SOUND.files.find(x => x[0] === path.slice(SOUND.repo.length + 1));
+  if (!f) throw new Err(404, 'not found');
+  return serveObject(c, soundKey(f[0]), { cache: 'private, max-age=31536000, immutable', type: f[3] });
+}
+/* a fingerprint made later, from the stored stream, for a track that has none */
+async function soundPut(c, id) {
+  if (!await c.first('SELECT 1 FROM tracks WHERE id=?', id)) throw new Err(404, 'No such track.');
+  const row = soundRow(await c.body());
+  if (!row) throw new Err(400, 'This fingerprint can’t be used.');
+  await soundSave(c, id, row);
+  return json({ ok: true });
 }
 
 /* ---------------------------------------------------------------- the page shell, with search and link-preview tags
@@ -3369,6 +3454,11 @@ const ROUTES = [
   R('POST', '/api/admin/upload/mpu/(create|complete|abort)', fromBrowser(upMpu), true),
   R('PUT', '/api/admin/upload/mpu/(part)', fromBrowser(upMpu), true),
   R('POST', '/api/admin/upload/track', fromBrowser(upTrack), true),
+  R('GET', '/api/admin/sound', fromBrowser(soundState), true),
+  R('POST', '/api/admin/sound/model', fromBrowser(soundModelGet), true),
+  R('DELETE', '/api/admin/sound/model', fromBrowser(soundModelDrop), true),
+  R('PUT', '/api/admin/sound/track/([\\w-]{4,40})', fromBrowser(soundPut), true),
+  R('GET', '/media/model/([\\w./-]+)', soundFile, true),
 ];
 
 export default {

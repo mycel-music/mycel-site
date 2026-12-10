@@ -21,7 +21,8 @@ document.documentElement.dataset.theme=t;document.querySelector('meta[name=theme
 <h2 class="sec-h"><b>Third-party software</b></h2>
 <div class="prose">
 <p>The upload in this site’s admin converts music in the browser, and a WAV or AIFF download is made in the visitor’s
-browser from the FLAC. They use the software listed here, in the folder
+browser from the FLAC. The upload can also listen to a track and note how it sounds (the
+<a href="#sound">sound fingerprint</a>). They use the software listed here, in the folder
 <code>/static/vendor/</code>. Mycel itself is under the AGPL-3.0; these parts keep their own licences. The full texts are on this
 page: tap a name to open one. None of the people or projects named here endorses Mycel.</p>
 <h3 id="lame">LAME, the MP3 encoder</h3>
@@ -2290,6 +2291,63 @@ In src/stdlib/qsort.c:
  ftp://gee.cs.oswego.edu/pub/misc/malloc.c
  Check before installing!
 */</pre></details>
+<h3 id="sound">Transformers.js and ONNX Runtime, for the sound fingerprint</h3>
+<p>When the artist has switched it on, the upload listens to each track in the artist’s browser and notes 512 numbers
+that describe its sound. Two libraries do that. <code>transformers.min.js</code> is Transformers.js 4.3.2 by Hugging Face, under the
+Apache License 2.0 (<a href="#apache">its text is on this page</a>); the file also contains @huggingface/tokenizers
+(Apache License 2.0), @huggingface/jinja (MIT licence) and the script part of ONNX Runtime Web.
+<a href="https://github.com/huggingface/transformers.js">github.com/huggingface/transformers.js</a></p>
+<p><code>ort-wasm-simd-threaded.wasm</code> and <code>ort-wasm-simd-threaded.mjs</code> are ONNX Runtime Web
+1.31.0-dev.20260914-8d85527a0 by Microsoft, under the MIT licence. ONNX Runtime contains software of others; their notices are
+in <a href="/static/vendor/onnxruntime-ThirdPartyNotices.txt" download>onnxruntime-ThirdPartyNotices.txt</a>, the file ONNX Runtime
+publishes for that version. <a href="https://github.com/microsoft/onnxruntime">github.com/microsoft/onnxruntime</a></p>
+<p>The model that listens is not among this site’s files. If the artist fetched it, it lies in the site’s own storage: the
+listening half of CLAP (“larger_clap_music_and_speech”) by LAION, under the Apache License 2.0, in the form Xenova
+prepared for browsers. <a href="https://huggingface.co/laion/larger_clap_music_and_speech">huggingface.co/laion/larger_clap_music_and_speech</a></p>
+<details class="tp" id="onnxruntime"><summary>MIT licence of ONNX Runtime</summary>
+<pre class="tp-text">MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre></details>
+<details class="tp" id="jinja"><summary>MIT licence of @huggingface/jinja</summary>
+<pre class="tp-text">MIT License
+
+Copyright (c) 2023 Hugging Face
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre></details>
 </div>
 </section>
 </div>
