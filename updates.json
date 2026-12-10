@@ -2,6 +2,14 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-11.2",
+      "date": "2026-12-11",
+      "lines": [
+        "Set-up → Payments now connects PayPal in ten numbered steps: where the two keys are on PayPal's developer site, then where they go in Cloudflare, each step one click.",
+        "Real money waits until test money works, then gets the same steps. Every way to Cloudflare's secrets now names the Compute menu, where Cloudflare has moved them."
+      ]
+    },
+    {
       "version": "2026-12-11.1",
       "date": "2026-12-10",
       "lines": [
