@@ -68,6 +68,10 @@ in every change.
 
 ## Script: `public/static/app.js`
 
+- **The player is its own file, `public/static/player.js`**, loaded before `app.js` (`mycelPlayer()`; its head says
+  what a page hands it). Mycel's own site takes this file and plays with it too, so it must not reach for anything in
+  `app.js`: what only an artist's site has (embedded players, listening stats, notes, chapters) stays in `app.js`.
+  After a change to either, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/player.mjs`.
 - **The mycelium simulator is its own file, `public/static/mycelium.js`**, loaded before `app.js`
   (`templates/index.html`). It knows nothing about the site: `/why`, the lab and the upload window draw with it, and
   Mycel's own site takes this very file. Change the simulator there and never copy it. A colony enters from the edges,

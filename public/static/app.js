@@ -64,7 +64,6 @@ function toast(msg, act) {   // act: { label, run } adds one button, e.g. Undo
   clearTimeout(toastT); toastT = setTimeout(hide, act ? 5000 : Math.min(5000, 2200 + Math.max(0, String(msg).length - 30) * 35));   // long ones stay longer
 }
 
-const fmtTime = s => { s = Math.round(s || 0); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 /* Dates people type are kept in one form: 2025, 2025-12 or 2025-12-01, so they look the same everywhere and sort rightly.
    readDate: { iso } if it is clear ('' for nothing), { either: [a, b, …] } if it could be several days, {} if it can't be read.
    Dots mean day first (01.12.2025, as in German); 01/12/2025 could be either, so it is never guessed.
@@ -213,33 +212,41 @@ const linkBtns = links => (links || []).length ? h('div.links', links.map(l => h
 
 /* ------------------------------------------------------------ player */
 
-/* One player bar for everything. The sound comes from one "engine" at a time: our own audio element, or an embedded
-   SoundCloud / Mixcloud / YouTube player that the bar remote-controls. Starting anything stops whatever played before. */
-const A = new Audio(); A.preload = 'metadata';
-/* iPhone: tell iOS this is music playback, so it keeps playing with the screen locked and ignores the silent switch
-   (Safari 16.4+); and keep the element in the page, which iOS's home-screen apps handle more reliably */
-const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
-A.setAttribute('playsinline', ''); A.hidden = true; document.body.append(A);
-const Q = { list: [], i: -1, ctx: null };
-const cur = () => Q.list[Q.i];
-const native = {
-  kind: 'audio',
-  get paused() { return A.paused; }, play() { A.play().catch(() => {}); }, pause() { A.pause(); },
-  get time() { return A.currentTime; }, get dur() { return A.duration || cur()?.duration || 0; }, seek(s) { A.currentTime = s; },
-};
-let E = native;
-const onEngine = () => { syncRows(); if (!E.paused) tick(); };
+/* One player bar for everything. The player itself is static/player.js (the queue, the audio element, the bar's
+   buttons, the waveform, keep playing and shuffle), which Mycel's own site uses too. Here is what only an artist's site
+   has: embedded SoundCloud / Mixcloud / YouTube players that the bar remote-controls (P.E is the "engine" the sound
+   comes from: the player's own audio element, P.native, or one of those), listening stats, notes and chapters. */
+const P = mycelPlayer({
+  el: { wave: $('#wave'), play: $('#pl-play'), prev: $('#pl-prev'), next: $('#pl-next'), go: $('#pl-go'), shuf: $('#pl-shuf'), cur: $('#pl-cur'), dur: $('#pl-dur') },
+  icon: name => I(name), store, say: m => toast(m),
+  src: t => streamUrl(t),
+  before(t) { listenStart(t); stopExternal(); if (t.remote) { loadExternal(t); return false; } },
+  show(t) {
+    api('play/' + t.id, {}).catch(() => {});
+    tipCount();
+    showBar(t, [t.artist || Q.ctx.artist, Q.ctx.title].filter(Boolean).join(' – '), Q.ctx.href, cover(t.cover, true) || coverOf(Q.ctx, true));
+    chNow = -1;
+    return { title: t.title, artist: t.artist || Q.ctx.artist || '', album: Q.ctx.title || '', art: cover(t.cover) || cover(Q.ctx.cover) };
+  },
+  state: () => syncRows(), marks: t => notesFor(t),
+  ended() { if (L.cur) { L.cur.done = 1; listenFlush(); } },
+  bag: skip => shuffled(skip),
+  /* keep playing: the next release in the home page's order */
+  async after(ctx) { const r = await radio(); if (!r.length) return null; const k = r.findIndex(p => p.slug === ctx?.slug), next = r[(k + 1) % r.length]; return { list: rTracks(next), say: `Keep playing: ${next.title}` }; },
+  async release(ctx) { const p = (await radio()).find(x => x.slug === ctx?.slug); return p ? rTracks(p) : null; },
+  modes() { document.querySelectorAll('.shuf-all').forEach(b => b.classList.toggle('on', PM.shuf)); },
+});
+const { A, Q, PM, IOS, native, cur, load, step, onEngine, syncModes, setShuffle, shuffleAll, drawWave } = P;
 
 function playTrack(tracks, t, ctx) {
-  if (cur() && cur().id === t.id) return E.paused ? E.play() : E.pause();
+  if (cur() && cur().id === t.id) return P.E.paused ? P.E.play() : P.E.pause();
   if (t.status !== 'ready') return toast(t.status === 'error' ? 'This file could not be processed' : S.site?.admin ? 'Still processing…' : 'This track isn’t streamable here');
   Q.list = tracks.filter(x => x.status === 'ready'); Q.i = Q.list.indexOf(t); Q.ctx = ctx;
   if (PM.shuf && RADIO) { Q.list = [{ ...t, _ctx: ctx }]; Q.i = 0; shuffled([t.id]).then(bag => { if (cur()?.id === t.id) Q.list.push(...bag); }).catch(() => {}); }
   load(); radio().catch(() => {});
 }
 function playMedia(list, m) {
-  if (cur() && cur().id === m.id) return E.paused ? E.play() : E.pause();
+  if (cur() && cur().id === m.id) return P.E.paused ? P.E.play() : P.E.pause();
   Q.list = list; Q.i = list.indexOf(m); Q.ctx = { title: 'Mixes & live', href: '/#mixes' };
   load();
 }
@@ -250,25 +257,6 @@ function showBar(t, ctxLine, href, img) {
   $('#pl-cover').src = img;
   document.documentElement.style.setProperty('--player', pl.offsetHeight + 'px');
 }
-async function load() {
-  const t = cur(); if (!t) return;
-  if (t._ctx) Q.ctx = t._ctx;   // keep playing / shuffle: each track brings its own release (cover, link, access)
-  listenStart(t);
-  stopExternal();
-  if (t.remote) return loadExternal(t);
-  E = native;
-  A.src = streamUrl(t);
-  A.play().catch(() => {});
-  api('play/' + t.id, {}).catch(() => {});
-  tipCount();
-  showBar(t, [t.artist || Q.ctx.artist, Q.ctx.title].filter(Boolean).join(' – '), Q.ctx.href, cover(t.cover, true) || coverOf(Q.ctx, true));
-  if ('mediaSession' in navigator) {
-    const img = cover(t.cover) || cover(Q.ctx.cover);
-    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || Q.ctx.artist || '', album: Q.ctx.title || '', artwork: img ? [{ src: img, sizes: '512x512', type: 'image/jpeg' }] : [] });
-  }
-  chNow = -1; syncRows(); drawWave();
-}
-
 /* ---- external engines */
 const script = (() => { const done = {}; return src => done[src] ||= new Promise((res, rej) => document.head.append(h('script', { src, onload: res, onerror: () => { delete done[src]; rej(new Error('Could not load the player')); } }))); })();
 /* Bot check for public forms: Cloudflare Turnstile when a site key is set. Invisible; it only shows itself (class .on) for visitors it needs to ask. */
@@ -330,7 +318,7 @@ const ytApi = () => window.YT?.Player ? Promise.resolve() : new Promise(res => {
 const PROVIDER = { youtube: 'YouTube', soundcloud: 'SoundCloud', mixcloud: 'Mixcloud' };
 
 function stopExternal() {
-  if (E !== native) { try { E.destroy(); } catch {} E = native; }
+  if (P.E !== native) { try { P.E.destroy(); } catch {} P.E = native; }
   const x = $('#ext'); x.hidden = true; $('#ext-box').replaceChildren(); x.className = '';
 }
 async function loadExternal(m) {
@@ -344,9 +332,9 @@ async function loadExternal(m) {
   // impl may override the getters (YouTube reads time/duration live), so copy property descriptors, not values
   const eng = impl => Object.defineProperties({ kind: m.provider, get paused() { return st.paused; }, get time() { return st.t; }, get dur() { return st.d; } },
     Object.getOwnPropertyDescriptors(impl));
-  const playing = v => { if (E.kind === m.provider && cur() === m) { st.paused = !v; onEngine(); } };
+  const playing = v => { if (P.E.kind === m.provider && cur() === m) { st.paused = !v; onEngine(); } };
   // while the provider's player loads, the bar controls nothing (it must not resume the previous track)
-  E = eng({ play() {}, pause() {}, seek() {}, destroy() {} });
+  P.E = eng({ play() {}, pause() {}, seek() {}, destroy() {} });
   const stale = () => cur() !== m;  // the listener moved on while this was loading
   try {
     if (m.provider === 'youtube') {
@@ -355,11 +343,11 @@ async function loadExternal(m) {
       /* iOS stops YouTube embeds when the screen locks; YouTube's desktop site in Safari keeps playing */
       const yid = (/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(m.url || '') || [])[1];
       if (IOS && yid) box.append(h('a.ext-bg', { href: `https://www.youtube.com/watch?v=${yid}&app=desktop`, target: '_blank', rel: 'noopener',
-        onclick: e => { const t = Math.floor(E.time || 0); e.currentTarget.href = `https://www.youtube.com/watch?v=${yid}&app=desktop${t ? '&t=' + t + 's' : ''}`; E.pause(); } },
+        onclick: e => { const t = Math.floor(P.E.time || 0); e.currentTarget.href = `https://www.youtube.com/watch?v=${yid}&app=desktop${t ? '&t=' + t + 's' : ''}`; P.E.pause(); } },
         'Keep playing with the screen locked: open on YouTube’s desktop site ', I('out')));
       const div = h('div'); box.append(div);
       let p;
-      E = eng({
+      P.E = eng({
         play() { p?.playVideo(); }, pause() { p?.pauseVideo(); }, seek(s) { p?.seekTo(s, true); st.t = s; },
         get time() { try { return p.getCurrentTime() || 0; } catch { return 0; } }, get dur() { try { return p.getDuration() || 0; } catch { return 0; } },
         destroy() { p?.destroy(); },
@@ -377,7 +365,7 @@ async function loadExternal(m) {
       w.bind(ev.PLAY, () => playing(true)); w.bind(ev.PAUSE, () => playing(false));
       w.bind(ev.FINISH, () => { playing(false); step(1); });
       w.bind(ev.PLAY_PROGRESS, e => { st.t = e.currentPosition / 1000; if (!st.d) w.getDuration(d => { st.d = d / 1000; }); });
-      E = eng({ play() { w.play(); }, pause() { w.pause(); }, seek(s) { w.seekTo(s * 1000); st.t = s; }, destroy() { f.remove(); } });
+      P.E = eng({ play() { w.play(); }, pause() { w.pause(); }, seek(s) { w.seekTo(s * 1000); st.t = s; }, destroy() { f.remove(); } });
     } else if (m.provider === 'mixcloud') {
       await script('https://widget.mixcloud.com/media/js/widgetApi.js');
       if (stale()) return;
@@ -391,7 +379,7 @@ async function loadExternal(m) {
         w.events.ended.on(() => { playing(false); step(1); });
         w.play();
       });
-      E = eng({ play() { w.ready.then(() => w.play()); }, pause() { w.ready.then(() => w.pause()); }, seek(s) { w.ready.then(() => w.seek(s)); st.t = s; }, destroy() { f.remove(); } });
+      P.E = eng({ play() { w.ready.then(() => w.play()); }, pause() { w.ready.then(() => w.pause()); }, seek(s) { w.ready.then(() => w.seek(s)); st.t = s; }, destroy() { f.remove(); } });
     }
   } catch (e) { toast(e.message); }
   syncRows(); drawWave();
@@ -399,13 +387,10 @@ async function loadExternal(m) {
 $('#pl-note').replaceChildren(I('note')); $('#pl-prev').replaceChildren(I('prev')); $('#ext-x').replaceChildren(I('close')); $('#pl-next').replaceChildren(I('next')); syncRows();
 $('#ext-x').onclick = () => { stopExternal(); syncRows(); };
 
-const step = d => { const n = Q.i + d; if (n >= 0 && n < Q.list.length) { Q.i = n; load(); } else if (d > 0 && n >= Q.list.length && (PM.go || PM.shuf)) onward(); };
-
 /* After the last track. "Keep playing" (on unless you switch it off) goes to the next release in the home page's
    order; "shuffle" plays everything you may hear in random order, every track once before any repeats, and with
    "with mixes" also the mixes from SoundCloud, Mixcloud and YouTube. The choice is kept in this browser. */
 /* keep playing is on at every visit (switching it off lasts for this visit only); shuffle and mixes are remembered */
-const PM = { go: true, shuf: store.get('pmShuf', false), mixes: store.get('pmMixes', false) };
 let RADIO = null;
 const radio = () => RADIO ||= api('radio').then(r => r.playlists).catch(e => { RADIO = null; throw e; });
 const rCtx = p => ({ title: p.title, artist: p.artist, cover: p.cover, id: p.id, slug: p.slug, href: '/p/' + p.slug, chapters: chaptersOf(p) });
@@ -417,68 +402,14 @@ async function shuffled(skip = []) {
   for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
   return all;
 }
-async function onward() {
-  try {
-    if (PM.shuf) { const bag = await shuffled(); if (!bag.length) return; Q.list = bag; Q.i = 0; return load(); }
-    const r = await radio(); if (!r.length) return;
-    const k = r.findIndex(p => p.slug === (cur()?._ctx || Q.ctx)?.slug), next = r[(k + 1) % r.length];
-    Q.list = rTracks(next); Q.i = 0; load(); toast(`Keep playing: ${next.title}`);
-  } catch {}
-}
-function syncModes() {
-  for (const [id, on] of [['#pl-go', PM.go], ['#pl-shuf', PM.shuf]]) { const b = $(id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
-  $('#pl-go').title = PM.go ? 'Keep playing is on: when a release ends, the next one starts' : 'Keep playing is off: the music stops at the end of a release';
-  $('#pl-shuf').title = PM.shuf ? `Shuffle is on: random across all the music${PM.mixes ? ', mixes included' : ''}` : 'Shuffle all the music';
-  document.querySelectorAll('.shuf-all').forEach(b => b.classList.toggle('on', PM.shuf));
-}
-async function setShuffle(on) {
-  PM.shuf = on; store.set('pmShuf', on); syncModes();
-  const t = cur(); if (!t) return;
-  try {
-    if (on) { Q.list = [t, ...await shuffled([t.id])]; Q.i = 0; toast(PM.mixes ? 'Shuffle: everything, mixes too' : 'Shuffle: everything'); }
-    else { const p = (await radio()).find(x => x.slug === (t._ctx || Q.ctx)?.slug); if (p) { Q.list = rTracks(p); Q.i = Math.max(0, Q.list.findIndex(x => x.id === t.id)); } toast('Shuffle off'); }
-  } catch {}
-}
-async function shuffleAll() {
-  PM.shuf = true; store.set('pmShuf', true); syncModes();
-  try { const bag = await shuffled(); if (!bag.length) return toast('Nothing to play yet'); Q.list = bag; Q.i = 0; load(); } catch (e) { toast(e.message); }
-}
 function syncRows() {
   const id = cur()?.id;
   setTimeout(() => document.querySelectorAll('section[id]').forEach(sec => { const r = sec.querySelector('.row.on');
     sec.classList.toggle('playing', !!r && (sec.classList.contains('closed') || (r.classList.contains('fx') && !sec.classList.contains('all')))); }));
   $('#pl-note').hidden = !canNote();
   document.querySelectorAll('.row[data-tid]').forEach(r => r.classList.toggle('on', r.dataset.tid === String(id)));
-  const want = E.paused ? 'play' : 'pause';
-  if ($('#pl-play').dataset.icon !== want) { $('#pl-play').dataset.icon = want; $('#pl-play').replaceChildren(I(want)); $('#pl-play').setAttribute('aria-label', E.paused ? 'Play' : 'Pause'); }
+  P.syncPlay();
 }
-function drawWave() {
-  const c = $('#wave'), t = cur(); if (!t || !c.clientWidth) return;
-  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, hgt = c.clientHeight;
-  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hgt * dpr); }
-  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
-  const cs = getComputedStyle(document.documentElement), css = { on: cs.getPropertyValue('--wave-on').trim(), off: cs.getPropertyValue('--wave').trim() };
-  const dur = E.dur || t.duration || 0, prog = dur ? E.time / dur : 0;
-  if (!t.peaks?.length) {  // embedded sources have no waveform: a plain progress line
-    g.fillStyle = css.off; g.fillRect(0, hgt / 2 - 1, w, 2);
-    g.fillStyle = css.on; g.fillRect(0, hgt / 2 - 1, w * prog, 2); g.fillRect(w * prog - 1, hgt / 2 - 6, 2, 12);
-  } else {
-    const n = Math.floor(w / 3), pk = t.peaks;
-    for (let i = 0; i < n; i++) {
-      const bh = Math.max(2, pk[Math.floor(i / n * pk.length)] / 100 * (hgt - 10));
-      g.fillStyle = i / n < prog ? css.on : css.off;
-      g.fillRect(i * 3, (hgt - bh) / 2, 2, bh);
-    }
-  }
-  const ns = dur ? notesFor(t) : [];
-  if (ns.length) {   // timestamped notes: a small accent marker at the top of the waveform
-    g.fillStyle = cs.getPropertyValue('--acc').trim();
-    for (const n of ns) { const x = Math.round(n.at / dur * w); g.beginPath(); g.moveTo(x - 4, 0); g.lineTo(x + 4, 0); g.lineTo(x, 6); g.closePath(); g.fill(); g.fillRect(x - .5, 0, 1, hgt); }
-  }
-  $('#pl-cur').textContent = fmtTime(E.time); $('#pl-dur').textContent = fmtTime(dur);
-}
-function tick() { drawWave(); if (!E.paused) requestAnimationFrame(tick); }
-
 /* Listening stats (see apiListen on the server): seconds actually heard (seeking doesn't count; after a long gap, as on
    a locked phone, only as much as the clock allows), the furthest point,
    and whether the track was finished. Sent on pause, track change, leaving the page, and once a minute. */
@@ -496,7 +427,7 @@ function listenFlush() {
     body: JSON.stringify({ id: p.id, slug: p.slug, track: p.track, sec: Math.round(p.sec), max: Math.round(p.max), dur: Math.round(p.dur), done: p.done }) }).catch(() => {});
 }
 A.addEventListener('timeupdate', () => {
-  const p = L.cur; if (!p || E !== native) return;
+  const p = L.cur; if (!p || P.E !== native) return;
   const at = A.currentTime;
   if (L.last !== null && !A.paused) { const d = at - L.last, real = (Date.now() - L.at) / 1000 * (A.playbackRate || 1); if (d > 0 && d < real + 1.5) p.sec += d; }
   L.last = at; L.at = Date.now(); p.max = Math.max(p.max, at); if (A.duration) p.dur = A.duration;
@@ -506,27 +437,11 @@ A.addEventListener('playing', () => { L.last = A.currentTime; L.at = Date.now();
 setInterval(() => { if (!A.paused) listenFlush(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') listenFlush(); });
 window.addEventListener('pagehide', listenFlush);
-A.addEventListener('play', () => { if (E === native) onEngine(); });
-A.addEventListener('pause', () => { listenFlush(); if (E === native) syncRows(); });
-/* iPhone, screen locked (above all the home-screen app): once a track has ended, iOS shuts the sound off and the next
-   track "plays" in silence. So the next track starts a moment before the end, while the sound is still on; and coming
-   back to the app, a track that claims to play but doesn't move is restarted where it is. */
-let ending = false;
-const finish = () => { if (ending) return; ending = true; if (L.cur) { L.cur.done = 1; listenFlush(); } if (E === native) step(1); setTimeout(() => { ending = false; }, 1500); };
-const hasNext = () => Q.i + 1 < Q.list.length || PM.go || PM.shuf;
-A.addEventListener('timeupdate', () => { if (E === native && document.hidden && A.duration > 5 && A.duration - A.currentTime < .4 && !A.paused && hasNext()) finish(); });
-A.addEventListener('ended', finish);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden || E !== native || A.paused || !A.src) return;
-  const at = A.currentTime;
-  setTimeout(() => { if (!A.paused && A.currentTime === at) { const src = A.src; A.src = src; A.currentTime = at; A.play().catch(() => {}); } }, 1200);
-});
-if ('mediaSession' in navigator) { A.addEventListener('play', () => { navigator.mediaSession.playbackState = 'playing'; }); A.addEventListener('pause', () => { navigator.mediaSession.playbackState = 'paused'; }); }
-A.addEventListener('loadedmetadata', drawWave);
+A.addEventListener('pause', listenFlush);
 /* the chapter playing now: marked on the release page, and the title in the player and on the lock screen */
 let chNow = -1;
 A.addEventListener('timeupdate', () => {
-  const ch = Q.ctx?.chapters, t = cur(); if (!ch || !t || E !== native) { chNow = -1; return; }
+  const ch = Q.ctx?.chapters, t = cur(); if (!ch || !t || P.E !== native) { chNow = -1; return; }
   let k = -1; ch.forEach((c, i) => { if (c.at != null && A.currentTime >= c.at) k = i; });
   document.querySelectorAll(`.ch-l[data-tid="${t.id}"] li`).forEach((li, i) => li.classList.toggle('on', i === k));
   if (k === chNow) return;
@@ -535,37 +450,10 @@ A.addEventListener('timeupdate', () => {
   if ('mediaSession' in navigator) { const img = cover(t.cover) || cover(Q.ctx.cover);
     navigator.mediaSession.metadata = new MediaMetadata({ title, artist: t.artist || Q.ctx.artist || '', album: Q.ctx.title || '', artwork: img ? [{ src: img, sizes: '512x512', type: 'image/jpeg' }] : [] }); }
 });
-A.addEventListener('seeked', drawWave);
-A.addEventListener('error', () => { if (A.src && E === native) toast('Could not play this track'); });
-$('#pl-play').onclick = () => E.paused ? E.play() : E.pause();
-$('#pl-prev').onclick = () => E.time > 3 ? E.seek(0) : step(-1);
-$('#pl-next').onclick = () => step(1);
+A.addEventListener('error', () => { if (A.src && P.E === native) toast('Could not play this track'); });
 $('#pl-go').replaceChildren(I('onward')); $('#pl-shuf').replaceChildren(I('shuffle'));
-$('#pl-go').onclick = () => { PM.go = !PM.go; syncModes(); toast(PM.go ? 'Keep playing: on' : 'Keep playing: off'); };
-$('#pl-shuf').onclick = () => setShuffle(!PM.shuf);
 syncModes();
 $('#pl-note').onclick = () => openNote();
-{
-  const c = $('#wave'); let seeking = false;
-  const seek = e => { const r = c.getBoundingClientRect(), d = E.dur || cur()?.duration; if (d) E.seek(Math.min(d - .1, Math.max(0, (e.clientX - r.left) / r.width * d))); drawWave(); };
-  c.addEventListener('pointerdown', e => { seeking = true; c.setPointerCapture(e.pointerId); seek(e); });
-  c.addEventListener('pointermove', e => seeking && seek(e));
-  c.addEventListener('pointerup', () => seeking = false);
-  c.addEventListener('pointercancel', () => seeking = false);
-  window.addEventListener('resize', drawWave);
-}
-if ('mediaSession' in navigator) {
-  const ms = navigator.mediaSession;
-  ms.setActionHandler('previoustrack', () => step(-1)); ms.setActionHandler('nexttrack', () => step(1));
-  ms.setActionHandler('play', () => E.play()); ms.setActionHandler('pause', () => E.pause());
-  try { ms.setActionHandler('seekto', e => E.seek(e.seekTime)); } catch {}
-}
-document.addEventListener('keydown', e => {
-  if (e.target.closest('input,textarea,select,button,a') || !cur() || e.metaKey || e.ctrlKey) return;
-  if (e.key === ' ') { e.preventDefault(); E.paused ? E.play() : E.pause(); }
-  if (e.key === 'ArrowRight') E.seek(E.time + 10);
-  if (e.key === 'ArrowLeft') E.seek(Math.max(0, E.time - 10));
-});
 
 /* ------------------------------------------------------------ shell + routing */
 
@@ -1833,7 +1721,7 @@ function chaptersOf(p) {
   return ch.some(c => c.at != null) ? ch : null;
 }
 function playAt(p, t, at) {
-  if (cur()?.id === t.id) { E.seek(at); if (E.paused) E.play(); return; }
+  if (cur()?.id === t.id) { P.E.seek(at); if (P.E.paused) P.E.play(); return; }
   playTrack(p.tracks, t, ctxOf(p));
   const go = () => { A.removeEventListener('loadedmetadata', go); A.currentTime = at; };
   A.addEventListener('loadedmetadata', go);
@@ -1975,8 +1863,8 @@ async function post(slug, body) {
 }
 function openNote() {
   if (!canNote()) return;
-  const t = cur(), slug = Q.ctx.slug, at = Math.floor(E.time), was = !E.paused;
-  E.pause();
+  const t = cur(), slug = Q.ctx.slug, at = Math.floor(P.E.time), was = !P.E.paused;
+  P.E.pause();
   if (T.slug === slug && (T.team || S.site.admin)) return openThread(S.pl, t, at, was);
   const me = store.get('me', {});
   const text = h('textarea', { rows: 3, required: true, placeholder: 'What happens here? “Hi-hats too loud”, “love this break”…' });
@@ -1990,7 +1878,7 @@ function openNote() {
       await api('feedback?' + qsOf(slug), { slug, track: t.id, at, text: text.value, email: email.value, name: name.value, website: hp.value, ts: await hc.token() });
       const all = store.get('notes', {}); (all[slug] ||= []).push({ track_id: t.id, at, text: text.value.trim(), created: Date.now() / 1000 }); store.set('notes', all);
       closeModal(); toast(`Note saved at ${fmtTime(at)}`); drawWave(); refreshThreads();
-      if (was) E.play();
+      if (was) P.E.play();
     } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
   } },
     h('p.mut', `${t.title} · ${fmtTime(at)}`), h('label.f', h('span', 'Note'), text),
@@ -2126,7 +2014,7 @@ function openThread(p, t, at = null, resume = false) {
   openModal(h('h2', t ? t.title : 'Team chat'), t ? voteBar(p, t) : null, h('p.mut', t ? `Track ${p.tracks.indexOf(t) + 1} of “${p.title}” · visible to everyone with a link to this release` : `“${p.title}” · visible to everyone with a link to this release`), c.el);
   setTimeout(() => c.box.focus(), 60);
   const poll = setInterval(async () => {   // new messages from the others while the thread is open
-    if (!c.el.isConnected) { clearInterval(poll); if (resume) E.play(); return; }
+    if (!c.el.isConnected) { clearInterval(poll); if (resume) P.E.play(); return; }
     if (c.el.querySelector('.bub-e')) return;   // not while you're editing a message
     const sig = () => T.msgs.map(m => m.id + ':' + (m.edited || '')).join();
     const n = sig(); await loadThread(p.slug); if (sig() !== n) { c.el.draw(); drawWave(); refreshThreads(); }
@@ -2160,7 +2048,7 @@ function refreshThreads() {
   document.querySelectorAll('.row[data-tid] .chat-n-c').forEach(b => { const n = T.msgs.filter(m => m.track_id === b.dataset.tid).length; b.textContent = n || ''; });
 }
 function jump(p, t, at) {
-  if (cur()?.id === t.id) { E.seek(at); if (E.paused) E.play(); return drawWave(); }
+  if (cur()?.id === t.id) { P.E.seek(at); if (P.E.paused) P.E.play(); return drawWave(); }
   playTrack(p.tracks, t, ctxOf(p));
   A.addEventListener('loadedmetadata', () => { A.currentTime = at; }, { once: true });
 }
