@@ -117,8 +117,8 @@ Then, in any order:
 
 - **Settings:** log in at `/admin`: Your page (name, bio, links, legal details, the look), Set-up → Features, then
   Money → Shop for PayPal.
-- **Domain:** in the Cloudflare dashboard, Workers & Pages → the site → Settings → Domains & Routes → Add → Custom
-  domain. Nothing is edited in the config. Open the site once through the new address and it becomes the main one
+- **Domain:** in the Cloudflare dashboard, Compute → Workers & Pages → the site → the Domains tab, and add a custom
+  domain there. Nothing is edited in the config. Open the site once through the new address and it becomes the main one
   (Admin → Set-up → Address shows and changes it). The workers.dev address and links sent from it keep working. The
   domain must be in the same Cloudflare account (a Custom Domain needs an active Cloudflare zone); a subdomain such as
   `music.yourlabel.com` works too. A domain bought elsewhere is onboarded in Cloudflare first: Cloudflare copies its

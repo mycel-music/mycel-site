@@ -156,8 +156,9 @@ try {
         await own('/api/admin/settings', { body: { site_url: '' } });
         await page.goto(site.base + '/admin/address'); await page.waitForTimeout(900);
         let t = await page.locator('#app').innerText(), sc = await scan();
-        check(/No domain of your own yet/.test(t) && t.includes(`localhost:${site.port}`) && /Domains & Routes/.test(t) && await page.locator('.checks li.no svg').count() === 1, `${tag}: Address says there is no own domain yet, where the site is, and how to add one, with a drawn mark`);
-        check(/Bought your domain elsewhere/.test(t) && /nameservers/.test(t) && /email keep working/.test(t), `${tag}: … and how a domain bought elsewhere comes to Cloudflare without breaking its website and email`);
+        check(/No domain of your own yet/.test(t) && t.includes(`localhost:${site.port}`) && /Open the “Domains” tab/.test(t) && await page.locator('.checks li.no svg').count() === 1, `${tag}: Address says there is no own domain yet, where the site is, and how to add one, with a drawn mark`);
+        check(await page.locator('ol.steps').first().locator('> li > b').count() === 6 && /custom domain/.test(t) && await page.evaluate(() => [...document.querySelectorAll('ol.steps > li')].every(li => { const b = li.querySelector('b'), s = li.querySelector('span'); return !s || s.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1; })), `${tag}: … as six numbered steps, what to click on its own line and the explanation under it`);
+        check(/Bought your domain somewhere else/i.test(t) && await page.locator('ol.steps').nth(1).locator('> li').count() === 4 && /you keep paying for it there/.test(t) && /nameservers/.test(t) && /email keep working/.test(t), `${tag}: … and how a domain bought elsewhere comes to Cloudflare without breaking its website and email`);
         check(!sc.hits.length && !sc.wide, `${tag}: Address has no stray text and is not too wide`, [...sc.hits, sc.wide && 'too wide'].filter(Boolean).join(' | '));
         if (shots) await page.screenshot({ path: join(shots, `${engine}-${sz}-${theme}-address-new.png`), fullPage: true });
         const field = page.locator('[data-set="site_url"]');

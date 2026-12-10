@@ -1107,6 +1107,13 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .checks li small { display: block; color: var(--mut); font-size: inherit; }
 .checks a { text-decoration: underline; }
 .checks-w > .msg { margin: 0 0 var(--sp-3); }
+/* numbered steps through another service's menus: what to do on a line of its own, the explanation under it, never run together */
+.steps { margin: var(--sp-3) 0; padding-left: 1.6em; font-size: var(--fs-small); line-height: var(--lh-text); color: var(--mut); }
+.steps li { padding: var(--sp-2) 0 var(--sp-2) var(--sp-1); }
+.steps li::marker { font-family: var(--mono); color: var(--mut); }
+.steps b, .steps span { display: block; }
+.steps b { color: var(--fg); font-weight: var(--fw-medium); }
+.steps code { font-size: var(--fs-cap); overflow-wrap: anywhere; }
 /* the check before you offer: each line jumps to its field */
 .offer-checks .linkish { color: inherit; text-align: left; }
 /* a field reached from that list, marked for a moment */

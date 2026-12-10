@@ -3882,14 +3882,30 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         f('Cloudflare Turnstile site key (bot check on public forms)', 'turnstile_site_key', { ph: '0x4AAAA…' })),
       storage: () => storageSection(d),
       address: () => { const a = d.address, host = u => u.replace(/^https?:\/\//, ''), own = a.fixed || !!st.site_url;
+        const step = (what, why) => h('li', h('b', what), why && h('span', why));
+        const name = (/^([^.]+)\.[^.]+\.workers\.dev$/.exec(host(a.here)) || [])[1];   // the Worker's name, as Cloudflare lists it
         return section('Your site’s address', { about: 'Every site starts on an address from Cloudflare (…workers.dev). With a domain of your own, people and search engines find you under your name. The first address keeps working, so links you already sent stay good.' },
-          checkBox([checkRow(own, `Your main address is ${host(a.main)}`, 'No domain of your own yet',
-            [`Your site works as it is, at ${host(a.here)}. For your own name you need a domain in the same Cloudflare account: buy one there (about $10 a year), or bring one you already have. Then add it, or a part of it such as music.yourname.com, to this site: `,
-              'Workers & Pages → this site → Settings → Domains & Routes → Add → Custom domain. Open your site once through the new address, and it becomes the main one by itself.'])],
-            !own && [h('b', 'Bought your domain elsewhere, perhaps for another website? '), 'Onboard it in Cloudflare first, before the step above. Cloudflare copies its records and names two nameservers to set where you bought it. Before you switch, compare the records with the old list and add any that are missing, so your website and email keep working; switch DNSSEC off there if it is on. The switch can take up to a day.']),
+          checkBox([checkRow(own, `Your main address is ${host(a.main)}`, 'No domain of your own yet', `Your site works as it is, at ${host(a.here)}.`)]),
+          /* one click per step, what to click on a line of its own and the explanation under it: the whole way was one
+             sentence once, and a pilot artist who had just bought a domain could not follow it */
+          !own && subSection('Give your site its own name',
+            h('ol.steps.measure-m',
+              step('Have a domain in the same Cloudflare account as this site', 'You can buy one there, under Domains →\u00a0Registrations, for about $10 a year. A domain you bought somewhere else works too: the part below says how.'),
+              step('In Cloudflare, open Compute →\u00a0Workers & Pages', 'In the menu on the left, under “Build”.'),
+              step('Click this site in the list', name ? ['It is called ', h('code', name), '.'] : 'It has the name you gave it when you set it up.'),
+              step('Open the “Domains” tab and add a custom domain', 'The tabs run along the top of the site’s page: Overview, Metrics, Deployments and so on. Under Domains, press the button that adds one and choose “Custom domain”.'),
+              step('Type the address you want and confirm', 'Either your domain itself, or a part of it such as music.yourname.com if the domain already leads to another website.'),
+              step('Wait a minute or two, then open your site through the new address', 'It becomes the main address by itself, and this page shows a tick.'))),
+          !own && subSection('Bought your domain somewhere else?',
+            h('p.measure-m', 'That works too. The domain stays where you bought it, and you keep paying for it there. What moves to Cloudflare is only its signpost: the list that says where your website and your email live.'),
+            h('ol.steps.measure-m',
+              step('Add your domain to Cloudflare', 'In the menu on the left, open Domains →\u00a0Overview, press “Onboard a domain” and type your domain. The free plan is enough.'),
+              step('Check the list Cloudflare shows you', 'Cloudflare copies the signpost entries it can find. If the domain already has a website or email, compare them with the list at the place where you bought it and add any that are missing. That is what makes your website and email keep working.'),
+              step('Enter Cloudflare’s two nameservers where you bought the domain', 'Cloudflare gives you two names. In the domain’s settings at the seller, put them in place of the ones that are there. If a setting called DNSSEC is switched on there, switch it off first.'),
+              step('Wait until Cloudflare says the domain is active', 'Cloudflare sends you an email. It often takes an hour and can take up to a day. Then go on with step 2 above.'))),
           own && a.here !== a.main && h('p.msg.measure-m', `Right now you are looking at the site through ${host(a.here)}. Search engines are pointed to the main address.`),
           a.fixed ? h('p.msg.measure-m', 'The main address is written in this site’s config file (', h('code', 'SITE_URL'), '), so it can’t be changed here.')
-            : subSection('Main address', f('The one address search engines list. Empty = your own domain, as soon as the site is opened through it', 'site_url', { ph: 'music.example.com' })),
+            : subSection('Main address', h('p.measure-m', 'The one address search engines list. Leave it empty and it becomes your own domain as soon as the site is opened through it.'), f('Address', 'site_url', { ph: 'music.example.com' })),
           /* "I'm here" (sayHello() in the worker): said in full, with what was last sent */
           (hi => subSection('Your site says hello to Mycel',
             h('p', 'At most once a day, on its first visit of the day, your site tells the Mycel network that it is here: its address, the version of Mycel it runs, and your artist name. That is how Mycel knows who is part of the network.'),
