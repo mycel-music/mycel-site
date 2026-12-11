@@ -4182,23 +4182,25 @@ async function admUpdates() {
   const m = S.site.mycel || {}, newest = m.stamp?.repo && m.stamp.workflow ? await updNewest() : null, s = updState(newest);
   const fact = (a, b) => h('div.ov-fact', h('span.t-cap', a), h('i'), h('span', b));
   const act = (label, k, solid) => h('button.btn' + (solid ? '.solid' : ''), { type: 'button', 'data-upd': k, onclick: () => updDialog(k) }, label, I('out'));
-  const day = d => dateWords(String(d).slice(0, 10)).replace(/ /g, '\u00a0');   // a date never breaks in two
+  /* a version gets its date the day it reaches stable: until then (a site that follows main) it has none */
+  const day = d => d ? dateWords(String(d).slice(0, 10)).replace(/ /g, '\u00a0') : '';   // a date never breaks in two
+  const out = v => v?.date ? `came out on ${day(v.date)}` : 'is out';
   const C = {
     off: ['Updates are not on yet', 'Turn them on once, and your site keeps up with Mycel by itself: fixes and new features arrive within a day, and you can pause or undo any update.',
       [['Your version', m.version], ['Updates', 'Not on']], [act('Turn on updates', 'on', true)], 'It takes a minute in GitHub, where your site’s code is kept. Nothing about your music, texts or look changes.'],
     ok: ['Up to date', newest ? 'Your site runs the newest version of Mycel. The next one arrives by itself within a day of coming out.'
       : 'Updates are on: each new version of Mycel arrives by itself within a day of coming out. GitHub didn’t answer just now, so this page can’t say whether one is out.',
       [['Your version', m.version], s.since && ['On your site since', day(s.since)], ['Updates', 'On']], [act('Pause updates', 'pause'), s.undo && act('Undo this update', 'undo')]],
-    coming: ['A new version is on its way', `Version ${s.next?.version} came out on ${day(s.next?.date)}. It arrives by itself within a day; you don’t need to do anything.`,
+    coming: ['A new version is on its way', `Version ${s.next?.version} ${out(s.next)}. It arrives by itself within a day; you don’t need to do anything.`,
       [['Your version', m.version], ['Coming', s.next?.version], ['Updates', 'On']], [act('Update now', 'now'), act('Pause updates', 'pause')]],
     paused: ['Updates are paused', 'Your site stays as it is until you resume. New versions wait for you; nothing is lost.',
       [['Your version', m.version], ['Paused since', day(s.since)], s.next && ['Waiting', s.next.version]], [act('Resume updates', 'resume', true)]],
     undone: [`You went back to ${m.version}`, `You undid the update to ${s.undid} on ${day(s.since)}, and updates are paused, so it doesn’t come back by itself. When you are ready, resume: the newest version comes at once.`,
       [['Your version', m.version], ['Undone', s.undid], ['Updates', 'Paused']], [act('Resume updates', 'resume', true)], 'What the update added to your site’s data stays; the version before it works with that.'],
-    late: ['An update didn’t arrive', `Version ${s.next?.version} came out on ${day(s.next?.date)}, but it hasn’t reached your site. Your site works as before. GitHub shows what went wrong on the last run.`,
-      [['Your version', m.version], ['Waiting since', day(s.next?.date)], ['Updates', 'On']], [act('See the last run', 'late', true), act('Try again now', 'now')]],
+    late: ['An update didn’t arrive', `Version ${s.next?.version} ${out(s.next)}, but it hasn’t reached your site. Your site works as before. GitHub shows what went wrong on the last run.`,
+      [['Your version', m.version], s.next?.date && ['Waiting since', day(s.next.date)], ['Updates', 'On']], [act('See the last run', 'late', true), act('Try again now', 'now')]],
   }[s.k];
-  const row = (v, tag) => h('li', h('span.upd-v', h('span', v.version, tag), h('small', day(v.date))), h('ul', (v.lines || []).map(l => h('li', l))));
+  const row = (v, tag) => h('li', h('span.upd-v', h('span', v.version, tag), h('small', v.date ? day(v.date) : 'no date yet')), h('ul', (v.lines || []).map(l => h('li', l))));
   const list = h('section.panel.sec', h('div.sec-top', h('h2', 'What came with your version')),
     h('ul.upd-vers', s.next && row(s.next, h('span.tag' + (s.k === 'late' ? '.hot' : ''), s.k === 'paused' || s.k === 'undone' ? 'waiting' : 'coming')),
       row(m, h('span.tag.ok', 'yours')), (m.older || []).map(v => row(v))));
@@ -4238,7 +4240,7 @@ async function admOverview(d) {
     const u = updState(newest), line = (ic, t, about) => h('li', admIc(ic), h('div', h('b', t), h('small', about)), to('updates', 'Updates'));
     return u.k === 'off' ? todo(false, 'Turn on updates', 'Once, in GitHub: then fixes and new features reach your site by themselves.', to('updates', 'Updates'))
       : u.k === 'paused' || u.k === 'undone' ? line('upd-paused', 'Updates are paused', `Since ${dateWords(u.since)}.${u.next ? ` ${u.next.version} is waiting for you.` : ''}`)
-      : u.k === 'late' ? line('upd-late', 'An update didn’t arrive', `${u.next.version} came out on ${dateWords(u.next.date)}. Your site works as before.`) : null;
+      : u.k === 'late' ? line('upd-late', 'An update didn’t arrive', `${u.next.version} ${u.next.date ? `came out on ${dateWords(u.next.date)}` : 'is out'}. Your site works as before.`) : null;
   }
   function OV_CARDS() { return h('div.ov-cards',
       card('releases', 'Music', 'Releases, mixes, gigs and merch.', fact('Releases', `${pls.length} · ${pub} public`), fact('Tracks', d.tracks.length)),

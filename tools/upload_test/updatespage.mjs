@@ -160,6 +160,23 @@ try {
       await ctx.close();
       await site.api('POST', '/api/admin/settings', { first_steps: 'off' });
     }
+    /* a version gets its date the day it reaches stable: a site that follows main runs one without, and the newest on its
+       channel may have none either. The page then says so instead of printing a date it doesn't have */
+    {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.base }]);
+      const page = await ctx.newPage(), { date: _, ...undated } = NEWER;
+      await page.route('https://raw.githubusercontent.com/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ versions: [undated] }) }));
+      await page.route('**/api/site', async r => { const a = await r.fetch(), j = await a.json(); if (j.mycel) { j.mycel.stamp = STAMP; delete j.mycel.date; } r.fulfill({ response: a, json: j }); });
+      await page.goto(site.base + '/admin/updates'); await page.waitForSelector('.upd-state');
+      const got = await page.evaluate(() => ({ state: document.querySelector('.upd-state')?.dataset.state, lead: document.querySelector('.upd-lead')?.textContent,
+        dates: [...document.querySelectorAll('.upd-vers > li')].slice(0, 2).map(li => li.querySelector('.upd-v small')?.textContent),
+        stray: /\b(false|null|undefined|NaN|Invalid)\b/.test(document.querySelector('#app')?.innerText || '') }));
+      check(got.state === 'coming' && /^Version 2099-01-01\.1 is out\. /.test(got.lead), 'no date on the newest version: it “is out”, and it is never counted as late', `${got.state}: ${got.lead}`);
+      check(JSON.stringify(got.dates) === '["no date yet","no date yet"]', 'no date on a version in the list: “no date yet”', JSON.stringify(got.dates));
+      check(!got.stray, 'and nothing stray in the page');
+      await ctx.close();
+    }
     await browser.close();
   }
 } finally {
