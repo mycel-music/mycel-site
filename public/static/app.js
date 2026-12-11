@@ -1003,7 +1003,7 @@ async function viewHome() {
 
 /* Mycel's home: where a site without the invite form sends artists who want one, and where every site's footer
    (“Made with Mycel”, the same on all, not a setting) links to */
-const MYCEL_URL = 'https://mycelmusic.com';
+const MYCEL_URL = 'https://mycelhub.com';
 const shopOn = () => S.site.settings.shop === 'on';
 /* The way into /why from the home page: a card set on the hero's lines (label on the crumb's line, top level with the
    headline, bottom level with the last row on the left), with a mycelium growing on it (below). */

@@ -3168,7 +3168,7 @@ async function mycelHello(c) {
    …workers.dev address. Never a computer, a test name, or the preview of a single version.
    There is no setting for it in the admin; Admin → Set-up → Address says what was sent and when. MYCEL_HUB in the
    config names another network (the tests use it). */
-const MYCEL_HUB = 'https://mycelmusic.com', HELLO_EVERY = 86400, HELLO_RETRY = 3600;
+const MYCEL_HUB = 'https://mycelhub.com', HELLO_EVERY = 86400, HELLO_RETRY = 3600;
 let helloWait = 0;   // this copy of the Worker says nothing before this time: one hello at a time, and an hour's pause after one that failed
 function helloAddress(c) {
   const host = c.url.hostname, main = c.env.SITE_URL || c._settings?.site_url;

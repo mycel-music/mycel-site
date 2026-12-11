@@ -86,12 +86,12 @@ try {
 
   /* ---------------------------------------------------------------- "I am a Mycel site", for the setup guide */
   console.log('\nthe answer other pages may read');
-  const hello = await ask('/.well-known/mycel', { xsite: false, headers: { origin: 'https://mycelmusic.com' } });
+  const hello = await ask('/.well-known/mycel', { xsite: false, headers: { origin: 'https://mycelhub.com' } });
   check(hello.status === 200 && hello.json?.mycel === 1 && hello.json.name === (await settings()).artist && hello.json.version === VERSION && Object.keys(hello.json).length === 3, 'it says “a Mycel site”, its name and the version, nothing more', hello.text);
   check(hello.headers['access-control-allow-origin'] === '*' && !hello.headers['set-cookie'], 'any page may read it; it sets no cookie');
   check(!hello.text.includes(keys.sync) && !hello.text.includes(keys.secret) && JSON.stringify(Object.keys((await own('/.well-known/mycel')).json)) === '["mycel","name","version"]', 'the signed-in owner gets the same three things');
   check((await ask('/.well-known/mycel', { method: 'POST', body: {} })).status !== 200, 'it only answers a plain GET');
-  check(!(await ask('/api/site', { xsite: false, headers: { origin: 'https://mycelmusic.com' } })).headers['access-control-allow-origin'], 'the site’s own data still allows no other page');
+  check(!(await ask('/api/site', { xsite: false, headers: { origin: 'https://mycelhub.com' } })).headers['access-control-allow-origin'], 'the site’s own data still allows no other page');
 
   /* ---------------------------------------------------------------- the main address */
   console.log('\nthe main address');
@@ -140,7 +140,7 @@ try {
           check(await page.title() === 'Admin – My music', 'Admin’s title: “Admin – My music”', await page.title());
           await page.goto(site.base + '/'); await page.waitForTimeout(800);   // the footer credit: the same on every site, and no setting for it
           const by = await page.evaluate(() => { const s = document.querySelector('#foot .foot-l span'), l = s?.querySelector('a'); return { text: s?.textContent, href: l?.href }; });
-          check(by.text === 'Made with Mycel' && by.href === 'https://mycelmusic.com/', 'the footer says “Made with Mycel”, linked to mycelmusic.com', JSON.stringify(by));
+          check(by.text === 'Made with Mycel' && by.href === 'https://mycelhub.com/', 'the footer says “Made with Mycel”, linked to mycelhub.com', JSON.stringify(by));
           await page.goto(site.base + '/admin/profile'); await page.waitForTimeout(800);
           const sets = await page.evaluate(() => [...document.querySelectorAll('.adm-pg [data-set]')].map(x => x.dataset.set));
           check(sets.includes('genres') && !sets.some(k => /credit/.test(k)), 'Profile has no fields for the footer credit', sets.join(' '));
