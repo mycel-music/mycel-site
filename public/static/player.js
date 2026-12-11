@@ -24,6 +24,7 @@
 const fmtTime = s => { s = Math.round(s || 0); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 
 function mycelPlayer(o) {
+  const fin = v => Number.isFinite(v) && v > 0 ? v : 0;   // a length or time that is a real number, else 0
   const el = o.el, say = o.say || (() => {}), store = o.store || { get: (k, d) => d, set() {} };
   /* The sound comes from one "engine" at a time: our own audio element, or an engine the page puts in its place (an
      embedded player that the bar remote-controls). Starting anything stops whatever played before. */
@@ -38,7 +39,9 @@ function mycelPlayer(o) {
   const native = {
     kind: 'audio',
     get paused() { return A.paused; }, play() { A.play().catch(() => {}); }, pause() { A.pause(); },
-    get time() { return A.currentTime; }, get dur() { return A.duration || cur()?.duration || 0; }, seek(s) { A.currentTime = s; },
+    /* while a file loads, Safari can report its length as Infinity (or NaN): then the length the page knows counts, and a
+       seek to a time that is not a number is ignored instead of throwing */
+    get time() { return A.currentTime; }, get dur() { return fin(A.duration) || cur()?.duration || 0; }, seek(s) { if (Number.isFinite(s)) A.currentTime = s; },
   };
   let E = native;
   function syncPlay() {
@@ -97,7 +100,7 @@ function mycelPlayer(o) {
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hgt * dpr); }
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
     const cs = getComputedStyle(document.documentElement), css = { on: cs.getPropertyValue('--wave-on').trim(), off: cs.getPropertyValue('--wave').trim() };
-    const dur = E.dur || t.duration || 0, prog = dur ? E.time / dur : 0;
+    const dur = fin(E.dur) || fin(t.duration), prog = dur ? Math.min(1, fin(E.time) / dur) : 0;
     if (!t.peaks?.length) {  // no waveform (an embedded source, or a track whose waveform the page doesn't have): a plain progress line
       g.fillStyle = css.off; g.fillRect(0, hgt / 2 - 1, w, 2);
       g.fillStyle = css.on; g.fillRect(0, hgt / 2 - 1, w * prog, 2); g.fillRect(w * prog - 1, hgt / 2 - 6, 2, 12);
@@ -144,7 +147,7 @@ function mycelPlayer(o) {
   if (el.shuf) el.shuf.onclick = () => setShuffle(!PM.shuf);
   {
     const c = el.wave; let seeking = false;
-    const seek = e => { const r = c.getBoundingClientRect(), d = E.dur || cur()?.duration; if (d) E.seek(Math.min(d - .1, Math.max(0, (e.clientX - r.left) / r.width * d))); drawWave(); };
+    const seek = e => { const r = c.getBoundingClientRect(), d = fin(E.dur) || fin(cur()?.duration); if (d) E.seek(Math.min(d - .1, Math.max(0, (e.clientX - r.left) / r.width * d))); drawWave(); };
     c.addEventListener('pointerdown', e => { seeking = true; c.setPointerCapture(e.pointerId); seek(e); });
     c.addEventListener('pointermove', e => seeking && seek(e));
     c.addEventListener('pointerup', () => seeking = false);

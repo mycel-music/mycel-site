@@ -144,6 +144,14 @@ try {
     check(w.n === 600 && w.tall, 'and the bar draws the mix\'s waveform, as on the mix\'s own page', JSON.stringify(w));
     check(await pg.locator('#mixes .sec-t b').textContent() === 'Mixes & Live', 'the section is called Mixes & Live');
 
+    /* while a file loads, Safari can say its length is Infinity: a click on the waveform then used to seek to Infinity,
+       which throws ("The provided value is non-finite") and goes nowhere. Made to happen here on purpose */
+    await pg.evaluate(() => Object.defineProperty(P.A, 'duration', { configurable: true, get: () => Infinity }));
+    const before = errs.length;
+    await seekTo(.5); s = await until(x => Math.abs(x.t - SEC / 2) < .6, 3000);
+    check(errs.length === before && Math.abs(s.t - SEC / 2) < .6 && s.dur === '0:08', 'a length of Infinity: the click still goes to the middle, by the length the page knows, without an error', `${s.t.toFixed(2)} ${s.dur} ${errs.slice(before).join(' | ')}`);
+    await pg.evaluate(() => delete P.A.duration);
+
     check(!errs.length, 'no errors on the page', errs.join(' | '));
     await br.close();
   }

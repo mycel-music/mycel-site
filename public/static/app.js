@@ -439,7 +439,7 @@ A.addEventListener('timeupdate', () => {
   const p = L.cur; if (!p || P.E !== native) return;
   const at = A.currentTime;
   if (L.last !== null && !A.paused) { const d = at - L.last, real = (Date.now() - L.at) / 1000 * (A.playbackRate || 1); if (d > 0 && d < real + 1.5) p.sec += d; }
-  L.last = at; L.at = Date.now(); p.max = Math.max(p.max, at); if (A.duration) p.dur = A.duration;
+  L.last = at; L.at = Date.now(); p.max = Math.max(p.max, at); if (Number.isFinite(A.duration) && A.duration > 0) p.dur = A.duration;
 });
 for (const e of ['seeking', 'pause', 'waiting']) A.addEventListener(e, () => { L.last = null; });   // a jump, pause or stall is not listening: count afresh after it
 A.addEventListener('playing', () => { L.last = A.currentTime; L.at = Date.now(); });
