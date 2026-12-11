@@ -2,6 +2,13 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-11.4",
+      "date": "2026-12-11",
+      "lines": [
+        "Your site can now note how each track sounds: 512 numbers, made in your own browser while you upload from a computer, and kept on your site with the track. It is off until you switch it on in Set-up → Storage. There your site fetches a listening model (78 MB) into your own storage, once, and tracks you uploaded before can be listened to as well. Every track is brought to one loudness first, so a quiet master and a loud one of the same music get the same numbers. The numbers are sent nowhere and nothing reads them yet: they are the groundwork for a map of how Mycel’s artists sound."
+      ]
+    },
+    {
       "version": "2026-12-11.3",
       "date": "2026-12-11",
       "lines": [
@@ -22,8 +29,7 @@
       "date": "2026-12-10",
       "lines": [
         "Set-up → Address now takes you to your own domain in six numbered steps, each naming what to click in Cloudflare, and the third tells you what your site is called there. Cloudflare has moved its menus, and the steps follow them.",
-        "A domain you bought somewhere else has its own four steps in plain words: the domain stays where you bought it, and your website and email there keep working.",
-        "Your site can now note how each track sounds: 512 numbers, made in your own browser while you upload from a computer, and kept on your site with the track. It is off until you switch it on in Set-up → Storage. There your site fetches a listening model (78 MB) into your own storage, once, and tracks you uploaded before can be listened to as well. The numbers are sent nowhere and nothing reads them yet: they are the groundwork for a map of how Mycel’s artists sound."
+        "A domain you bought somewhere else has its own four steps in plain words: the domain stays where you bought it, and your website and email there keep working."
       ]
     },
     {

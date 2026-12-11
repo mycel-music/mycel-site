@@ -190,7 +190,8 @@ in every change.
   are switched off in `sound.js`, and only the plain runtime is in `static/vendor/` (the default one has 27 MB). No
   public answer carries a fingerprint; sending them anywhere is a new decision and needs its line on the privacy page.
   The numbers must stay the same as the reference run: a change to the model, its size or the steps in `sound.js` needs a
-  new `ID` there and in `SOUND`. Phones and tablets skip it (memory is unmeasured there). After a change to any of it, run
+  new `ID` there and in `SOUND`. One of the steps is loudness: every track is brought to one level first (`LEVEL`, one
+  gain for the whole track, at most `MAX_GAIN`), so a quiet and a loud master of the same music get the same numbers. Phones and tablets skip it (memory is unmeasured there). After a change to any of it, run
   `PLAYWRIGHT=<folder of playwright-core> SOUND_MODEL=<folder with the model> node tools/upload_test/sound.mjs`, and the
   upload engine's tests above.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)

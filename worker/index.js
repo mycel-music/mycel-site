@@ -2921,7 +2921,8 @@ async function upTrack(c) {
    (sha256). The request to Hugging Face carries no cookie and nothing about the music; Cloudflare adds the site's own
    address to every request a Worker makes (the CF-Worker header), so Hugging Face sees that. The setting sound_model holds
    the model's size while it is in storage; like hello_at it is not sent to pages. */
-const SOUND = { id: 'Xenova/larger_clap_music_and_speech@q8', dim: 512, repo: 'Xenova/larger_clap_music_and_speech', rev: 'e9fd5ac1dbf3280936a7fc3ec8a020453ff184db',
+/* id names the measure: the model, its size, and the loudness every track is brought to first (sound.js says how) */
+const SOUND = { id: 'Xenova/larger_clap_music_and_speech@q8+level0.2', dim: 512, repo: 'Xenova/larger_clap_music_and_speech', rev: 'e9fd5ac1dbf3280936a7fc3ec8a020453ff184db',
   files: [['config.json', 596, '82a388031546d4dd20069ed73a39990baf033fa5f3b057386bc05ed09ece3322', 'application/json'],
     ['preprocessor_config.json', 541, '9739f58296aa6f9ac18008fd0150fb2649bc554985fbde86d0a4041c882ac753', 'application/json'],
     ['onnx/audio_model_quantized.onnx', 78155433, '021dd4fb962b4ed20cc3a6730b09e0ccf9f9c49931047032118a3b64828513a6', 'application/octet-stream']] };

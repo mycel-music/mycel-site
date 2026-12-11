@@ -3198,6 +3198,7 @@ function soundCard(d) {
   let run = null;   // { stop } while tracks are being listened to
   const say = e => toast(e.message || 'That did not work.');
   const draw = st => {
+    if (!st?.model) return box.replaceChildren(h('p.msg', 'Could not read this. Reload the page to try again.'));   // an answer cut off, e.g. by leaving the page
     const have = new Set(st.have), todo = tracks.filter(t => !have.has(t.id)), line = h('p.msg', { role: 'status' });
     const status = () => { line.textContent = !tracks.length ? 'No music yet.' : todo.length ? `${tracks.length - todo.length} of ${nn(tracks.length)} ${tracks.length - todo.length === 1 ? 'has' : 'have'} a fingerprint.` : `${tracks.length === 1 ? 'Your track has its' : `All ${tracks.length} tracks have their`} fingerprint.`; };
     status();
@@ -5180,7 +5181,7 @@ function upOpen(files, into) {
      MP3 must pass (ok), or it can't upload. (A site's own build of LAME counts if it works: ok says so, own doesn't decide.) */
   U.ready = upLoad().then(async E => { U.E = E; U.test = await E.selfTest();
       // with the listening model in the site's storage, a computer also makes each track's sound fingerprint (Admin → Storage)
-      if (U.test.ok) U.q = new E.Queue({ sound: !matchMedia('(pointer: coarse)').matches && !!(await api('admin/sound', undefined, 'GET').catch(() => null))?.model.ready });
+      if (U.test.ok) U.q = new E.Queue({ sound: !matchMedia('(pointer: coarse)').matches && !!(await api('admin/sound', undefined, 'GET').catch(() => null))?.model?.ready });
       return U.test.ok; })
     .catch(e => { U.test = { ok: false, mp3: false, flac: false, error: e.message }; return false; }).finally(() => { if (UP === U) upDraw(); });
   if (into) {

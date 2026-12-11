@@ -8,7 +8,7 @@
      arrives, counts in Storage, and only the owner can read it; removing it frees the space and keeps the fingerprints;
    - per browser (WebKit, Chromium, Firefox): a WAV and an MP3 uploaded with the engine each get a fingerprint; the
      browser asked no other website for anything;
-   - the same sound gives the same numbers in every browser, a different sound gives different ones, and listening
+   - the same sound gives the same numbers in every browser and 12 dB quieter, a different sound gives different ones, and listening
      to the stored MP3 later gives what the upload gave;
    - an upload without the model, and one that replaces a track's audio without a fingerprint, leave none behind;
      deleting a track deletes its fingerprint; a fingerprint of another measure or of the wrong shape is refused;
@@ -67,11 +67,12 @@ await new Promise(ok => hubServer.listen(HUB_PORT, 'localhost', ok));
 
 const F = {
   a: tone(join(dir, 'Tone A.wav'), 27, 44100, 'pcm_s16le'),          // 27 s: two full windows and a last piece of 7 s, which counts
-  b: join(dir, 'Other B.wav'), mp3: join(dir, 'Tone A.mp3'), short: tone(join(dir, 'Short C.wav'), 12, 48000, 'pcm_s24le'),   // 12 s: one window, the last 2 s dropped
+  b: join(dir, 'Other B.wav'), mp3: join(dir, 'Tone A.mp3'), quiet: join(dir, 'Tone A quiet.wav'), short: tone(join(dir, 'Short C.wav'), 12, 48000, 'pcm_s24le'),   // 12 s: one window, the last 2 s dropped
 };
 const ff = (...a) => { const r = spawnSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', ...a]); if (r.status) throw new Error(String(r.stderr)); };
 ff('-f', 'lavfi', '-i', 'anoisesrc=color=brown:amplitude=0.4:sample_rate=48000:duration=20:seed=3', '-f', 'lavfi', '-i', 'sine=frequency=3000:sample_rate=48000:duration=20', '-filter_complex', 'amix=inputs=2:normalize=0', '-c:a', 'pcm_s16le', F.b);
 ff('-i', F.a, '-c:a', 'libmp3lame', '-b:a', '320k', F.mp3);
+ff('-i', F.a, '-af', 'volume=-12dB', '-c:a', 'pcm_s16le', F.quiet);   // the same sound, 12 dB quieter: evened out, it must not matter
 
 const site = await startSite(dir, { vars: { SOUND_FROM: `http://localhost:${HUB_PORT}` } });
 const raw = (method, path, body, signedIn = true) => fetch(site.base + path, { method, headers: { 'X-Site': '1', ...(signedIn && { cookie: 'site_s=' + site.session }), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
@@ -124,16 +125,17 @@ try {
       }, [sound, opts]);
     };
     const my = ids[name] = {};
-    for (const [k, file] of [['a', F.a], ['b', F.b], ['mp3', F.mp3], ['short', F.short]]) {
+    for (const [k, file] of [['a', F.a], ['b', F.b], ['mp3', F.mp3], ['short', F.short], ['quiet', F.quiet]]) {
       const u = await one(file, true, { path: `${name}/${k}` }), row = u.id && vecOf(u.id);
       my[k] = { id: u.id, v: row?.v };
-      const len = row ? Math.sqrt(like(row.v, row.v)) : 0, want = { a: 3, b: 2, mp3: 3, short: 1 }[k];
+      const len = row ? Math.sqrt(like(row.v, row.v)) : 0, want = { a: 3, b: 2, mp3: 3, short: 1, quiet: 3 }[k];
       check(u.state === 'done' && row && row.model === SOUND.id && row.v.length === SOUND.dim && Math.abs(len - 1) < 1e-3 && row.windows === want,
         `${k}: uploaded with its fingerprint (${SOUND.dim} numbers of length 1, ${want} window${want === 1 ? '' : 's'})`, u.error ? JSON.stringify(u.error) : row ? `length ${len.toFixed(4)}, ${row.windows} windows, ${u.ms} ms` : 'no fingerprint stored');
     }
     if (my.a.v && my.b.v && my.mp3.v) {
       check(like(my.a.v, my.b.v) < 0.9, 'another sound gives other numbers', like(my.a.v, my.b.v).toFixed(3));
       check(like(my.a.v, my.mp3.v) > 0.98, 'the same sound as MP3 gives nearly the same numbers', like(my.a.v, my.mp3.v).toFixed(4));
+      if (my.quiet.v) check(like(my.a.v, my.quiet.v) > 0.999, 'the same sound 12 dB quieter gives the same numbers: loudness is evened out', like(my.a.v, my.quiet.v).toFixed(5));
     }
     // later, from the stored MP3
     if (my.a.id) {
