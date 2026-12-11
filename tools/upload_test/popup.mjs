@@ -485,7 +485,7 @@ try {
       st = await up(page); r = await release(st.slug);
       if (!r.tracks?.length) console.log('   ', JSON.stringify(st), await page.evaluate(() => UP.files.map(f => [f.state, f.error, f.id, f.job?.state])), JSON.stringify(r).slice(0, 300));
       check(r.tracks?.length === 1 && Math.round(r.tracks[0].duration) === mixFor[engine].sec && /06:40 Guest/.test(r.tracklist || ''), 'the mix is one track of 21.5 minutes with its tracklist', `${r.tracks?.length} track, ${Math.round(r.tracks?.[0]?.duration)} s`);
-      check(r.kind === 'mix' && (await get('/api/site')).playlists.find(x => x.slug === st.slug)?.kind === 'mix', 'it is saved as a mix, so the home page lists it under Mixes & live, not under Releases', String(r.kind));
+      check(r.kind === 'mix' && (await get('/api/site')).playlists.find(x => x.slug === st.slug)?.kind === 'mix', 'it is saved as a mix, so the home page lists it under Mixes & Live, not under Releases', String(r.kind));
       check(r.tracks?.[0] && site.object(`originals/${r.tracks[0].id}.wav`, join(dir, 'orig.wav')) && readFileSync(join(dir, 'orig.wav')).equals(readFileSync(mix)), 'the original is stored, byte for byte');
       // one switch with Admin → Storage (A8): the next upload, anywhere, starts with it; set back for the next run
       check((await site.api('GET', '/api/site')).settings.keep_originals === 'on', 'Keep my originals is saved as the site setting');

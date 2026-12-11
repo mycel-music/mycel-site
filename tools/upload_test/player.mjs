@@ -1,6 +1,7 @@
 /* The player (public/static/player.js, and what app.js hands it): a fresh local site with two public releases of
    generated tones, played in WebKit and Chromium. Playing and pausing, seeking on the waveform, next and previous,
-   keep playing into the next release, keep playing switched off, shuffle on and off, the keyboard, the lock screen.
+   keep playing into the next release, keep playing switched off, shuffle on and off, the keyboard, the lock screen, and
+   the waveform wherever a track starts: its release's page, keep playing, a mix played from the home page's list.
 
    PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/player.mjs */
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -25,21 +26,34 @@ const tool = async (method, path, body, ct) => {
   if (!r.ok) throw new Error(path + ' ' + await r.text());
   return r.json();
 };
-const TITLES = ['One', 'Two', 'Three', 'Four', 'Five'], ids = [];
+const TITLES = ['One', 'Two', 'Three', 'Four', 'Five', 'The Mix'], ids = [];
+const PEAKS = Array.from({ length: 600 }, (_, k) => 70 + Math.round(30 * Math.sin(k / 9) ** 2));   // a waveform as the upload stores it: 600 numbers, 0–100
 for (const [i, title] of TITLES.entries()) {
   const id = 'pl' + i + 'track', mp3 = join(dir, `t${i}.mp3`);
   ff('-i', base, '-af', `volume=${(0.9 - i * 0.1).toFixed(1)}`, '-c:a', 'libmp3lame', '-b:a', '128k', mp3);
   const m = readFileSync(mp3);
   await tool('PUT', `/api/tool/put?key=audio/${id}.mp3`, m, 'audio/mpeg');
-  await tool('POST', '/api/tool/track', { id, path: `pl/t${i}.wav`, fingerprint: 'pl' + i, title, bpm: 120, duration: SEC, mp3_crc: crc32(m), flac_crc: 0 });
+  await tool('POST', '/api/tool/track', { id, path: `pl/t${i}.wav`, fingerprint: 'pl' + i, title, bpm: 120, duration: SEC, peaks: PEAKS, mp3_crc: crc32(m), flac_crc: 0 });
   ids.push(id);
 }
-const newRel = async (title, tracks, date) => {
-  const p = await site.api('POST', '/api/admin/playlist', { kind: 'release', title });
+const newRel = async (title, tracks, date, kind = 'release') => {
+  const p = await site.api('POST', '/api/admin/playlist', { kind, title });
   await site.api('POST', `/api/admin/playlist/${p.id}`, { visibility: 'public', download: 'none', title, date, tracks });
   return p;
 };
-const first = await newRel('First Release', ids.slice(0, 3), '2026-11-02'), second = await newRel('Second Release', ids.slice(3), '2026-11-01');
+const first = await newRel('First Release', ids.slice(0, 3), '2026-11-02'), second = await newRel('Second Release', ids.slice(3, 5), '2026-11-01');
+const mix = await newRel('The Mix', ids.slice(5), '2026-10-01', 'mix');
+
+/* the radio leaves the waveforms out and answers one track's on request, only for music this person may hear */
+{
+  const m = readFileSync(join(dir, 't0.mp3'));
+  await tool('PUT', '/api/tool/put?key=audio/loosetrack.mp3', m, 'audio/mpeg');
+  await tool('POST', '/api/tool/track', { id: 'loosetrack', path: 'pl/loose.wav', fingerprint: 'loose', title: 'Loose', duration: SEC, peaks: PEAKS, mp3_crc: crc32(m), flac_crc: 0 });
+  const radio = await (await fetch(site.base + '/api/radio')).json(), one = await fetch(site.base + '/api/radio?peaks=' + ids[0]);
+  check(radio.playlists.length === 3 && radio.playlists.every(p => p.tracks.every(t => !('peaks' in t))), 'the radio lists the public music without waveforms');
+  check(one.ok && (await one.json()).peaks?.length === 600, 'and gives a public track\'s waveform when asked');
+  check((await fetch(site.base + '/api/radio?peaks=loosetrack')).status === 404, 'but not the waveform of a track that is in no public release');
+}
 
 try {
   for (const engine of ['webkit', 'chromium']) {
@@ -53,6 +67,10 @@ try {
       cur: document.querySelector('#pl-cur').textContent, dur: document.querySelector('#pl-dur').textContent, on: document.querySelector('.row.on')?.dataset.tid || '',
       ls: navigator.mediaSession?.metadata ? navigator.mediaSession.metadata.title + ' / ' + navigator.mediaSession.metadata.album : '' }));
     const until = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const s = await st(); if (f(s)) return s; if (Date.now() - t0 > ms) return s; await pg.waitForTimeout(100); } };
+    /* the waveform the bar draws: the track's peaks, and bars reaching above the thin line a track without them gets */
+    const wave = () => pg.evaluate(() => { const c = document.querySelector('#wave'), g = c.getContext('2d'), y = Math.round(c.height * .3);
+      return { n: P.cur()?.peaks?.length || 0, tall: [...g.getImageData(0, y, c.width, 1).data].some((v, k) => k % 4 === 3 && v > 0) }; });
+    const waved = async () => { const t0 = Date.now(); let w; do { w = await wave(); if (w.n && w.tall) break; await pg.waitForTimeout(100); } while (Date.now() - t0 < 4000); return w; };
     const seekTo = async part => { const b = await pg.locator('#wave').boundingBox(); await pg.mouse.click(b.x + b.width * part, b.y + b.height / 2); };
 
     await pg.goto(`${site.base}/p/${first.slug}`); await pg.waitForSelector(`.row[data-tid="${ids[0]}"]`);
@@ -63,6 +81,8 @@ try {
     check(!s.hidden && s.t > .5 && !s.paused && s.title === 'One' && s.id === ids[0] && s.n === 3, 'a click on a track starts it: the bar shows, the sound moves, the release is the queue', JSON.stringify(s));
     check(s.icon === 'pause' && s.label === 'Pause' && s.on === ids[0], 'the button shows pause and the row is marked', `${s.icon} ${s.label} ${s.on}`);
     check(s.dur === '0:08' && /^0:0\d$/.test(s.cur), 'the time shows where it is and how long the track is', `${s.cur} / ${s.dur}`);
+    let w = await waved();
+    check(w.n === 600 && w.tall, 'on a release\'s page the bar draws the track\'s waveform', JSON.stringify(w));
     check(/^One \/ First Release$/.test(s.ls) || !s.ls && engine === 'webkit', 'the lock screen gets title and release', s.ls || 'no media session here');
 
     await pg.click('#pl-play'); s = await until(x => x.paused);
@@ -94,6 +114,8 @@ try {
     await seekTo(.93); s = await until(x => x.id === ids[3], 8000);
     check(s.id === ids[3] && s.title === 'Four' && !s.paused && s.n === 2, 'keep playing: after the last track the next release starts', JSON.stringify(s));
     check(/Keep playing: Second Release/.test(await pg.locator('#toast').textContent()), 'and says so');
+    w = await waved();
+    check(w.n === 600 && w.tall, 'the track keep playing brought draws its waveform too', JSON.stringify(w));
 
     await pg.click('#pl-go'); s = await st();
     check(s.go === 'false' && /is off/.test(await pg.getAttribute('#pl-go', 'title')), 'keep playing can be switched off, and the button says what that means');
@@ -112,6 +134,15 @@ try {
     check(s.id === list[1] && !s.paused, 'next plays the next one of the shuffled list');
     await pg.click('#pl-shuf'); s = await until(x => x.shuf === 'false' && x.n !== 5, 4000);
     check(s.shuf === 'false' && (s.n === 3 || s.n === 2) && s.id === list[1], 'shuffle off: the queue is the release of the track that plays', JSON.stringify(s));
+
+    /* a mix played from the home page's list (Mixes & Live) comes from the radio, which leaves the waveforms out: the
+       player asks for it (a pilot artist saw a flat line here, and the waveform on the mix's own page) */
+    await pg.goto(site.base + '/'); await pg.waitForSelector(`#mixes .row[data-tid="${ids[5]}"]`);
+    await pg.click(`#mixes .row[data-tid="${ids[5]}"]`); s = await until(x => x.id === ids[5] && x.t > .2);
+    check(s.id === ids[5] && !s.paused && s.title === 'The Mix', 'a click on a mix in the home page\'s list plays it', JSON.stringify(s));
+    w = await waved();
+    check(w.n === 600 && w.tall, 'and the bar draws the mix\'s waveform, as on the mix\'s own page', JSON.stringify(w));
+    check(await pg.locator('#mixes .sec-t b').textContent() === 'Mixes & Live', 'the section is called Mixes & Live');
 
     check(!errs.length, 'no errors on the page', errs.join(' | '));
     await br.close();

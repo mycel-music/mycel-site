@@ -223,6 +223,7 @@ const P = mycelPlayer({
   before(t) { listenStart(t); stopExternal(); if (t.remote) { loadExternal(t); return false; } },
   show(t) {
     api('play/' + t.id, {}).catch(() => {});
+    wavePeaks(t);
     tipCount();
     showBar(t, [t.artist || Q.ctx.artist, Q.ctx.title].filter(Boolean).join(' – '), Q.ctx.href, cover(t.cover, true) || coverOf(Q.ctx, true));
     chNow = -1;
@@ -247,7 +248,7 @@ function playTrack(tracks, t, ctx) {
 }
 function playMedia(list, m) {
   if (cur() && cur().id === m.id) return P.E.paused ? P.E.play() : P.E.pause();
-  Q.list = list; Q.i = list.indexOf(m); Q.ctx = { title: 'Mixes & live', href: '/#mixes' };
+  Q.list = list; Q.i = list.indexOf(m); Q.ctx = { title: 'Mixes & Live', href: '/#mixes' };
   load();
 }
 function showBar(t, ctxLine, href, img) {
@@ -395,10 +396,18 @@ let RADIO = null;
 const radio = () => RADIO ||= api('radio').then(r => r.playlists).catch(e => { RADIO = null; throw e; });
 const rCtx = p => ({ title: p.title, artist: p.artist, cover: p.cover, id: p.id, slug: p.slug, href: '/p/' + p.slug, chapters: chaptersOf(p) });
 const rTracks = p => p.tracks.map(t => ({ ...t, status: 'ready', formats: ['mp3'], _ctx: rCtx(p) }));
+/* The radio's tracks come without their waveform (a mix played from the home page, shuffle, keep playing): it is asked
+   for when the track starts and kept for the visit. A track from a release's own page already has it. */
+const PEAKS = new Map();
+function wavePeaks(t) {
+  if (t.peaks !== undefined || t.remote) return;
+  if (!PEAKS.has(t.id)) PEAKS.set(t.id, api('radio?peaks=' + encodeURIComponent(t.id)).then(r => r.peaks || []).catch(() => { PEAKS.delete(t.id); return []; }));
+  PEAKS.get(t.id).then(pk => { t.peaks = pk; if (cur() === t) drawWave(); });
+}
 async function shuffled(skip = []) {
   const seen = new Set(skip), all = [];
   for (const p of await radio()) if (p.kind !== 'mix' || PM.mixes) for (const t of rTracks(p)) if (!seen.has(t.id)) { seen.add(t.id); all.push(t); }
-  if (PM.mixes) all.push(...mediaItems(S.site.media, 'listen').map(m => ({ ...m, _ctx: { title: 'Mixes & live', href: '/#mixes' } })));
+  if (PM.mixes) all.push(...mediaItems(S.site.media, 'listen').map(m => ({ ...m, _ctx: { title: 'Mixes & Live', href: '/#mixes' } })));
   for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
   return all;
 }
@@ -894,7 +903,7 @@ async function viewHome() {
      releases, plus what is unlocked for them — superfan playlists for superfans, releases shared with a team member,
      and private links opened in this browser (those are only known here, so they are checked when picked). */
   const playable = p => p.playable ?? p.count;
-  /* Mixes & live: the ones uploaded here and the ones linked from elsewhere, one list, the newest first */
+  /* Mixes & Live: the ones uploaded here and the ones linked from elsewhere, one list, the newest first */
   const mixList = [...mx, ...listen].map((x, i) => [x, i]).sort((a, b) => (b[0].date || '0').localeCompare(a[0].date || '0') || a[1] - b[1]).map(x => x[0]);
   const unlocked = s.admin ? [] : [...s.playlists.filter(p => p.visibility === 'fan' && !p.locked), ...(s.shared || [])].filter(playable);
   const known = new Set([...s.playlists, ...(s.shared || [])].map(p => p.slug));
@@ -931,7 +940,7 @@ async function viewHome() {
       s.shared?.length ? sec('shared', 'Shared with you', s.shared.length, ex(h('div.grid.ex-grid', s.shared.map(card)), null, 'shared')) : null,
       rel.length ? sec('releases', 'Releases', rel.length, preview(h('div.grid', rel.map(card)), 4, 'releases')) : null,
       pls.length ? sec('playlists', 'Playlists', pls.length, preview(h('div.grid', pls.map(card)), 4, 'playlists')) : null),
-      mixes: mixList.length ? sec('mixes', 'Mixes & live', mixList.length, preview(h('div.tracks.media', mixList.map((x, i) => x.kind === 'mix' ? mixRow(x) : mediaRow(x, i, listen))), 4, 'mixes & sets')) : null,
+      mixes: mixList.length ? sec('mixes', 'Mixes & Live', mixList.length, preview(h('div.tracks.media', mixList.map((x, i) => x.kind === 'mix' ? mixRow(x) : mediaRow(x, i, listen))), 4, 'mixes & sets')) : null,
       live: s.shows.length ? sec('live', 'Live', 0,
       up.length ? up.map(x => showRow(x)) : h('p.empty', 'No dates announced.'),
       past.length ? h('details', h('summary.mono', 'Past dates'),
@@ -3335,7 +3344,7 @@ async function viewAdmin(tab, quiet) {
     const ctx = { title: 'Library', artist: S.site.settings.artist, href: '/admin/releases' };
     const lp = { tracks: d.tracks, artist: S.site.settings.artist, can_download: false };
     add(
-      section('Playlists & releases', { n: S.site.playlists.length, about: 'A release is a record: a single, EP or album, with its date, label and cover. A mix or live set is one long recording with a tracklist; your home page lists it under “Mixes & live”. A playlist is anything else: sketches, a set of tracks for one person, a selection. All start private; in each one’s editor you choose who can see it and whether it can be downloaded.',
+      section('Playlists & releases', { n: S.site.playlists.length, about: 'A release is a record: a single, EP or album, with its date, label and cover. A mix or live set is one long recording with a tracklist; your home page lists it under “Mixes & Live”. A playlist is anything else: sketches, a set of tracks for one person, a selection. All start private; in each one’s editor you choose who can see it and whether it can be downloaded.',
         acts: [h('button.btn.sm.solid', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Add music'), h('button.btn.sm', { onclick: mk('playlist') }, I('plus'), 'New playlist'), h('button.btn.sm', { onclick: mk('release') }, I('plus'), 'New release')] },
       h('div.list.cols.cols-lib', S.site.playlists.map(p => h('div', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), width: 40, height: 40, alt: '' }),
         h('a.g', { href: '/p/' + p.slug }, h('b', p.title), metaCols([p.kind, p.visibility, 'downloads ' + p.download, nn(p.count), ...libSize(p)])),
@@ -3442,8 +3451,8 @@ async function viewAdmin(tab, quiet) {
       h('button.ic', { onclick: async () => { if (await sure(`Remove “${m.title}”?`, null, 'Remove')) { await api('admin/media/' + m.id, undefined, 'DELETE'); await loadSite(); again(); } } }, I('close'))));
     add(section('Add a mix, video or article', { about: 'YouTube, SoundCloud and Mixcloud links play in the site’s own player bar (one thing at a time). Anything else is listed under Press as a link.', form: true }, f.url, h('div.two.mt-3', f.title, f.by), h('div.mt-3', f.date), dateNote, h('div.two.mt-3', kind, artist),
       h('div.actions', btn), msg),
-      ...[['Mixes & live', 'listen', 'No mixes yet. Paste a link above, or upload a mix you recorded with Add music.'], ['Press', 'press', 'No articles yet.']].map(([t, k, none]) => { const l = [...(k === 'listen' ? own : []), ...list(k)];
-        return section(t, { n: l.length, ...(k === 'listen' ? { about: 'Everything your home page lists under “Mixes & live”. First the mixes and live sets you uploaded here, then the ones you linked from SoundCloud, Mixcloud or YouTube. On your home page they are one list, the newest first.', acts: [h('button.btn.sm', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Upload a mix')] } : {}) }, l.length ? h('div.list', l) : h('p.empty', none)); }));
+      ...[['Mixes & Live', 'listen', 'No mixes yet. Paste a link above, or upload a mix you recorded with Add music.'], ['Press', 'press', 'No articles yet.']].map(([t, k, none]) => { const l = [...(k === 'listen' ? own : []), ...list(k)];
+        return section(t, { n: l.length, ...(k === 'listen' ? { about: 'Everything your home page lists under “Mixes & Live”. First the mixes and live sets you uploaded here, then the ones you linked from SoundCloud, Mixcloud or YouTube. On your home page they are one list, the newest first.', acts: [h('button.btn.sm', { type: 'button', onclick: () => upOpen() }, I('plus'), 'Upload a mix')] } : {}) }, l.length ? h('div.list', l) : h('p.empty', none)); }));
   }
 
   if (tab === 'merch') {

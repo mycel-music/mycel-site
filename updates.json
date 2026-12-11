@@ -2,6 +2,15 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-11.4",
+      "date": "2026-12-11",
+      "lines": [
+        "On phones, the “Why this page exists” card now sits at the bottom of your home page, after your music, so the page opens with your intro and what's picked for the visitor. On a computer it stays beside your intro.",
+        "A mix played from the list on your home page now shows its waveform in the player, as it does on the mix's own page. So do the tracks that shuffle and “keep playing” bring.",
+        "The home page section is now called “Mixes & Live”."
+      ]
+    },
+    {
       "version": "2026-12-11.3",
       "date": "2026-12-11",
       "lines": [
