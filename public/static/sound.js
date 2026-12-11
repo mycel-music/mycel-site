@@ -21,7 +21,7 @@
 
    Numbers of different models, or of different sizes of one model, are different measures: ID names this one and is
    stored with every fingerprint. Change MODEL, DTYPE or the steps above and ID must change too. */
-export const MODEL = 'Xenova/larger_clap_music_and_speech', DTYPE = 'q8', ID = `${MODEL}@${DTYPE}+level0.2`, DIM = 512;
+export const MODEL = 'Xenova/larger_clap_music_and_speech', DTYPE = 'q8', ID = `${MODEL}@${DTYPE}-level-14dB`, DIM = 512;
 export const BASE = '/media/model/';
 const SR = 48000, WIN = 10 * SR, SILENT = 1e-3;
 export const LEVEL = 0.2, MAX_GAIN = 10;   // RMS of the windows that sound; at most +20 dB
