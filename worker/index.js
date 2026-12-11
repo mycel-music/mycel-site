@@ -2561,7 +2561,8 @@ async function teamPeople(c) {
 
 /* Everything this person may hear, release by release in the home page's order: for "keep playing" (the next
    release when one ends) and "shuffle" (random across all of it). Visitors get the public music, superfans also the
-   superfan playlists, team members also what they were given; you get everything. Only playable tracks. */
+   superfan playlists, team members also what they were given; you get everything. Only playable tracks.
+   The list leaves the waveforms out (600 numbers a track); ?peaks=<track id> answers one track's, for the same person. */
 async function apiRadio(c) {
   const admin = await c.admin(), w = await c.who(), fan = await c.fan();
   const team = w && !w.owner && w.role !== FAN_ROLE && (await rightsOf(c, w.role)).listen;
@@ -2570,6 +2571,12 @@ async function apiRadio(c) {
       ORDER BY CASE kind WHEN 'release' THEN 0 ELSE 1 END, COALESCE(NULLIF(date,''),'0') DESC, created DESC`))
     .filter(p => admin || given.has(p.id) || p.visibility === 'public' || (p.visibility === 'fan' && fan));
   const ids = new Set(pls.map(p => p.id)), by = new Map(pls.map(p => [p.id, []]));
+  const one = c.url.searchParams.get('peaks');
+  if (one) {
+    const t = (await c.all('SELECT pt.playlist_id, t.peaks FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id WHERE t.id=? AND t.mp3_size > 0', one)).find(r => ids.has(r.playlist_id));
+    if (!t) throw new Err(404, 'not found');
+    return json({ peaks: JSON.parse(t.peaks || '[]') });
+  }
   for (const t of await c.all(`SELECT pt.playlist_id, t.id, t.title, t.artist, t.remixer, t.duration, t.cover FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
       WHERE t.mp3_size > 0 ORDER BY pt.pos`)) if (ids.has(t.playlist_id)) by.get(t.playlist_id).push({ id: t.id, title: t.title, artist: t.artist, remixer: t.remixer, duration: t.duration, cover: t.cover });
   return json({ playlists: pls.map(p => ({ slug: p.slug, id: p.id, title: p.title, artist: p.artist, cover: p.cover, kind: p.kind, tracklist: p.tracklist || '', tracks: by.get(p.id) })).filter(p => p.tracks.length) });

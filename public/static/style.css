@@ -1659,6 +1659,17 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
   .wc-sub { max-width: 26ch; margin-top: var(--sp-3); }   /* the same air as between the headline and the intro on the left */
   .wc-go { top: 24px; bottom: auto; right: 24px; font-size: var(--fs-heading); }
 }
+/* Below 900px the card closes the home page, after the music and before the footer (a pilot artist: right under the intro
+   it crowded the page). It stays one card in one place in the markup: the hero lets its two parts be rows of the page,
+   each with the hero's own width, and the card goes last. */
+@media (max-width: 899px) {
+  #app:has(> .hero > .why-col) { display: flex; flex-direction: column; }
+  .hero:has(> .why-col) { display: contents; }
+  .hero > :is(.hero-l, .why-col) { width: 100%; max-width: calc(var(--max) + var(--pad) * 2); margin: 0 auto;
+    padding-left: max(var(--pad), env(safe-area-inset-left)); padding-right: max(var(--pad), env(safe-area-inset-right)); }
+  .hero > .hero-l { padding-top: var(--sp-12); padding-bottom: var(--sp-2); }
+  .hero > .why-col { order: 1; padding-top: var(--sp-14); padding-bottom: var(--sp-2); }   /* the air of a section */
+}
 @media (prefers-reduced-motion: reduce) { .wc-go { transition: none; } }
 
 /* the easter egg: a spore that appears on touch screens, and the Mycelium lab it (or a resting pointer) opens */
