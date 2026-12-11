@@ -256,8 +256,13 @@ try {
       const { ctx, page } = await open('laptop', 'light', '/admin/payments');
       const rows = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), no: l.classList.contains('no'), t: l.innerText })));
       check(rows.length === 4 && rows.every(r => r.svg), 'Payments: four set-up rows, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
-      check(rows.some(r => r.no && /Test money is not connected to PayPal/.test(r.t) && /PAYPAL_SANDBOX_CLIENT_ID/.test(r.t)), 'Payments: missing sandbox keys say what and how');
-      check(/Workers & Pages → this site → Settings → Variables and Secrets/.test(await page.locator('.checks-w').first().innerText()), 'Payments: where in Cloudflare, said once under the list');
+      check(rows.some(r => r.no && /Test money is not connected to PayPal/.test(r.t) && /steps are below/.test(r.t)), 'Payments: missing sandbox keys say what, and that the steps follow');
+      check(/Compute →\sWorkers\s&\sPages →\sthis\ssite →\sSettings →\sVariables\sand\sSecrets/.test(await page.locator('.checks-w').first().innerText()), 'Payments: where in Cloudflare, said once under the list, Compute included');
+      { const st = await page.locator('.sec-add').evaluateAll(ss => ss.map(x => ({ h: x.querySelector('h3')?.innerText, li: [...x.querySelectorAll('ol.steps > li')].map(l => ({ b: l.querySelector(':scope > b')?.innerText || '', span: !!l.querySelector(':scope > span'), below: (() => { const b = l.querySelector(':scope > b'), sp = l.querySelector(':scope > span'); return !!(b && sp && sp.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1); })() })), code: [...x.querySelectorAll('code')].map(c => c.innerText), t: x.innerText })));
+        const tm = st.find(x => /Connect test money/i.test(x.h || ''));
+        check(tm && tm.li.length === 10 && tm.li.every(l => l.b && l.span && l.below), 'Payments: test money is ten numbered steps, each what to do in bold with the explanation on its own line below', tm ? tm.li.map(l => l.b).join(' | ') : st.map(x => x.h).join());
+        check(tm && /Dashboard/.test(tm.t) && /Switch to Sandbox/.test(tm.t) && /Compute/.test(tm.t) && tm.code.includes('PAYPAL_SANDBOX_CLIENT_ID') && tm.code.includes('PAYPAL_SANDBOX_SECRET'), 'Payments: the steps name PayPal’s Dashboard and Sandbox switch, Cloudflare’s Compute menu, and both secret names');
+        check(st.some(x => /Real money, later/i.test(x.h || '') && /PAYPAL_CLIENT_ID/.test(x.t)), 'Payments: real money is one line for later, with its two names'); }
       await page.goto(site.front + '/admin/sales'); await page.waitForTimeout(900);
       check(!await page.locator('.sales .chart').count() && /No sales in the last 30 days/.test(await page.locator('.sales').innerText()), 'Sales: no empty chart, a sentence instead');
       const text = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); return page.locator('.adm-pg').innerText(); };

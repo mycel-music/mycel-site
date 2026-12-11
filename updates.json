@@ -2,8 +2,24 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
-      "version": "2026-12-11.1",
+      "version": "2026-12-11.3",
       "date": "2026-12-11",
+      "lines": [
+        "Mycel's address is now mycelhub.com. “Made with Mycel” at the bottom of your site links there, and your site's daily hello to the network goes there.",
+        "The old address, mycelmusic.com, keeps working and sends people on, so nothing you shared stops working."
+      ]
+    },
+    {
+      "version": "2026-12-11.2",
+      "date": "2026-12-11",
+      "lines": [
+        "Set-up → Payments now connects PayPal in ten numbered steps: where the two keys are on PayPal's developer site, then where they go in Cloudflare, each step one click.",
+        "Real money waits until test money works, then gets the same steps. Every way to Cloudflare's secrets now names the Compute menu, where Cloudflare has moved them."
+      ]
+    },
+    {
+      "version": "2026-12-11.1",
+      "date": "2026-12-10",
       "lines": [
         "Set-up → Address now takes you to your own domain in six numbered steps, each naming what to click in Cloudflare, and the third tells you what your site is called there. Cloudflare has moved its menus, and the steps follow them.",
         "A domain you bought somewhere else has its own four steps in plain words: the domain stays where you bought it, and your website and email there keep working.",

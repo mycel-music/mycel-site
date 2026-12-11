@@ -1972,7 +1972,7 @@ async function toolRetag(c) {   // the tag tool replaced the stored files: take 
 /* ---------------------------------------------------------------- handlers: auth */
 async function apiLogin(c) {
   const b = await c.body();
-  if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
+  if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Compute → Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
   if (!await same(String(b.password || ''), c.env.ADMIN_PASSWORD)) {
     await new Promise(r => setTimeout(r, 800));
     throw new Err(401, 'Wrong password.');
@@ -3253,7 +3253,7 @@ async function mycelHello(c) {
    …workers.dev address. Never a computer, a test name, or the preview of a single version.
    There is no setting for it in the admin; Admin → Set-up → Address says what was sent and when. MYCEL_HUB in the
    config names another network (the tests use it). */
-const MYCEL_HUB = 'https://mycelmusic.com', HELLO_EVERY = 86400, HELLO_RETRY = 3600;
+const MYCEL_HUB = 'https://mycelhub.com', HELLO_EVERY = 86400, HELLO_RETRY = 3600;
 let helloWait = 0;   // this copy of the Worker says nothing before this time: one hello at a time, and an hour's pause after one that failed
 function helloAddress(c) {
   const host = c.url.hostname, main = c.env.SITE_URL || c._settings?.site_url;
