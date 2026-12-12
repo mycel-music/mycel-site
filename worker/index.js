@@ -1541,13 +1541,15 @@ async function zipResponse(c, entries, cover, filename, known) {
    A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more.
    Only tracks with the "for sale" tick are sold: preset on for the artist's own tracks and remixes (the name or an alias in
    Admin → Your page → Profile), off for other
-   artists' tracks and their remixes. The buyer is sent to PayPal, comes back to /shop/return, and the Worker captures
+   artists' tracks and their remixes, and off for a mix or live set (kind 'mix': mostly other people's music), which the
+   default price never puts on sale: only its own tick or a price of its own does. The buyer is sent to PayPal, comes back to /shop/return, and the Worker captures
    the payment with PayPal itself before any download opens. Each order gets a personal link (/order/<token>). */
 const LOSSLESS_EXTRA = 100, ORDER_DAYS = 30, DL_MAX = 10;
 /* the artist's name and aliases (Admin → Your page → Profile), as one regex alternative for whole-word matches */
 const artistNames = s => [s.artist, ...String(s.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
 const namesRx = s => artistNames(s).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '(?!)';
 function autoSale(t, p, s) {   // yours: your track, or the release artist's own track (an alias of yours) unless it is a various-artists release
+  if (p.kind === 'mix') return p.price > 0 || t.price > 0;   // a mix is sold only when the artist priced it (or ticks it: then sale is set and this is not asked)
   const title = t.title || '', who = t.artist || p.artist || s.artist, me = namesRx(s);
   if (new RegExp(`\\b(?:${me})\\b[^()]*\\b(remix|rework|version|edit)\\b`, 'i').test(title)) return true;   // also (Name Other Remix)
   if (new RegExp(`\\((?![^)]*\\b(?:${me})\\b)[^)]*\\b(remix|rework)\\b[^)]*\\)`, 'i').test(title)) return false;

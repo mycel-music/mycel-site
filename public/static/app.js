@@ -3780,7 +3780,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
       h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
       admSee(`Payments run with ${payNow}. PayPal, and what is still missing for it, is in `, 'payments')),
-      section('Prices', { about: `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}.` },
+      section('Prices', { about: `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}. A mix or live set is not for sale until you tick it or give it a price. To take a track out of sale, open its release here and untick it.` },
       h('div.shop-bar', find, show),
       listEl)]
       : tab === 'payments' ? section('Payments', { form: true, about: 'PayPal takes the money for the shop and the superfan pass. Start with test money. The menu saves at once; taking real money asks first.' },
