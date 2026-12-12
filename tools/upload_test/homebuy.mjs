@@ -1,0 +1,62 @@
+/* The optional price buttons in the home page's lists (Admin → Shop, setting shop_home_buy), on a local site with a
+   release sold whole, one with single tracks, one not for sale, and two mixes.
+   PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs   (SHOTS=<folder> also saves pictures) */
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startSite } from './site.mjs';
+
+const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
+const dir = mkdtempSync(join(tmpdir(), 'mycel-homebuy-')), shots = process.env.SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+let n = 0, bad = 0;
+const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
+const site = await startSite(dir);
+const sql = q => { const r = spawnSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', site.state, '-c', 'wrangler.example.jsonc', '--command', q], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr || r.stdout); };
+try {
+  const pl = (id, title, kind, price, date) => `('${id}','${id}','${title}','${kind}','public','off','[]',${price},'${date}',1,1)`;
+  const tr = (id, title, sale, price) => `('${id}','${title}','[]',200,1,9,9,${sale},${price},1,1)`;
+  sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,price,date,created,updated) VALUES ${[pl('whole', 'Night Garden', 'release', 600, '2026-05'), pl('single', 'Glass Hours', 'release', 'NULL', '2026-04'),
+    pl('none', 'Field Notes', 'release', 'NULL', '2026-03'), pl('mixoff', 'Live at the Harbour', 'mix', 'NULL', '2026-02'), pl('mixon', 'Own Live Set', 'mix', 700, '2026-01')].join()};
+    INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,sale,price,created,updated) VALUES ${[tr('w1', 'One', 'NULL', 'NULL'), tr('w2', 'Two', 'NULL', 'NULL'), tr('s1', 'Three', 'NULL', 250), tr('s2', 'Four', 0, 'NULL'),
+    tr('n1', 'Five', 0, 'NULL'), tr('m1', 'Harbour', 'NULL', 'NULL'), tr('m2', 'Set', 'NULL', 'NULL')].join()};
+    INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('whole','w1',1),('whole','w2',2),('single','s1',1),('single','s2',2),('none','n1',1),('mixoff','m1',1),('mixon','m2',1);`);
+  const set = b => site.api('POST', '/api/admin/settings', b), pub = async () => (await (await fetch(site.front + '/api/site')).json()).playlists;
+  await set({ shop: 'on', shop_track_price: '150' });
+  check((await pub()).every(p => !('buy' in p)), 'off (as every site starts): the site’s answer carries no prices');
+  check(/either on or off/.test((await set({ shop_home_buy: 'maybe' })).error || ''), 'a wrong value is refused');
+  await set({ shop_home_buy: 'on' });
+  const by = Object.fromEntries((await pub()).map(p => [p.id, p.buy]));
+  check(by.whole?.whole === 600 && by.single?.from === 250 && !by.none && !by.mixoff && by.mixon?.whole === 700, 'on: a release sold whole, the cheapest track of one sold singly, nothing for one not for sale, a mix only with its own price', JSON.stringify(by));
+  await set({ shop: 'off' });
+  check((await pub()).every(p => !('buy' in p)), 'on, but the shop is closed: no prices');
+  await set({ shop: 'on' });
+
+  for (const engine of ['webkit', 'chromium']) {
+    const browser = await pw[engine].launch();
+    for (const [sz, vp, theme] of [['laptop', { width: 1280, height: 800 }, 'dark'], ['phone', { width: 390, height: 844 }, 'light']]) {
+      const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 2, hasTouch: sz === 'phone' });
+      await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
+      const page = await ctx.newPage(), errs = [];
+      page.on('pageerror', e => errs.push(String(e)));
+      await page.goto(site.front + '/'); await page.waitForTimeout(1200);
+      const pills = await page.locator('#releases .card-buy').allInnerTexts();
+      check(pills.length === 2 && /^Buy · 6[.,]00/.test(pills[0]) && /^Tracks from 2[.,]50/.test(pills[1]), `${engine} ${sz}: two price buttons under the releases, none under the one not for sale`, pills.join(' | '));
+      const box = await page.evaluate(() => [...document.querySelectorAll('#releases .grid > *')].map(c => { const a = (c.matches('.card') ? c : c.querySelector('.card')).getBoundingClientRect(), b = c.querySelector('.card-buy')?.getBoundingClientRect(); return { top: Math.round(a.top), left: Math.round(a.left), bl: b && Math.round(b.left), under: b ? b.top >= a.bottom : true, h: b && Math.round(b.height) }; }));
+      check(box.every(b => b.under && (b.bl == null || b.bl === b.left)) && new Set(box.filter(b => b.top === box[0].top).map(b => b.top)).size === 1, `${engine} ${sz}: each button sits under its card, on the card’s left edge`, JSON.stringify(box));
+      const mix = await page.locator('#mixes .row .buy-t').count(), mixSeen = await page.locator('#mixes .row .buy-t').first().isVisible().catch(() => false);
+      check(mix === 1 && mixSeen === (sz === 'laptop'), `${engine} ${sz}: only the priced mix has one${sz === 'phone' ? ', and a phone hides it as it hides track prices' : ''}`, `${mix} ${mixSeen}`);
+      if (shots) await page.locator('#releases').screenshot({ path: join(shots, `${engine}-${sz}-home.png`) });
+      await page.locator('#releases .card-buy').first().evaluate(b => b.click());   // a click from the page: Playwright's own is caught by <html> in WebKit here await page.waitForTimeout(900);
+      check(/Night Garden/.test(await page.locator('.dlg.buy').innerText().catch(() => '')) && new URL(page.url()).pathname === '/', `${engine} ${sz}: the button opens the Buy window and stays on the home page`);
+      const txt = await page.evaluate(() => document.body.innerText);
+      check(!/\b(undefined|NaN|null|false)\b/.test(txt) && !errs.length, `${engine} ${sz}: no stray words, no errors`, errs.join());
+      await ctx.close();
+    }
+    await browser.close();
+  }
+} finally { site.stop(); rmSync(dir, { recursive: true, force: true }); }
+console.log(`\n${n - bad} of ${n} checks passed`);
+process.exit(bad ? 1 : 0);

@@ -1090,6 +1090,10 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 /* per-track price: same size and digits as the duration beside it (.btn.sm would otherwise win and make it 13px) */
 .btn.sm.buy-t { height: 30px; line-height: 28px; padding: 0 var(--sp-2); font: var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums;
   position: relative; top: 4px; }   /* the row centres its buttons; this puts the price on the same baseline as the title and time */
+/* the optional price button under a release in the home page's lists: the card stays the link, the pill sits under it */
+.card-w { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.card-w > .card { align-self: stretch; }
+.btn.sm.buy-t.card-buy { top: 0; margin-top: var(--sp-2); }
 .buy .f { margin-top: var(--sp-3); }
 .buy-total { font-size: var(--fs-lead); margin: var(--sp-4) 0 var(--sp-2); }
 .buy-total small { color: var(--mut); font-size: var(--fs-meta); }

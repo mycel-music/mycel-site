@@ -62,6 +62,9 @@ in every change.
 - **Something set up outside the site** (Cloudflare secrets, PayPal, email, phone push) is shown with `checkList()` and
   `checkRow()` (`app.js`, `.checks` in `style.css`): a drawn tick or cross, what is missing, and quieter, what to do. Never
   a typed ✓ or ✗, and never "see the README": the artist doesn't have it in front of them.
+- **The way through another service** (PayPal, Resend, the ntfy app, a domain) is numbered steps, `howSteps()` and `howStep()`:
+  one action per step, the explanation under it. The Cloudflare part is `cfOpenSteps()` and `cfSaveStep()`. Email is set up
+  in one place, Set-up → Email & alerts (`mailSteps()`); other pages point there with `mailHow()`.
 - **Every admin section says what it is for** (`about:`), and an empty list says what to do to fill it.
 - **Putting tracks somewhere has two dialogs:** `choosePlaylist()` for where they go and `chooseTracks()` for which
   ones. Both draw their rows with `choList()`. Use them instead of making another list.
@@ -181,6 +184,9 @@ in every change.
   track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field
   (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
   `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
+- **What is for sale** (`autoSale()`, `forSale()`, `offerOf()` in the worker): after a change, run `node tools/upload_test/shop.mjs`.
+  The price buttons in the home page's lists are an option that starts off (`shop_home_buy`, `buyPill()` in `app.js`); after a
+  change to them or to `card()`, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs`.
 - **The sound fingerprint** (`static/sound.js`, `listener()` and `listen()` in `static/upload-worker.js`, `SOUND` and the
   `sound…` handlers in the worker, `soundCard()` in `app.js`): 512 numbers per track, made in the owner's browser from the
   sound the upload already decodes, stored in the table `sound`. It is an extra and must never fail an upload: every

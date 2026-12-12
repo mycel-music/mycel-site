@@ -45,7 +45,7 @@ const MODULES = {
 };
 const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
-  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', tip_after: '5', fan_price: '', fan_text: '',
+  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
@@ -620,12 +620,22 @@ async function apiSite(c) {
     if (!mb.seen || t - mb.seen > 7200) { visit = { start: t, prev: mb.seen || null }; c.ex.waitUntil(c.run('UPDATE users SET seen=?, seen_prev=?, visit_start=? WHERE id=?', t, mb.seen || null, t, mb.id)); }
     else { visit = { start: mb.visit_start || t, prev: mb.seen_prev || null }; if (t - mb.seen > 300) c.ex.waitUntil(c.run('UPDATE users SET seen=? WHERE id=?', t, mb.id)); }
   }
+  /* price buttons in the home page's lists, only when the artist switched them on (Admin → Shop): what each public
+     release or mix costs whole, or what its cheapest track costs */
+  const buy = new Map();
+  if (s.shop_home_buy === 'on' && await shopOpen(c)) {
+    const ts = await c.all('SELECT pt.playlist_id, t.id, t.title, t.artist, t.sale, t.price, t.mp3_size, t.lossless, t.flac_size FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id ORDER BY pt.pos');
+    for (const p of pls) { if (p.visibility !== 'public') continue;
+      const o = offerOf(p, ts.filter(t => t.playlist_id === p.id), s);
+      if (o) buy.set(p.id, o.whole ? { whole: o.whole.mp3 } : { from: Math.min(...Object.values(o.tracks).map(x => x.mp3)) }); }
+  }
+  const brief = p => buy.has(p.id) ? { ...plBrief(p), buy: buy.get(p.id) } : plBrief(p);
   const inbox = team ? (await c.first('SELECT COUNT(*) AS n FROM sends WHERE user_id=? AND read IS NULL AND archived IS NULL AND gone IS NULL', mb.id)).n : 0;
   return json({ settings, admin, member: team ? { name: mb.name, role: mb.role, color: mb.color, visit, inbox } : null,
     fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email } : null, setup: false,
     /* a team member's private and unlisted releases, which the public lists leave out */
     shared: given.size ? (await c.all(PL_AGG + ` WHERE p.id IN (${[...given].map(() => '?').join(',')}) AND p.visibility IN ('private', 'unlisted') GROUP BY p.id ORDER BY p.created DESC`, ...given)).map(plBrief) : [],
-    playlists: pls.map(p => admin ? plBrief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : plBrief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10),
+    playlists: pls.map(p => admin ? brief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : brief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10),
     mycel: admin ? { ...VERSION, older: UPDATES.versions.slice(1, 6), stamp: STAMP } : { version: VERSION.version } });
 }
 
@@ -1912,7 +1922,7 @@ async function admShop(c) {
   await c.run("DELETE FROM orders WHERE status='new' AND created < ?", now() - 2 * 86400);
   const [ks, kl] = await Promise.all([ppCheck(e, 'sandbox'), ppCheck(e, 'live')]);
   const key = k => k.ok ? 'ok' : k.error === 'missing' ? 'missing' : k.error === 'unreachable' ? 'unreachable' : 'rejected' + (k.hint ? ' (' + k.hint + ')' : '');
-  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, tip_after: s.tip_after, fan_price: s.fan_price, fan_text: s.fan_text },
+  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, tip_after: s.tip_after, fan_price: s.fan_price, fan_text: s.fan_text },
     fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
     ready: { live: kl.ok, sandbox: ks.ok, keys: { live: key(kl), sandbox: key(ks) }, mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
     extra: LOSSLESS_EXTRA,
@@ -2501,6 +2511,7 @@ async function admSettings(c) {
   const b = await c.body();
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
   if ('home_pick' in b && !/^[\w-]{0,40}$/.test(String(b.home_pick ?? ''))) throw new Err(400, 'Choose a release, a different one on each visit, or none.');
+  if ('shop_home_buy' in b && !['on', 'off'].includes(b.shop_home_buy)) throw new Err(400, 'Price buttons on the home page are either on or off.');
   if ('adm_menu' in b && !['fold', 'open'].includes(b.adm_menu)) throw new Err(400, 'The admin menu is either fold or open.');
   if ('first_steps' in b) b.first_steps = [...new Set(String(b.first_steps || '').split(/\s+/).filter(w => FIRST_STEPS.includes(w)))].join(' ');
   if (!creditOn(c.env)) for (const k of CREDIT_KEYS) delete b[k];

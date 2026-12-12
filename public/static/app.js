@@ -822,7 +822,7 @@ const mediaRow = (m, i, list) => h('div.row', { 'data-tid': m.id, onclick: e => 
 function mixRow(p) {
   const fan = p.visibility === 'fan', url = '/p/' + p.slug;
   const row = h('div.row', { onclick: async e => {
-    if (e.target.closest('a')) return;
+    if (e.target.closest('a, button')) return;
     const rp = !p.locked && (await radio().catch(() => [])).find(x => x.slug === p.slug), ts = rp ? rTracks(rp) : [];
     ts.length ? playTrack(ts, ts[0], rCtx(rp)) : go(url);
   } },
@@ -830,12 +830,17 @@ function mixRow(p) {
     h('span.tt', h('b', p.title, p.visibility !== 'public' && h('span.tag' + (fan ? '.hot' : ''), fan ? 'Superfan' : p.visibility === 'teaser' ? p.soon || 'coming soon' : p.visibility), p.artist && p.artist !== ART() && h('span.tag', p.artist)),
       h('i', [p.duration && !p.locked ? fmtTime(p.duration) : '', p.label].filter(Boolean).join(' · '))),
     h('span.d', fmtDate(p.date)),
-    h('span.ops', h('a.ic', { href: url, title: 'Open this mix, with its tracklist' }, I('into'))));
+    h('span.ops', buyPill(p), h('a.ic', { href: url, title: 'Open this mix, with its tracklist' }, I('into'))));
   radio().then(l => { const t = l.find(x => x.slug === p.slug)?.tracks[0]; if (t) { row.dataset.tid = t.id; syncRows(); } }).catch(() => {});
   return row;
 }
 
-function card(p) {
+/* the optional price button in the home page's lists (Admin → Shop; p.buy comes with the site's answer only when it is on):
+   the pill the track rows use, opening the same Buy window */
+const buyPill = (p, cls = '') => p.buy && h('button.btn.sm.buy-t' + cls, { type: 'button', title: 'Buy ' + p.title, onclick: async () => { try { openBuy(await fetchPl(p.slug)); } catch (e) { toast(e.message); } } },
+  p.buy.whole ? `Buy · ${eur(p.buy.whole)}` : `Tracks from ${eur(p.buy.from)}`);
+const card = p => p.buy && !p.locked ? h('div.card-w', cardLink(p), buyPill(p, '.card-buy')) : cardLink(p);
+function cardLink(p) {
   const soon = p.visibility === 'teaser', fan = p.visibility === 'fan';
   if (p.locked) return h('a.card.locked', { href: '/p/' + p.slug },
     h('img.cv', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
@@ -3119,7 +3124,8 @@ async function delTrack(t, after) {
 
 /* Setup that lives in Cloudflare (secrets and variables), said the same way everywhere in Admin */
 const cfSecrets = names => ['save ', ...names.flatMap((n, i) => [i ? (i === names.length - 1 ? ' and ' : ', ') : '', h('code', n)]), ' in Cloudflare'];
-const mailHow = ['The site sends email through Resend (resend.com, free for small amounts). Make an account there with your own domain, then ', ...cfSecrets(['RESEND_API_KEY', 'MAIL_FROM']), '.'];
+/* email is set up once for the whole site; every other page that needs it points there (the steps are mailSteps()) */
+const mailHow = () => { const p = admPage('email'); return ['Email is set up once for the whole site, in ', h('a', { href: '/admin/email' }, `${p.g} → ${p.t}`), '.']; };
 /* a set-up list (ul.checks): each row a tick when it works; when not, a cross, what is missing and, quieter, what to do.
    Where Cloudflare keeps these is said once, under the list, when something is missing. */
 const checkRow = (ok, yes, no, how) => h('li' + (ok ? '.ok' : '.no'), I(ok ? 'check' : 'close'), h('span', ok ? yes : [h('b', no), how && h('small', how)]));
@@ -3142,6 +3148,33 @@ const howStep = (what, why) => h('li', h('b', what), why && h('span', why));
 const howSteps = (...items) => h('ol.steps.measure-m', items);
 /* the Worker's name, as Cloudflare lists it, while the site is open on its workers.dev address */
 const workerName = (here = location.host) => (/^([^.]+)\.[^.]+\.workers\.dev$/.exec(here.replace(/^https?:\/\//, '')) || [])[1];
+/* the way to a site's secrets in Cloudflare, and the last step after adding them: the same three and one wherever keys are saved */
+const cfOpenSteps = () => [howStep('In Cloudflare, open Compute →\u00a0Workers\u00a0&\u00a0Pages', 'In the menu on the left, under “Build”.'), thisSiteStep(),
+  howStep('Open Settings →\u00a0Variables and Secrets', 'Settings is one of the tabs along the top of the site’s page.')];
+const cfSaveStep = then => howStep('Save, then open this page again', `Cloudflare asks to deploy the change. ${then}`);
+const cfAdd = (name, first) => [first ? 'Add a secret named ' : 'Add another one named ', h('code', name)];
+/* Email & alerts: the whole way through Resend, the address for alerts alone, and the ntfy app */
+const mailSteps = () => howSteps(
+  howStep('Open resend.com and make an account', 'Resend is the service that delivers your site’s email. It is free for up to 100 emails a day.'),
+  howStep('Open Domains there and add your domain', 'Type the domain your site uses, for example yourname.com. Resend then lists a few records the domain needs.'),
+  howStep('Press “Sign in to Cloudflare” and allow it', 'Resend then adds the records to your domain by itself. If your domain is not at Cloudflare, add the listed records by hand where the domain is managed.'),
+  howStep('Wait until Resend shows the domain as verified', 'Usually a few minutes.'),
+  howStep('Open API Keys there and create a key', 'Give it any name, for example the name of your site. Copy the key at once: Resend never shows it again.'),
+  ...cfOpenSteps(),
+  howStep(cfAdd('RESEND_API_KEY', true), 'Choose the type “Secret”, type the name exactly as here, and paste the key from Resend as its value.'),
+  howStep(cfAdd('MAIL_FROM'), 'The address your emails come from, at the domain you added: for example hello@yourname.com. Any name before the @ works; replies only arrive if that mailbox exists.'),
+  howStep(cfAdd('NOTIFY_TO'), 'Your own email address, where these alerts should arrive.'),
+  cfSaveStep('Email above then shows a tick.'));
+const notifyToSteps = () => howSteps(...cfOpenSteps(),
+  howStep(cfAdd('NOTIFY_TO', true), 'Type the name exactly as here. Its value is your own email address, where these alerts should arrive.'),
+  cfSaveStep('Email above then shows a tick.'));
+const pushSteps = () => howSteps(
+  howStep('Install the free ntfy app on your phone', 'It is called “ntfy”, in the App Store and on Google Play. It needs no account.'),
+  howStep('Make up a name that nobody can guess', 'For example your artist name followed by a row of random letters and numbers, without spaces. Anyone who knows the name could read along, so treat it like a password. The messages carry no names or emails.'),
+  howStep('In the app, subscribe to that name', 'Press the plus, type the name as the topic and press Subscribe.'),
+  ...cfOpenSteps(),
+  howStep(cfAdd('NTFY_TOPIC', true), 'Choose the type “Secret”, type the name exactly as here, and paste your made-up name as its value.'),
+  cfSaveStep('Phone push above then shows a tick.'));
 const thisSiteStep = () => { const n = workerName(); return howStep('Click this site in the list', n ? ['It is called ', h('code', n), '.'] : 'It has the name you gave it when you set it up.'); };
 
 /* Storage: what Cloudflare R2 gives for free and what it costs above that. Both numbers are only here. 1 GB is
@@ -3465,7 +3498,7 @@ async function viewAdmin(tab, quiet) {
     const n = st => subs.filter(x => x.status === st).length;
     add(section('Subscribers', { n: subs.length, about: 'People sign up with the form on your home page and confirm with a link sent by email. The site does not send newsletters itself: Export CSV gives you the confirmed people, each with their own unsubscribe link, for your mail program or newsletter service. Put that link in every newsletter.',
       acts: h('a.btn.sm', { href: '/api/admin/subscribers.csv' }, 'Export CSV') },
-      !d.notify?.mail && checkList(checkRow(false, '', 'Sign-ups can’t be confirmed yet', ['Until email works, new sign-ups are kept as “added before emails were set up”. ', ...mailHow])),
+      !d.notify?.mail && checkList(checkRow(false, '', 'Sign-ups can’t be confirmed yet', ['Until email works, new sign-ups are kept as “added before emails were set up”. ', ...mailHow()])),
       subs.length > 0 && h('p.msg', [`${n('confirmed')} confirmed`, n('pending') && `${n('pending')} waiting for confirmation`, n('unconfirmed') && `${n('unconfirmed')} added before emails were set up`, n('unsubscribed') && `${n('unsubscribed')} unsubscribed`].filter(Boolean).join(' · ')),
       h('div.list', subs.map(x => h('div', h('div.g', h('b', x.email), h('small', `${x.status} · ${stamp(x.created)}${x.confirmed ? ' · confirmed ' + stamp(x.confirmed) : ''}`)),
         h('button.ic', { title: 'Remove', onclick: async () => { if (await sure(`Remove ${x.email}?`, 'They stop getting the mailing list.', 'Remove')) { await api('admin/subscriber?email=' + encodeURIComponent(x.email), undefined, 'DELETE'); again(); } } }, I('close'))))),
@@ -3609,15 +3642,15 @@ async function viewAdmin(tab, quiet) {
         howStep('Open Dashboard →\u00a0Apps & Credentials', 'Dashboard is at the top of the page; Apps & Credentials is then in the menu on the left.'),
         howStep(`Switch to ${mode}`, `The switch is at the top left, under the PayPal logo. ${live ? 'Real money needs Live.' : 'Test money needs Sandbox; the page then says “Viewing sandbox API credentials”.'}`),
         howStep(live ? 'Find your app in the list, or make one' : 'Find “Default Application” in the list', live ? 'If the list is empty, press Create App and give it a name, for example your artist name. Its Client ID and Secret are in the same list.' : 'PayPal makes it for you. If the list is empty, press Create App and give it any name.'),
-        howStep('In Cloudflare, open Compute →\u00a0Workers\u00a0&\u00a0Pages', 'In the menu on the left, under “Build”.'),
-        thisSiteStep(),
-        howStep('Open Settings →\u00a0Variables and Secrets', 'Settings is one of the tabs along the top of the site’s page.'),
+        ...cfOpenSteps(),
         howStep(['Add a secret named ', h('code', names[0])], ['Choose the type “Secret”, type the name exactly as here, and paste PayPal’s ', h('i', 'Client ID'), ' as its value. The copy button is right of the ID in PayPal.']),
         howStep(['Add a secret named ', h('code', names[1])], ['Paste PayPal’s ', h('i', 'Secret'), ' as its value. The copy button right of the dots copies it unseen.']),
-        howStep('Save, then open this page again', `Cloudflare asks to deploy the change. When PayPal accepts the keys, ${live ? 'Real' : 'Test'} money above shows a tick.`)); };
+        cfSaveStep(`When PayPal accepts the keys, ${live ? 'Real' : 'Test'} money above shows a tick.`)); };
     const pick = (opts, v, name) => select({ value: v, 'aria-label': name }, opts);
     const mode = pick([['off', 'Off — nothing is for sale'], ['admin', 'Only me — buy buttons show when I am signed in as admin'], ['on', 'On — for everyone']], st.shop);
     const env = pick([['sandbox', 'PayPal sandbox — test money'], ['live', 'PayPal live — real money']], st.shop_env);
+    const homeBuy = pick([['off', 'Off — no prices in the lists'], ['on', 'On — a price under each release']], st.shop_home_buy || 'off');
+    autoSave(homeBuy, st, 'shop_home_buy');
     const def = inp('e.g. 1,50'), tax = inp('e.g. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.');
     def.value = base ? (base / 100).toFixed(2) : ''; tax.value = st.shop_tax_note || '';
     const fanP = inp('empty = not on sale'), fanT = h('textarea', { rows: 4, placeholder: fanDeal() }); fanP.inputMode = 'decimal'; fanP.value = +st.fan_price ? (st.fan_price / 100).toFixed(2) : ''; fanT.value = st.fan_text || '';
@@ -3777,6 +3810,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
     add(tab === 'shop' ? [section('Shop', { form: true, about: 'Changes save by themselves: menus at once, text and prices when you leave the field. Opening the shop asks first.' },
       h('label.f', h('span', 'Shop'), mode),
       h('div.two', h('label.f', h('span', 'Price of a single track (MP3), €'), def), h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax)),
+      h('label.f', h('span', 'Price buttons in the lists on your home page'), homeBuy),
       h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
       h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
       admSee(`Payments run with ${payNow}. PayPal, and what is still missing for it, is in `, 'payments')),
@@ -3786,7 +3820,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       : tab === 'payments' ? section('Payments', { form: true, about: 'PayPal takes the money for the shop and the superfan pass. Start with test money. The menu saves at once; taking real money asks first.' },
       h('label.f', h('span', 'Payments'), env),
       checkList(keyRow('sandbox', SB_KEYS), keyRow('live', LIVE_KEYS),
-        checkRow(rd.mail, 'Receipts are emailed to buyers (through Resend)', 'No receipt emails yet', mailHow),
+        checkRow(rd.mail, 'Receipts are emailed to buyers (through Resend)', 'No receipt emails yet', mailHow()),
         checkRow(rd.legal, 'The legal page is filled in', 'The legal page is empty', ['Fill it in under ', h('a', { href: '/admin/legal' }, 'Your page → Legal page'), '.'])),
       !rd.sandbox && (rd.keys?.sandbox || 'missing') !== 'unreachable' && subSection('Connect test money', keySteps('sandbox', SB_KEYS)),
       !rd.live && (rd.keys?.live || 'missing') !== 'unreachable' && (rd.sandbox
@@ -3849,9 +3883,14 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         f('Full name', 'legal_name', { ph: 'Vorname Nachname' }), f('Postal address', 'legal_address', { area: true, ph: 'Straße 1\n10999 Berlin\nGermany' }), f('Contact email', 'legal_email', { ph: 'you@…' })),
       visitors: () => section('Visitor statistics', { form: true, about: 'Cloudflare Web Analytics counts visits without cookies. The numbers are in your Cloudflare account, not here.' }, f('Cloudflare Web Analytics token (cookie-free; empty = off)', 'analytics_token', { ph: 'from Cloudflare → Analytics & Logs → Web Analytics' })),
       qr: () => section('QR stickers', {}, qrPanel()),
-      email: () => section('Email & alerts', { about: 'When someone leaves feedback, asks to join the promo pool, unlocks a download with a donation or first opens a share link, the site tells you: by email, by a push message on your phone, or both.' },
-        checkList(checkRow(d.notify?.mail && d.notify?.to, 'Email: on', 'Email is off', !d.notify?.mail ? mailHow : ['The site can send email but has no address for these: ', ...cfSecrets(['NOTIFY_TO']), ', with your address as the value.']),
-          checkRow(d.notify?.push, 'Phone push: on (through ntfy)', 'Phone push is off', ['Install the free ntfy app (ntfy.sh) and subscribe to a topic name that only you know, then ', ...cfSecrets(['NTFY_TOPIC']), ' with that name as the value. The push carries no names or emails.']))),
+      email: () => { const n = d.notify || {}, mailOk = n.mail && n.to;
+        return section('Email & alerts', { about: 'When someone leaves feedback, asks to join the promo pool, unlocks a download with a donation or first opens a share link, the site tells you: by email, by a push message on your phone, or both.' },
+          checkBox([checkRow(mailOk, 'Email: on', 'Email is off', !n.mail ? 'The site can’t send email yet. It takes about ten minutes; the steps are below.' : 'The site can send email, but doesn’t know your address for these alerts. The steps are below.'),
+            checkRow(n.push, 'Phone push: on (through the ntfy app)', 'Phone push is off', 'A message on your phone’s lock screen, through a free app. The steps are below.')]),
+          !n.mail && subSection('Switch on email',
+            h('p.msg', 'One set-up covers every email your site sends: these alerts, the receipts for buyers and the confirmation link for newsletter sign-ups. It needs a domain of your own.'), mailSteps()),
+          n.mail && !n.to && subSection('Tell the site where to send alerts', notifyToSteps()),
+          !n.push && subSection('Switch on phone push', pushSteps())); },
       bot: () => section('Bot protection', { form: true, about: 'Cloudflare Turnstile checks that a person, not a program, fills in your public forms. Visitors usually notice nothing. Empty = no check.' },
         f('Cloudflare Turnstile site key (bot check on public forms)', 'turnstile_site_key', { ph: '0x4AAAA…' })),
       storage: () => storageSection(d),

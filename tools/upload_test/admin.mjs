@@ -41,7 +41,7 @@ const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], m
   visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s address'], password: ['Admin password', 'Sync key', 'Log out'] };
 /* every field Settings → Site had, and the page it is on now */
 const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials'], sections: ['why'], bot: ['turnstile_site_key'],
-  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_track_price', 'shop_tax_note', 'tip_after'],
+  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_home_buy', 'shop_track_price', 'shop_tax_note', 'tip_after'],
   address: ['site_url'], payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 
@@ -268,6 +268,14 @@ try {
       const text = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); return page.locator('.adm-pg').innerText(); };
       let set = await text('/admin/email');
       check(/Email is off/.test(set) && /Phone push is off/.test(set) && /NTFY_TOPIC/.test(set) && !/README/.test(set), 'Email & alerts: say what is on or off and how, no README');
+      { const st = await page.locator('.sec-add').evaluateAll(ss => ss.map(x => ({ h: x.querySelector('h3')?.innerText, li: [...x.querySelectorAll('ol.steps > li')].map(l => !!(l.querySelector(':scope > b') && l.querySelector(':scope > span'))), code: [...x.querySelectorAll('code')].map(c => c.innerText), t: x.innerText })));
+        const em = st.find(x => /Switch on email/i.test(x.h || '')), pu = st.find(x => /Switch on phone push/i.test(x.h || ''));
+        check(em && em.li.length === 12 && em.li.every(Boolean) && ['RESEND_API_KEY', 'MAIL_FROM', 'NOTIFY_TO'].every(k => em.code.includes(k)) && /Sign in to Cloudflare/.test(em.t) && /Compute/.test(em.t),
+          'Email & alerts: email is twelve numbered steps, with Resend’s Cloudflare button, Cloudflare’s Compute menu and the three names', em ? em.li.length + ' ' + em.code.join() : st.map(x => x.h).join());
+        check(pu && pu.li.length === 8 && pu.li.every(Boolean) && pu.code.includes('NTFY_TOPIC') && /nobody can guess/.test(pu.t), 'Email & alerts: phone push is eight numbered steps and says the name must be hard to guess', pu ? String(pu.li.length) : '');
+        check(await page.locator('.checks li').count() === 2 && !/Variables\sand\sSecrets →|RESEND_API_KEY/.test(await page.locator('.checks-w').first().innerText()), 'Email & alerts: the two rows stay short; the names are in the steps'); }
+      await text('/admin/payments');
+      check(/No receipt emails yet/.test(await page.locator('.checks').innerText()) && await page.locator('.checks a[href="/admin/email"]').count() === 1 && !/RESEND_API_KEY/.test(await page.locator('.checks').innerText()), 'Payments: the receipt row points to Email & alerts instead of repeating the set-up');
       set = await text('/admin/qr');
       check(/No scans yet/.test(set) && !await page.locator('.qr-chart').count(), 'QR scans: no empty QR chart');
       check(/ADMIN_PASSWORD/.test(await text('/admin/password')), 'Password: how to change the password');
