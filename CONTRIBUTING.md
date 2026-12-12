@@ -187,6 +187,8 @@ in every change.
 - **What is for sale** (`autoSale()`, `forSale()`, `offerOf()` in the worker): after a change, run `node tools/upload_test/shop.mjs`.
   The price buttons in the home page's lists are an option that starts off (`shop_home_buy`, `buyPill()` in `app.js`); after a
   change to them or to `card()`, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs`.
+- **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload
+  code of its own. After a change to it, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/replace.mjs`.
 - **The sound fingerprint** (`static/sound.js`, `listener()` and `listen()` in `static/upload-worker.js`, `SOUND` and the
   `sound…` handlers in the worker, `soundCard()` in `app.js`): 512 numbers per track, made in the owner's browser from the
   sound the upload already decodes, stored in the table `sound`. It is an extra and must never fail an upload: every

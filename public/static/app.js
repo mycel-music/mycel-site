@@ -2782,8 +2782,53 @@ function openTrack(t, p) {
     appears,
     h('div.actions', h('button.btn.solid', { onclick: done }, 'Done'),
       h('button.btn', { onclick: () => pickImage('/api/admin/cover/track/' + t.id, () => toast('Track artwork saved')) }, 'Track artwork'),
+      h('button.btn', { title: 'A new master or a fixed file. The track keeps its title, plays and place', onclick: () => replaceAudio(t) }, 'Replace audio…'),
       p.id && h('button.btn', { title: 'It stays in your library and on its other playlists', onclick: async () => { if (await removeTracks([t], p)) route(); } }, `Remove from this ${KIND_WORD(p)}…`),
       h('button.btn.danger', { title: 'Its audio is deleted for good', onclick: () => delTrack(t, async () => { await loadSite(); route(); }) }, 'Delete everywhere…')));
+}
+
+/* Replace audio: a new master for a track that is already here. It stays the same track: its title, details, plays and
+   place in every release stay; the stored files, the waveform and the sound fingerprint are made new (upTrack() on the
+   site). The engine is Add music's (static/upload.js, the replace option); nothing on the site changes until the new
+   files are complete, so stopping on the way leaves the old audio. */
+const AUDIO_FILES = 'audio/*,.wav,.aif,.aiff,.flac,.mp3';
+async function replaceAudio(t) {
+  if (UP) { if (UP.min) upRestore(); return toast('An upload is still open. Finish or close it first, then replace the audio.'); }
+  const go = await ask({ title: `Replace the audio of “${t.title}”`, lead: 'For a new master or a fixed file. It stays the same track: its title, details, plays and place in every release stay as they are.',
+    body: h('p.msg', 'The audio that is there now is deleted for good. Someone who bought this track and downloads it again gets the new file. Listeners see it marked as a new version for three weeks.'),
+    buttons: [{ label: 'Choose the new file…', value: true, solid: true }] });
+  if (!go) return;
+  const pick = h('input', { type: 'file', accept: AUDIO_FILES, hidden: true, 'data-pick': 'audio' });
+  pick.onchange = () => { const file = pick.files[0]; pick.remove(); if (file) replaceRun(t, file); };
+  document.body.append(pick); pick.click();
+}
+async function replaceRun(t, file) {
+  const say = h('p.dlg-lead', { role: 'status' }, 'Getting ready…'), bar = h('i'), stopB = h('button.btn', { type: 'button' }, 'Stop');
+  let job = null, stopped = false;
+  const stop = () => { stopped = true; job?.cancel(); };
+  openModal(h('div.dlg.rep', h('h2', `Replacing the audio of “${t.title}”`), say, h('div.bar.rep-bar', bar),
+    h('p.msg', `${file.name} · ${fmtSize(file.size)}. Keep this page open until it is finished. Until then the track plays as before.`),
+    h('div.dlg-btns', stopB)));
+  $('#modal .sheet').classList.add('sheet-dlg');
+  stopB.onclick = () => closeModal();
+  S.askDone = stop;   // closing it any way stops the upload
+  const end = text => { if (S.askDone === stop) { S.askDone = null; closeModal(); } toast(text); };
+  try {
+    const E = await upLoad(), test = await E.selfTest();
+    if (stopped) return;
+    if (!test.ok) return end('This browser can’t convert audio, so it can’t upload. Try another browser or a computer.');
+    const q = new E.Queue({ atOnce: 1, sound: !matchMedia('(pointer: coarse)').matches && !!(await api('admin/sound', undefined, 'GET').catch(() => null))?.model?.ready });
+    if (stopped) return;
+    job = q.add(file, { replace: t.id, original: S.site.settings.keep_originals === 'on' });
+    job.on = e => {
+      if (e.type === 'progress') { const size = e.made + e.copy; upV(bar, (e.read + (size ? Math.min(1, e.sent / size) : 0)) * 50); say.textContent = e.read < 1 ? 'Converting…' : 'Uploading…'; }
+      else if (e.type === 'retry') say.textContent = `${e.lost ? 'Lost the connection' : 'The site did not answer'}. Trying again in ${Math.max(1, e.seconds)} s`;
+    };
+    await job.finished;
+    if (job.state === 'done') { S.dirty = true; upV(bar, 100); await loadSite().catch(() => {}); end(`“${t.title}” has its new audio`); }
+    else if (job.state === 'failed') end(job.error?.message || 'Something went wrong. The track keeps its old audio.');
+    else toast(`Stopped. “${t.title}” keeps its old audio.`);
+  } catch (e) { if (!stopped) end(e.message); }
 }
 
 /* "Who is it for?": suggests the people you already made links for (and your team). Picking one says who they are
@@ -4877,7 +4922,7 @@ function upKind(k) {
   upDraw();
 }
 function upPick(folder) {   // the browser's own file window
-  const i = h('input', { type: 'file', multiple: true, accept: folder ? null : 'audio/*,.wav,.aif,.aiff,.flac,.mp3', webkitdirectory: folder || null });
+  const i = h('input', { type: 'file', multiple: true, accept: folder ? null : AUDIO_FILES, webkitdirectory: folder || null });
   i.onchange = () => upAdd([...i.files].map(file => ({ file, path: file.webkitRelativePath || file.name })));
   i.click();
 }
