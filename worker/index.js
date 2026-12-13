@@ -471,10 +471,11 @@ function notify(c, subject, detail, push = subject) {
    1. honeypot: a hidden field people never see and bots fill in
    2. throttle: at most 8 sends per visitor in 10 minutes (30 for timestamped notes) (by a daily-salted hash of the IP, kept for a day)
    3. Cloudflare Turnstile, when TURNSTILE_SECRET is set (mostly invisible, no puzzles) */
+/* who is sending, without knowing who: a hash of the IP that changes every day and only this site can make */
+const visitorKey = async c => hex(await crypto.subtle.digest('SHA-256', enc.encode((c.req.headers.get('cf-connecting-ip') || '') + new Date().toISOString().slice(0, 10) + secretOf(c.env)))).slice(0, 16);
 async function guard(c, b, max = 8, human = true) {
   if (b.website) throw new Err(400, 'Something went wrong — please reload the page.');
-  const ip = c.req.headers.get('cf-connecting-ip') || '';
-  const k = hex(await crypto.subtle.digest('SHA-256', enc.encode(ip + new Date().toISOString().slice(0, 10) + secretOf(c.env)))).slice(0, 16);
+  const ip = c.req.headers.get('cf-connecting-ip') || '', k = await visitorKey(c);
   const n = await c.first('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', k, now() - 600);
   if (n.n >= max) throw new Err(429, 'Too many attempts — please try again in a few minutes.');
   c.ex.waitUntil(c.batch([c.st('INSERT INTO throttle VALUES(?, ?)', k, now()), c.st('DELETE FROM throttle WHERE t<?', now() - 86400)]));
@@ -812,11 +813,16 @@ async function apiFeedback(c) {
     if (!t) throw new Err(400, 'That track is not on this release.');
   }
   const name = admin ? (String(b.name || '').trim() || c.artist) : p._me || p._member ? (p._me || p._member).name : String(b.name || '').trim().slice(0, 200) || (p._share && p._share.label) || '';
+  /* one alert per person and release in half an hour. A person is a name or an email; someone who gave neither is told
+     apart from the next such visitor by visitorKey() (kept in throttle, which forgets after a day) */
+  const anon = !admin && !email && !name ? `note|${p.id}|${await visitorKey(c)}` : '';
   const [contact, recent] = await c.batch([
     c.st('SELECT status FROM contacts WHERE email=?', email),
-    c.st("SELECT COUNT(*) AS n FROM feedback WHERE playlist_id=? AND email=? AND name=? AND (at IS NOT NULL OR track_id!='' OR ?) AND created>?", p.id, email, name, team ? 1 : 0, now() - 1800)]);
+    anon ? c.st('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', anon, now() - 1800)
+      : c.st("SELECT COUNT(*) AS n FROM feedback WHERE playlist_id=? AND email=? AND name=? AND (at IS NOT NULL OR track_id!='' OR ?) AND created>?", p.id, email, name, team ? 1 : 0, now() - 1800)]);
   const row = b.website ? null : await c.first('INSERT INTO feedback(playlist_id, track_id, email, name, text, created, at, share) VALUES(?,?,?,?,?,?,?,?) RETURNING id, created',
     p.id, track, email, name, text, now(), at, await tagOf(c, p));
+  if (row && anon && note) c.ex.waitUntil(c.run('INSERT INTO throttle VALUES(?, ?)', anon, now()));
   const out = { status: contact[0] ? contact[0].status : 'unknown', id: row && row.id, created: row && row.created, name };
   if (!note && out.status === 'promo' && p.download === 'promo') out.grant = await makeGrant(c.env, email, p.id, 'promo');
   const who = `${name ? name + ' ' : ''}${email ? `<${email}>` : ''}`.trim() || 'Someone';
@@ -825,7 +831,7 @@ async function apiFeedback(c) {
     notify(c, note ? `${team ? 'Team chat' : 'Notes'} on “${p.title}”` : `Feedback on “${p.title}”`,
       `${who}${team ? '' : ' — ' + (out.status === 'unknown' ? 'not in the promo pool' : out.status)}\n\n${where ? where + ':\n' : ''}${text}` +
       (note ? '\n\nMore from them in the next half hour shows up on the release page without another email.' : ''),
-      note ? `New messages on “${p.title}”` : `New feedback on “${p.title}”`);
+      note ? `New messages on “${p.title}” (one alert per person in half an hour)` : `New feedback on “${p.title}”`);
   return json(out);
 }
 

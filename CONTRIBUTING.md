@@ -189,6 +189,9 @@ in every change.
   change to them or to `card()`, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs`.
 - **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload
   code of its own. After a change to it, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/replace.mjs`.
+- **Alerts for notes** (`apiFeedback()` in the worker): one per person and release in half an hour, and Admin → Email & alerts
+  says so. After a change, run `node tools/upload_test/alerts.mjs`. In the browser checks, click through `press()` from `site.mjs`
+  where WebKit's click has been caught by the page.
 - **The sound fingerprint** (`static/sound.js`, `listener()` and `listen()` in `static/upload-worker.js`, `SOUND` and the
   `sound…` handlers in the worker, `soundCard()` in `app.js`): 512 numbers per track, made in the owner's browser from the
   sound the upload already decodes, stored in the table `sound`. It is an extra and must never fail an upload: every

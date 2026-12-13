@@ -3931,7 +3931,8 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       email: () => { const n = d.notify || {}, mailOk = n.mail && n.to;
         return section('Email & alerts', { about: 'When someone leaves feedback, asks to join the promo pool, unlocks a download with a donation or first opens a share link, the site tells you: by email, by a push message on your phone, or both.' },
           checkBox([checkRow(mailOk, 'Email: on', 'Email is off', !n.mail ? 'The site can’t send email yet. It takes about ten minutes; the steps are below.' : 'The site can send email, but doesn’t know your address for these alerts. The steps are below.'),
-            checkRow(n.push, 'Phone push: on (through the ntfy app)', 'Phone push is off', 'A message on your phone’s lock screen, through a free app. The steps are below.')]),
+            checkRow(n.push, 'Phone push: on (through the ntfy app)', 'Phone push is off', 'A message on your phone’s lock screen, through a free app. The steps are below.')],
+            'Notes on a track and chat messages do not alert you one by one. The first from a person does; more from the same person on the same release in the next half hour shows up on the release page without another alert.'),
           !n.mail && subSection('Switch on email',
             h('p.msg', 'One set-up covers every email your site sends: these alerts, the receipts for buyers and the confirmation link for newsletter sign-ups. It needs a domain of your own.'), mailSteps()),
           n.mail && !n.to && subSection('Tell the site where to send alerts', notifyToSteps()),

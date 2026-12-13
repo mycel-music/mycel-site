@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { startSite } from './site.mjs';
+import { startSite, press } from './site.mjs';
 import { tone } from './files.mjs';
 
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
@@ -109,23 +109,23 @@ try {
         if (sz === 'laptop' && theme === 'light') {   // what the controls do, asked back from the site
           const role = async n => (await site.api('GET', '/api/admin/team')).role_rights.find(r => r.name === n);
           const blk = page.locator('.role-blk[data-role="label"]');
-          await blk.locator('input[data-r="download"]').click(); await page.waitForTimeout(600);
-          const off = (await role('label')).rights.download; await page.locator('.role-blk[data-role="label"] input[data-r="download"]').click(); await page.waitForTimeout(600);
+          await press(blk.locator('input[data-r="download"]')); await page.waitForTimeout(600);
+          const off = (await role('label')).rights.download; await press(page.locator('.role-blk[data-role="label"] input[data-r="download"]')); await page.waitForTimeout(600);
           check(!off && (await role('label')).rights.download, 'a tick under “May do” is saved at once, and back', String(off));
           const before = (await role('label')).color; await blk.locator('.sw:not(.on)').last().click(); await page.waitForTimeout(700);
           const after = (await role('label')).color;
           check(after !== before && await page.locator('.role-blk[data-role="label"] .sw.on').count() === 1, 'a dot changes the role’s colour', `${before} → ${after}`);
-          await page.locator('.role-blk[data-role="label"] input[value=all]').click(); await page.waitForSelector('#modal:not([hidden]) button');
+          await press(page.locator('.role-blk[data-role="label"] input[value=all]')); await page.waitForSelector('#modal:not([hidden]) button');
           const asked = await page.locator('#modal').innerText();
-          await page.locator('#modal button', { hasText: 'Cancel' }).click(); await page.waitForTimeout(700);
+          await press(page.locator('#modal button', { hasText: 'Cancel' })); await page.waitForTimeout(700);
           const kept = !(await role('label')).all && await page.locator('.role-blk[data-role="label"] input[value=pick]').isChecked();
-          await page.locator('.role-blk[data-role="label"] input[value=all]').click(); await page.locator('#modal button', { hasText: 'Give everything' }).click(); await page.waitForTimeout(800);
+          await press(page.locator('.role-blk[data-role="label"] input[value=all]')); await press(page.locator('#modal button', { hasText: 'Give everything' })); await page.waitForTimeout(800);
           const given = (await role('label')).all, says = await page.locator('.role-blk[data-role="label"] .role-opt.warn small').innerText();
-          await page.locator('.role-blk[data-role="label"] input[value=pick]').click(); await page.waitForTimeout(800);
+          await press(page.locator('.role-blk[data-role="label"] input[value=pick]')); await page.waitForTimeout(800);
           check(/everything unreleased/i.test(asked) && kept && given && /every release that is not public/.test(says) && !(await role('label')).all,
             '“Everything unreleased” asks first: Cancel leaves “Only what I pick”, a yes switches it and says so, and it can be switched back', JSON.stringify({ asked: asked.slice(0, 120), kept, given, says }));
-          await page.locator('.role-blk[data-role="press"] input[data-pub]').click(); await page.waitForTimeout(700);
-          const pub = (await role('press')).pub; await page.locator('.role-blk[data-role="press"] input[data-pub]').click(); await page.waitForTimeout(700);
+          await press(page.locator('.role-blk[data-role="press"] input[data-pub]')); await page.waitForTimeout(700);
+          const pub = (await role('press')).pub; await press(page.locator('.role-blk[data-role="press"] input[data-pub]')); await page.waitForTimeout(700);
           check(pub && !(await role('press')).pub, '“Public releases too” is saved, and back', String(pub));
           // the release's side of the same store: one group per role, its people under it
           const who = await site.api('POST', '/api/admin/team', { name: 'Lena Example', email: 'lena@example.test', role: 'press' });
@@ -273,7 +273,8 @@ try {
         check(em && em.li.length === 12 && em.li.every(Boolean) && ['RESEND_API_KEY', 'MAIL_FROM', 'NOTIFY_TO'].every(k => em.code.includes(k)) && /Sign in to Cloudflare/.test(em.t) && /Compute/.test(em.t),
           'Email & alerts: email is twelve numbered steps, with Resend’s Cloudflare button, Cloudflare’s Compute menu and the three names', em ? em.li.length + ' ' + em.code.join() : st.map(x => x.h).join());
         check(pu && pu.li.length === 8 && pu.li.every(Boolean) && pu.code.includes('NTFY_TOPIC') && /nobody can guess/.test(pu.t), 'Email & alerts: phone push is eight numbered steps and says the name must be hard to guess', pu ? String(pu.li.length) : '');
-        check(await page.locator('.checks li').count() === 2 && !/Variables\sand\sSecrets →|RESEND_API_KEY/.test(await page.locator('.checks-w').first().innerText()), 'Email & alerts: the two rows stay short; the names are in the steps'); }
+        check(await page.locator('.checks li').count() === 2 && !/Variables\sand\sSecrets →|RESEND_API_KEY/.test(await page.locator('.checks-w').first().innerText()), 'Email & alerts: the two rows stay short; the names are in the steps');
+        check(/half hour/.test(await page.locator('.checks-w > .msg').first().innerText().catch(() => '')), 'Email & alerts: says that notes from one person on one release alert once in half an hour'); }
       await text('/admin/payments');
       check(/No receipt emails yet/.test(await page.locator('.checks').innerText()) && await page.locator('.checks a[href="/admin/email"]').count() === 1 && !/RESEND_API_KEY/.test(await page.locator('.checks').innerText()), 'Payments: the receipt row points to Email & alerts instead of repeating the set-up');
       set = await text('/admin/qr');

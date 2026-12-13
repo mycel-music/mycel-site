@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { startSite, root } from './site.mjs';
+import { startSite, root, press } from './site.mjs';
 import { tone } from './files.mjs';
 
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
@@ -32,7 +32,7 @@ try {
       await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
       const page = await ctx.newPage(), errs = [];
       page.on('pageerror', e => errs.push(String(e)));
-      const click = async sel => { const l = page.locator(sel).first(); await l.waitFor(); try { await l.click({ timeout: 4000 }); } catch { await l.evaluate(b => b.click()); } };   // WebKit here sometimes lets <html> catch Playwright's click
+      const click = async sel => { const l = page.locator(sel).first(); await l.waitFor(); await press(l, 4000); };
       await page.goto(site.front + '/admin/releases'); await page.waitForSelector('.sec');
       // a track to work on, uploaded by the same engine Add music uses
       await page.evaluate(() => document.body.append(Object.assign(document.createElement('input'), { type: 'file', id: 'test-file', hidden: true })));

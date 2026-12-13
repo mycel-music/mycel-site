@@ -12,6 +12,14 @@ const CONFIG = 'wrangler.example.jsonc', PORT = +process.env.TEST_PORT || 8797, 
 /* o.config: another config than the test site's; o.secrets: which of the three secrets the site gets (all, unless said:
    a site made with the button has only ADMIN_PASSWORD); o.vars: more lines for its environment; o.state: its data folder;
    o.stamp: what a build on Cloudflare would tell the site about itself (MYCEL_STAMP, see tools/update/deploy.mjs) */
+/* A click on a Playwright locator. In WebKit a real click is now and then caught by <html> for the whole wait, on a page
+   where the same click works the next run (seen on Admin → Team's ticks; not reproduced alone). Then the click is made
+   from inside the page, and a line says so, so that it shows if it starts to happen often. */
+export async function press(loc, ms = 5000) {
+  try { await loc.click({ timeout: ms }); }
+  catch (e) { if (!/intercepts pointer events/.test(String(e))) throw e; console.log('  (a click was caught by the page; clicked from inside it)'); await loc.evaluate(b => b.click()); }
+}
+
 export async function startSite(dir, o = {}) {
   // made up for this run only; .dev.vars is not used
   const all = { ADMIN_PASSWORD: randomBytes(9).toString('hex'), ADMIN_TOKEN: randomBytes(12).toString('hex'), SECRET: randomBytes(12).toString('hex') };
