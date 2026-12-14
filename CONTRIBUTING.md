@@ -227,7 +227,8 @@ in every change.
   `PLAYWRIGHT=<folder of playwright-core> SOUND_MODEL=<folder with the model> node tools/upload_test/sound.mjs`, and the
   upload engine's tests above.
 - **The story video** (`static/story.js`, `storyVideo()` in `app.js`, the `.story-` styles; a track's Details → Story
-  video…): a part of a track as an upright video, made in the artist's browser from the site's own MP3. `story.js` knows
+  video…): a part of a track as an upright video, made in the browser from the site's own MP3. The artist gets it for
+  every track, a visitor only on a public release (`canStory()`), from the stream their player gets anyway. `story.js` knows
   nothing about the page. It reads only the part it needs, cut where an MP3 frame starts (Safari decodes nothing else),
   encodes with WebCodecs and writes the file with `static/vendor/mp4-muxer.mjs`; a browser without WebCodecs records the
   canvas instead. A website cannot post into another app: the video leaves through the share sheet or is saved. After a

@@ -92,29 +92,30 @@ function fit(g, text, weight, size, least, family, width) {
   while (text.length > 1 && g.measureText(text + '…').width > width) text = text.slice(0, -1).trimEnd();
   return text + '…';
 }
-/* The picture. Everything stays clear of the top 250 and the bottom 340 pixels, where a story shows its own buttons. */
-const X = 120, W = 840, BAR = 6, GAP = 4;
+/* The picture. One shape serves stories, Reels, Shorts and TikTok, which all take 1080 × 1920: everything stays clear of
+   the top 240 and the bottom 430 pixels and of the right edge, where those apps put their own buttons and captions. */
+const X = 120, TOP = 240, W = 840, BAR = 6, GAP = 4;
 export const STORY_BARS = Math.floor((W + GAP) / (BAR + GAP));
 export function storyDraw(g, s, at) {
   g.fillStyle = s.bg; g.fillRect(0, 0, STORY.w, STORY.h);
   const im = s.cover, iw = im?.naturalWidth || im?.width || 0, ih = im?.naturalHeight || im?.height || 0;
-  if (iw && ih) { const side = Math.min(iw, ih); g.drawImage(im, (iw - side) / 2, (ih - side) / 2, side, side, X, 280, W, W); }
+  if (iw && ih) { const side = Math.min(iw, ih); g.drawImage(im, (iw - side) / 2, (ih - side) / 2, side, side, X, TOP, W, W); }
   else {   // no size of its own (a drawn picture without one, in Safari): it is drawn into the square as it is
-    g.fillStyle = s.wave; g.fillRect(X, 280, W, W);
-    if (im?.complete) try { g.drawImage(im, X, 280, W, W); } catch {}
+    g.fillStyle = s.wave; g.fillRect(X, TOP, W, W);
+    if (im?.complete) try { g.drawImage(im, X, TOP, W, W); } catch {}
   }
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
-  g.fillStyle = s.fg; g.fillText(fit(g, s.title, 500, 64, 44, s.head, W), X, 1222);
-  g.fillStyle = s.mut; if (s.artist) g.fillText(fit(g, s.artist, 400, 40, 32, s.head, W), X, 1284);
-  const mid = 1400, tall = 140, n = s.bars.length;
+  g.fillStyle = s.fg; g.fillText(fit(g, s.title, 500, 64, 44, s.head, W), X, TOP + 942);
+  g.fillStyle = s.mut; if (s.artist) g.fillText(fit(g, s.artist, 400, 40, 32, s.head, W), X, TOP + 1004);
+  const mid = TOP + 1120, tall = 140, n = s.bars.length;
   for (let i = 0; i < n; i++) {
     const bh = Math.max(BAR, s.bars[i] * tall);
     g.fillStyle = (i + .5) / n <= at ? s.waveOn : s.wave;
     g.fillRect(X + i * (BAR + GAP), mid - bh / 2, BAR, bh);
   }
   g.font = `400 30px ${s.mono}`; g.fillStyle = s.mut;
-  g.fillText(clock(s.start + at * s.len), X, 1530);
-  if (s.host) { g.textAlign = 'right'; g.fillText(fit(g, s.host, 400, 30, 22, s.mono, W - 160), X + W, 1530); g.textAlign = 'left'; }
+  g.fillText(clock(s.start + at * s.len), X, TOP + 1250);
+  if (s.host) { g.textAlign = 'right'; g.fillText(fit(g, s.host, 400, 30, 22, s.mono, W - 160), X + W, TOP + 1250); g.textAlign = 'left'; }
 }
 
 const wait = ms => new Promise(r => setTimeout(r, ms));

@@ -2805,12 +2805,13 @@ function openTrack(t, p) {
     h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
     t.notes && [h('h5', 'Notes'), h('p.lyrics', t.notes)], t.lyrics && [h('h5', 'Lyrics'), h('p.lyrics', t.lyrics)],
     t.links?.length ? [h('h5', 'Featured in'), linkBtns(t.links)] : null, appears,
+    canStory(t, p) && [h('h5', 'Share'), h('div.links', h('button.btn.sm', { title: 'A part of this track as an upright video for stories, Reels, Shorts and TikTok', onclick: () => storyVideo(t, p) }, 'Story video…'))],
     p.can_download && t.status === 'ready' ? [h('h5', 'Download'), h('div.links', t.formats.map(f => { const q = qsOf(p.slug); q.set('p', p.slug); q.set('fmt', f); return h('a.btn.sm', { href: `/dl/${t.id}?${q}` }, FMT[f] + (isOrig(t, f) ? ' · original' : '')); }))] : null,
     p.member?.rights.share && h('div.actions', h('button.btn', { onclick: () => shareTrack(t, p) }, 'Share this track…')));
   const done = () => { S.dirty = true; closeModal(); };
   openModal(h('h2', t.title), h('div.mono.mut', `${t.name || ''} · ${fmtSize(t.size || 0)}`),
     !p.teaser && h('div.actions', h('button.btn.solid', { onclick: () => shareTrack(t, p) }, 'Share this track…'),
-      (t.status || 'ready') === 'ready' && h('button.btn', { title: 'A part of this track as an upright video for a phone story', onclick: () => storyVideo(t, p) }, 'Story video…')),
+      canStory(t, p) && h('button.btn', { title: 'A part of this track as an upright video for stories, Reels, Shorts and TikTok', onclick: () => storyVideo(t, p) }, 'Story video…')),
     h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
     fld('Title', t, 'title', save), h('div.two', fld('Artist (if different)', t, 'artist', save), fld('Remixer — written as the remixer tag', t, 'remixer', save)),
     fld('Badge — e.g. Self-mastered, Pre-mix, Final master (empty = none)', t, 'stage', save),
@@ -2873,8 +2874,12 @@ async function replaceRun(t, file) {
 /* Story video: a part of a track as an upright video for a phone story, made in this browser (static/story.js). The
    artist picks the part on the track's waveform and how long it is; the video shows the cover, the title, the waveform
    of that part filling as it plays, and the site's address. It leaves through the device's share sheet, or is saved:
-   a website cannot post into another app by itself. */
+   a website cannot post into another app by itself.
+   Who may: the artist for every track, and every visitor for a track of a public release, which anyone can hear anyway.
+   Nothing that is superfans-only, private, unlisted or opened through a link (canStory()). The server needs no rule of
+   its own for it: the video is made from the same stream the visitor's player gets. */
 const STORY_LENS = [15, 30, 60];
+const canStory = (t, p) => (t.status || 'ready') === 'ready' && !t.remote && !!t.duration && (S.site.admin || (p?.visibility === 'public' && !p.locked && !p.teaser));
 async function storyVideo(t, p) {
   const dur = Math.floor(t.duration || 0);
   if (dur < 5) return toast('This track is too short for a story video.');
@@ -2892,7 +2897,7 @@ async function storyVideo(t, p) {
   await document.fonts.load(`500 64px ${scene.head}`).catch(() => {});
 
   const lens = STORY_LENS.filter(l => l <= dur), src = '/media/s/' + t.id;
-  if (!lens.length) lens.push(dur);
+  if (dur < STORY_LENS[STORY_LENS.length - 1] && !lens.includes(dur)) lens.push(dur);   // a short track: also all of it
   /* where it starts unasked: the loudest stretch of that length, which in most tracks is the part people know */
   const loudest = L => {
     const w = Math.max(1, Math.round(L / dur * peaks.length)); let sum = 0, top = -1, at = 0;
@@ -2943,13 +2948,13 @@ async function storyVideo(t, p) {
   {
     let drag = false;
     const to = (e, quiet) => { const r = pick.getBoundingClientRect(); setStart((e.clientX - r.left) / r.width * dur - len / 2, quiet); };
-    pick.addEventListener('pointerdown', e => { drag = true; pick.setPointerCapture(e.pointerId); to(e, true); });
+    pick.addEventListener('pointerdown', e => { drag = true; try { pick.setPointerCapture(e.pointerId); } catch {} to(e, true); });
     pick.addEventListener('pointermove', e => drag && to(e, true));
     const up = () => { if (drag) { drag = false; if (a) hear(); } };
     pick.addEventListener('pointerup', up); pick.addEventListener('pointercancel', up);
     pick.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[e.key]; if (d) { e.preventDefault(); setStart(start + d * (e.shiftKey ? 10 : 1)); } });
   }
-  const lenSeg = h('div.seg', { role: 'group', 'aria-label': 'How long the video is' }, lens.map(l => h('button', { type: 'button', 'data-len': l, onclick: () => { len = l; choose(); setStart(start); } }, `${l} s`)));
+  const lenSeg = h('div.seg', { role: 'group', 'aria-label': 'How long the video is' }, lens.map(l => h('button', { type: 'button', 'data-len': l, onclick: () => { len = l; choose(); setStart(start); } }, l === dur ? `All of it, ${l} s` : `${l} s`)));
   const lensOn = () => lenSeg.querySelectorAll('button').forEach(b => { const on = +b.dataset.len === len; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
 
   const name = (t.title || 'track').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + ' story.mp4';
@@ -2988,14 +2993,14 @@ async function storyVideo(t, p) {
     shot.replaceChildren(h('video.story-cv', { src: url, controls: true, loop: true, playsInline: true, 'aria-label': 'The finished video' }));
     side.replaceChildren(h('h5', 'Your video is ready'),
       h('div.kv', [['Length', `${Math.round(secs)} s`], ['Size', fmtSize(blob.size)], ['Shape', '1080 × 1920']].map(([k, x]) => h('div', h('span', k), x))),
-      h('p.msg', can ? 'Share opens this device’s share sheet. On a phone, choose Instagram there, then Story.' : 'This browser can’t hand a video to other apps. Save it, then add it to your story from your photos or files.'),
+      h('p.msg', can ? 'Share opens this device’s share sheet. On a phone, choose the app there, for example Instagram, then Story.' : 'This browser can’t hand a video to other apps. Save it, then add it to your story from your photos or files.'),
       h('p.msg', 'It exists only on this device, and only until you close this window.'));
     foot.replaceChildren(h('button.btn', { type: 'button', onclick: () => { choose(); setStart(start); } }, 'Another part'),
       h('a.btn' + (can ? '' : '.solid'), { href: url, download: name }, I('down'), 'Save video'),
       can && h('button.btn.solid', { type: 'button', onclick: async () => { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing did not work here. Save the video instead.'); } } }, I('share'), 'Share…'));
   }
   openModal(h('div.dlg.story', h('h2', 'Story video'),
-    h('p.dlg-lead', `A part of “${t.title}” as an upright video for a phone story: the cover, the title and the waveform, which fills as the music plays. It is made on this device.`),
+    h('p.dlg-lead', `A part of “${t.title}” as an upright video for stories, Reels, Shorts and TikTok: the cover, the title and the waveform, which fills as the music plays. It is made on this device.`),
     h('div.story-main', shot, side), foot));
   $('#modal .sheet').classList.add('sheet-dlg');
   S.askDone = () => { shut = true; ctl?.abort(); hush(); if (url) URL.revokeObjectURL(url); };   // closing it any way stops what runs
