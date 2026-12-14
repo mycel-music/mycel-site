@@ -161,13 +161,15 @@ try {
       if (!up.id) check(false, `${at}: the upload`, JSON.stringify(up));
       else {
         const pl = (await (await fetch(site.front + '/api/site', { headers: { cookie: 'site_s=' + site.session } })).json()).playlists.find(p => p.title === 'Story mix');
-        await site.api('POST', '/api/admin/playlist/' + pl.id, { kind: 'mix', visibility: 'public' });
+        await site.api('POST', '/api/admin/playlist/' + pl.id, { kind: 'mix', visibility: 'public', tracklist: '00:00 First – One\n05:00 Second – Two\n16:00 Third – Three' });
         const anon = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true }), v = await anon.newPage();
         const tap = async sel => { const l = v.locator(sel).first(); await l.waitFor(); await press(l, 4000); };
         await v.goto(site.front + '/p/' + pl.slug); await tap(`.row[data-tid="${up.id}"] button[title="Details"]`);
         await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
         const kind = await v.evaluate(s => S.site.playlists.find(p => p.slug === s)?.kind, pl.slug), words = await v.locator('.story').innerText();
         check(kind === 'mix' && (await v.locator('.story .seg button').allInnerTexts()).join('|') === '15 s|30 s|60 s' && /16:40 to 17:10 of 20:00/.test(words), `${at}: a visitor opens it on a public mix, at the loudest part`, kind + ' ' + words);
+        const shotBox = await v.locator('.story-shot .story-cv').boundingBox(), mainBox = await v.locator('.story-main').boundingBox();
+        check(/Third – Three/.test(await v.locator('.story .dd').innerText()) && Math.abs((shotBox.x + shotBox.width / 2) - (mainBox.x + mainBox.width / 2)) < 2, `${at}: the tracklist names the chapter the part starts in, and on a phone the preview is in the middle`);
         // the close-up: a long file has one, drawn from the sound once that is read, and dragging it moves the part by the second
         const fineRead = v.waitForResponse(r => r.url().includes('/media/s/') && r.status() === 206 && +r.headers()['content-length'] > 1e6, { timeout: 15000 }).then(() => true, () => false);
         check(await v.locator('canvas.story-zoom').isVisible() && await v.locator('.story-pick.mini').count() === 1, `${at}: a long file shows a close-up under the whole waveform`);
@@ -177,6 +179,8 @@ try {
         await v.evaluate(() => { const c = document.querySelector('.story-zoom'), r = c.getBoundingClientRect(), ev = (t, x) => c.dispatchEvent(new PointerEvent(t, { clientX: x, clientY: r.top + 20, pointerId: 1, bubbles: true }));
           ev('pointerdown', r.left + r.width * .8); ev('pointermove', r.left + r.width * .6); ev('pointermove', r.left + r.width * .8 - r.width / 3 - r.width / 90 * 7); ev('pointerup', 0); });
         check(/17:17 to 17:47 of 20:00/.test(await v.locator('.story-say').innerText()), `${at}: dragging the close-up a third and seven seconds to the left moves the part 37 s on`, await v.locator('.story-say').innerText());
+        await tap('.story .dd'); await tap('.dd-rows [role="option"]:has-text("Second – Two"), .dd-rows :text("Second – Two")');
+        check(/5:00 to 5:30 of 20:00/.test(await v.locator('.story-say').innerText()), `${at}: choosing a track of the tracklist jumps to its start`, await v.locator('.story-say').innerText());
         // opened while the mix plays: the part starts where the listener is
         await v.keyboard.press('Escape'); await v.waitForTimeout(200);
         await tap(`.row[data-tid="${up.id}"]`);

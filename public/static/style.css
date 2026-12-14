@@ -358,7 +358,9 @@ section { padding: var(--sp-14) 0 var(--sp-2); }
 .rep-bar { margin-bottom: var(--sp-4); }
 .rep-bar i { width: calc(var(--v, 0) * 1%); }   /* Replace audio: how far the new file is */
 /* Story video (storyVideo() in app.js): the video in the shape of a phone, beside it the part to choose */
-.story-main { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: flex-start; }
+.story-main { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: flex-start; container-type: inline-size; }
+@container (max-width: 409px) { .story-main .story-shot { flex-basis: 100%; } .story-main .story-cv { margin: 0 auto; } }   /* stacked: the video in the middle */
+.story-side .dd { margin-bottom: var(--sp-3); }
 .story-shot { flex: 0 0 150px; }
 .story-cv { display: block; width: 150px; height: auto; aspect-ratio: 9 / 16; background: var(--sunk); border: 1px solid var(--line); }
 .story-side { flex: 1 1 240px; min-width: 0; }

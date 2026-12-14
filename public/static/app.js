@@ -2914,6 +2914,10 @@ async function storyVideo(t, p) {
   const cv = h('canvas.story-cv', { width: M.STORY.w, height: M.STORY.h, role: 'img', 'aria-label': 'How the video looks' }), g = cv.getContext('2d');
   const shot = h('div.story-shot', cv), side = h('div.story-side'), foot = h('div.dlg-btns');
   const pick = h('canvas.story-pick', { tabIndex: 0, role: 'slider', 'aria-label': 'Where the part starts', 'aria-valuemin': 0 });
+  /* a mix with a tracklist: its chapters as a list to jump by; it always shows the chapter the part starts in */
+  const chap = ((p && chaptersOf(p)) || []).filter(c => c.at != null && c.at < dur).sort((x, y) => x.at - y.at);
+  const jump = chap.length ? select({ ph: 'Jump to a track…', 'aria-label': 'Jump to a track of the tracklist', onchange: e => { const c = chap[+e.target.value]; if (e.target.value !== '' && c) setStart(c.at); } },
+    chap.map((c, i) => ({ value: String(i), label: c.title, sub: c.time }))) : null;
   const zoomCv = zoom && h('canvas.story-zoom', { 'aria-label': 'Close-up of the part: drag it to set the start to the second' });
   const say = h('p.story-say.mono'), heard = h('button.btn', { type: 'button' }, I('play'), 'Listen');
   const look = at => { scene.start = start; scene.len = len; M.storyDraw(g, scene, at); };
@@ -2936,6 +2940,7 @@ async function storyVideo(t, p) {
     scene.bars = M.storyBars(close && close.every(x => x >= 0) ? close : part, M.STORY_BARS);
     say.textContent = `${fmtTime(start)} to ${fmtTime(start + len)} of ${fmtTime(dur)}`;
     pick.setAttribute('aria-valuemax', dur - len); pick.setAttribute('aria-valuenow', start); pick.setAttribute('aria-valuetext', say.textContent);
+    if (jump) { let i = -1; chap.forEach((c, k) => { if (c.at <= start) i = k; }); jump.value = i < 0 ? '' : String(i); }
     drawPick(); drawZoom(); look(.5);
     if (a && !quiet) hear();
     if (zoom) { clearTimeout(fineT); fineT = setTimeout(readFine, 350); }
@@ -3011,7 +3016,7 @@ async function storyVideo(t, p) {
     if (url) { URL.revokeObjectURL(url); url = null; shot.replaceChildren(cv); }
     lensOn();
     pick.classList.toggle('mini', zoom);
-    side.replaceChildren(...[h('h5', 'Which part?'), pick, zoom && zoomCv, say, h('div.story-row', lenSeg, heard),
+    side.replaceChildren(...[h('h5', 'Which part?'), jump, pick, zoom && zoomCv, say, h('div.story-row', lenSeg, heard),
       zoom && h('p.msg', 'Above, the whole track: tap where the part should be. Below, a close-up: drag it to set the start to the second.'),
       way ? h('p.msg', way === 'record' ? 'This browser records the video while the part plays, so making it takes as long as the part is.' : 'The waveform in the video is drawn from the sound itself, so it is finer than this preview.')
         : h('p.msg.err', 'This browser can’t make videos. Open your site on your phone, or in a current Safari or Chrome.')].filter(Boolean));
