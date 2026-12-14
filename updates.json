@@ -2,6 +2,16 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-15.2",
+      "date": "2026-12-15",
+      "lines": [
+        "A track’s details have a new button, “Story video…”: it makes an upright video of a part of the track for stories, Reels, Shorts and TikTok, with the cover, the title, the waveform filling as the music plays and your site’s address. A first version, to try.",
+        "Visitors get it too, on your public releases only; nothing private or for superfans. The video is made on the device and leaves through its share sheet.",
+        "On a long mix a close-up of the waveform sets the start to the second, the part starts where you are listening, and a tracklist with times offers its tracks to jump to.",
+        "A mix’s tracklist is no longer one text field to type in a fixed form: its editor shows one row per track. Paste a whole list at once, also a table copied from DJ software, and set each track’s time by ear: play the mix and press “Starts here”, or “Set the times while listening” for one tap per track. “Text” still shows the same list as lines."
+      ]
+    },
+    {
       "version": "2026-12-15.1",
       "date": "2026-12-15",
       "lines": [
@@ -57,9 +67,7 @@
         "Every Copy button now says “Copied”, and a short note names what was copied.",
         "A new private link plays the music and does not allow downloads unless you tick “can download”. Links you already made stay as they are.",
         "Set-up → Address is now called Domain, and First steps says where to connect a domain you already have.",
-        "Turning on automatic updates starts with what to press, in three steps.",
-        "A track’s details have a new button, “Story video…”: it makes an upright video of a part of the track for stories, Reels, Shorts and TikTok, with the cover, the title, the waveform filling as the music plays and your site’s address. Visitors get it too, on your public releases only; nothing private or for superfans. On a long mix a close-up of the waveform sets the start to the second, and it starts where you are listening. The video is made on the device and leaves through its share sheet. A first version, to try.",
-        "A mix’s tracklist is no longer one text field to type in a fixed form: its editor shows one row per track. Paste a whole list at once, also a table copied from DJ software, and set each track’s time by ear: play the mix and press “Starts here”, or “Set the times while listening” for one tap per track. “Text” still shows the same list as lines."
+        "Turning on automatic updates starts with what to press, in three steps."
       ]
     },
     {
