@@ -38,7 +38,7 @@ const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], m
   newsletter: ['Subscribers'], team: ['Team', 'Roles'], feedback: ['Feedback'], downloads: ['Recent downloads'], live: ['Add a date', 'Dates'], merch: ['Add an item', 'Items'],
   shop: ['Shop', 'Prices'], payments: ['Payments'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
   profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
-  visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s address'], password: ['Admin password', 'Sync key', 'Log out'] };
+  visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s domain'], password: ['Admin password', 'Sync key', 'Log out'] };
 /* every field Settings → Site had, and the page it is on now */
 const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials'], sections: ['why'], bot: ['turnstile_site_key'],
   donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_home_buy', 'shop_track_price', 'shop_tax_note', 'tip_after'],

@@ -1945,7 +1945,11 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 .up-card-by { color: var(--body); }
 .up-card-facts { font: var(--fs-meta) var(--mono); color: var(--mut); }
 .up-card-who { font-size: var(--fs-small); color: var(--body); }
+.up-next-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin: var(--sp-6) 0 var(--sp-2); }
+.up-next-head .up-next-h { margin: 0; }
 .up-next-h { margin: var(--sp-6) 0 var(--sp-2); }
+.up-phone-b { margin-block: -6px; }   /* the button may be taller than the heading without making the line taller */
+.up-phone-b .i { margin-right: .4em; }
 .up-next.wait { opacity: .45; pointer-events: none; }
 /* side quests (UP_NEXT_ART in app.js): a thin drawing beside the words, in the text's colour. When the step is ready the
    moon rises, the rings join and the small moon goes round once, one after the other; on hover they move a little */
@@ -2003,6 +2007,17 @@ img.up-cover.still { animation: none; }   /* drawn again in place: it doesn't po
 @keyframes up-n-orbit { from { transform: rotate(-360deg); } }
 .up-linkrow { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
 .up-linkrow input { flex: 1; min-width: 0; }
+/* "Open it on your phone": the code beside what it does. The code stays black on white in every theme, or a camera may not read it */
+.up-phone { display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: var(--sp-4); align-items: center; margin-top: var(--sp-3); }
+.up-phone[hidden], .up-peek[hidden] { display: none; }
+.up-phone-qr { display: block; line-height: 0; border-radius: var(--r-m); overflow: hidden; border: 1px solid var(--line); }
+.up-phone-qr svg { width: 100%; height: auto; }
+.up-phone-t { display: grid; gap: var(--sp-1); }
+.up-phone-t small { color: var(--mut); line-height: var(--lh-text); }
+.up-phone input { grid-column: 1 / -1; }
+@media (max-width: 560px) { .up-phone { grid-template-columns: 1fr; justify-items: start; } .up-phone-qr { width: 152px; } }
+.upd-why { margin: 0 0 var(--sp-4); }
+.btn[data-copied] .i { margin-right: .35em; }
 @media (min-width: 700px) { .up-card { grid-template-columns: 136px minmax(0, 1fr); gap: var(--sp-6); padding: var(--sp-5); } }
 
 /* ---------------------------------------------------------------- the pill: the popup made small, while the upload runs */

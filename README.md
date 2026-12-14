@@ -81,7 +81,7 @@ The code is never edited for an artist. That keeps every site on the same code, 
 | Module switches: superfan pass, team, promo pool, chat and notes, QR stickers | D1 settings | Admin → Set-up → Features |
 | Shop (off / only you / everyone), prices, PayPal sandbox or live | D1 settings | Admin → Shop |
 | Icons, link-preview image, QR sticker files | R2 `brand/` | `tools/icons.py` + `tools/mycel.py brand` |
-| Main address (the one search engines list) | D1 settings | fills itself on the first visit through the site's own domain; Admin → Set-up → Address |
+| Main address (the one search engines list) | D1 settings | fills itself on the first visit through the site's own domain; Admin → Set-up → Domain |
 | Worker name, D1 + R2 names | `wrangler.jsonc` | once, by the Deploy button |
 | Admin password (`ADMIN_PASSWORD`) | Worker secret | once, asked by the Deploy button; changed in the Cloudflare dashboard |
 | Signing secret and the laptop tool's sync key | D1, table `site_keys` | made by the site on its first request; the sync key is shown in Admin → Set-up → Password & sync key |
@@ -119,7 +119,7 @@ Then, in any order:
   Money → Shop for PayPal.
 - **Domain:** in the Cloudflare dashboard, Compute → Workers & Pages → the site → the Domains tab, and add a custom
   domain there. Nothing is edited in the config. Open the site once through the new address and it becomes the main one
-  (Admin → Set-up → Address shows and changes it). The workers.dev address and links sent from it keep working. The
+  (Admin → Set-up → Domain shows and changes it). The workers.dev address and links sent from it keep working. The
   domain must be in the same Cloudflare account (a Custom Domain needs an active Cloudflare zone); a subdomain such as
   `music.yourlabel.com` works too. A domain bought elsewhere is onboarded in Cloudflare first: Cloudflare copies its
   DNS records and names two nameservers to set at the registrar. Its quick scan can miss records, so compare them with
@@ -186,7 +186,7 @@ to test uploads. Before changing anything about access, run
 - **Every site says hello to the Mycel network.** At most once a day, on a visit, a site sends its own address to
   mycelhub.com; the network then reads the name and the version from the answer above. Nothing about music,
   releases or listeners is sent, and the network shows nothing of a site before it has looked at it once. The admin
-  has no switch for it; Admin → Set-up → Address shows what was sent and when. A site on a computer, a test name or
+  has no switch for it; Admin → Set-up → Domain shows what was sent and when. A site on a computer, a test name or
   the preview of one version says nothing.
 - **The promo check trusts the typed email.** Anyone who knows a pool member's address can use it.
 - **Donations are an honour system.** The site doesn't check that a payment arrived.

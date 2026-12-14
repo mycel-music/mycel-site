@@ -49,7 +49,7 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
-  site_url: '',   // the main address (Admin → Set-up → Address); fills itself, see ownAddress()
+  site_url: '',   // the main address (Admin → Set-up → Domain); fills itself, see ownAddress()
   /* the admin of a new site (B3): first_steps is a list of words: 'off' (put away), 'seen' (the welcome window was shown),
      and the steps that were skipped; adm_menu is how the list of admin pages is shown. A site that existed before these
      has 'off' and 'open' (migration 8) */
@@ -2236,7 +2236,7 @@ async function admAll(c) {
     sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
     // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
     notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
-    // Set-up → Address: where the site is open now, and whether its main address is fixed in the config (SITE_URL)
+    // Set-up → Domain: where the site is open now, and whether its main address is fixed in the config (SITE_URL)
     address: { here: c.url.origin, main: canonBase(c), fixed: !!c.env.SITE_URL, own: ownAddress(c.url.hostname) },
     hello: { at: +s.hello_at || 0, to: s.hello_to || '', from: helloAddress(c) },   // "I'm here" (sayHello()): what the Mycel network was last told, and whether this address says it
   });
@@ -3018,7 +3018,7 @@ async function soundPut(c, id) {
    address (the …workers.dev one, which old share links use) are marked noindex. It is SITE_URL when the config has one,
    else the setting site_url, else the address the request came to. The setting fills itself (fetch()): a request can
    only arrive under a name that the owner added to this Worker in Cloudflare, so the first one that is not a
-   workers.dev name or a local one is the site's own domain. Admin → Set-up → Address changes it. */
+   workers.dev name or a local one is the site's own domain. Admin → Set-up → Domain changes it. */
 const canonBase = c => (c.env.SITE_URL || c._settings?.site_url || c.url.origin).replace(/\/$/, '');
 const ownAddress = host => host.includes('.') && !/(\.workers\.dev|\.localhost|\.local|\.test)$|^[\d.]+$|:/.test(host);
 const fileSlug = c => slugify(c.artist);
@@ -3278,7 +3278,7 @@ async function mycelHello(c) {
    timer of its own). Sooner when the address has changed. A site nobody visits says nothing that day.
    From where: only the address the site counts as its own. That is its main address when it has one, else its
    …workers.dev address. Never a computer, a test name, or the preview of a single version.
-   There is no setting for it in the admin; Admin → Set-up → Address says what was sent and when. MYCEL_HUB in the
+   There is no setting for it in the admin; Admin → Set-up → Domain says what was sent and when. MYCEL_HUB in the
    config names another network (the tests use it). */
 const MYCEL_HUB = 'https://mycelhub.com', HELLO_EVERY = 86400, HELLO_RETRY = 3600;
 let helloWait = 0;   // this copy of the Worker says nothing before this time: one hello at a time, and an hour's pause after one that failed

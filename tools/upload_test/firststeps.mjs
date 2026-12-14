@@ -144,6 +144,8 @@ try {
       check(await rows(page) === 9 && (await settings()).adm_menu === 'fold', '“Folded into groups” folds them again', `${await rows(page)} rows`);
       await page.locator('[data-fs="on"]').click(); await page.waitForTimeout(1000);
       check(/\/admin$/.test(page.url()) && await now(page) === 'Add your first music' && /3 of 5 done/.test(await cardText(page)) && !await page.locator('.fs-step.skip').count(), '“Show the first steps again”: what was done stays ticked, what was skipped is open again', page.url());
+      { const dom = page.locator('.adm-pg .fs-foot a[data-fs="domain"]');
+        check(await dom.count() === 1 && await dom.getAttribute('href') === '/admin/address' && /Already have a domain\? Connect it under Set-up → Domain\./.test(await page.locator('.adm-pg .fs-foot small').innerText()), 'a site without a domain of its own is told where to connect one', await page.locator('.adm-pg .fs-foot').innerText()); }
       await page.locator('.adm-pg [data-fs="skip"]').click(); await page.waitForTimeout(900);
       const away = page.locator('.fs-away');
       check(await away.isVisible() && !await page.locator('.fs-card').count(), '“Skip the first steps” puts them away at once and says where they are');

@@ -113,6 +113,10 @@ try {
               const u = new URL(href);
               check(u.origin + u.pathname === 'https://github.com/some-artist/my-site/new/main' && u.searchParams.get('filename') === '.github/workflows/mycel-update.yml' && u.searchParams.get('value') === YML,
                 `${k}: Turn on opens GitHub's new-file page with the channel's workflow filled in`);
+              const said = await page.evaluate(() => { const li = [...document.querySelectorAll('#modal .upd-steps li')].map(e => e.innerText), why = document.querySelector('#modal .upd-why'), ol = document.querySelector('#modal .upd-steps');
+                return { li, why: why?.innerText || '', after: !!why && !!(ol.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+              check(said.li.length === 3 && /^Press Open GitHub/.test(said.li[0]) && /^In GitHub, press the green Commit changes…, then Commit changes again\./.test(said.li[1]) && said.after && /already filled in/.test(said.why),
+                `${k}: Turn on says what to press first, three steps, and why only after them`, JSON.stringify(said));
             } else check(href === 'https://github.com/some-artist/my-site/actions/workflows/mycel-update.yml' && steps === (a === 'late' ? 0 : 3), `${k}: “${a}” says ${a === 'late' ? 'what to look for' : 'the three clicks'} and opens the updates' page on GitHub`);
             check(await go.getAttribute('target') === '_blank', `${k}: “${a}” opens GitHub beside the site, not instead of it`);
             await page.keyboard.press('Escape');

@@ -220,10 +220,32 @@ try {
       await page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'Make a private link' }).click();
       await page.waitForSelector('.up-linkrow input');
       check(/\/p\/night-bloom[\w-]*\?k=[\w-]+$/.test(await page.locator('.up-linkrow input').inputValue()), 'a private link can be made', await page.locator('.up-linkrow input').inputValue());
+      { const b = page.locator('.up-linkrow button');   // the copy says so on the button itself (a user test: nobody could tell whether it had worked)
+        await b.click().catch(() => {}); const said = await b.innerText().catch(() => '');
+        check(said === 'Copied' || /didn’t work/.test(await page.locator('#toast').innerText()), 'Copy answers on its button (“Copied”), or says that this browser would not copy', said + ' / ' + await page.locator('#toast').innerText()); }
+      check(await page.locator('.up-phone-b').count() === (sz === 'laptop' ? 1 : 0), sz === 'laptop' ? 'on a computer, “Open it on your phone” stands on the line of “What next?”' : 'a phone is not offered a code to scan with a phone');
+      if (sz === 'laptop') { await page.locator('.up-phone-b').click();
+      await page.waitForSelector('.up-phone:not([hidden]) svg');
+      const ph = await page.evaluate(async () => { const el = document.querySelector('.up-phone'), svg = el.querySelector('svg'), r = svg.getBoundingClientRect(), fp = await fetchPl(UP.pl.slug), mine = (fp.shares || []).filter(x => x.label === 'My phone');
+          return { w: Math.round(r.width), sq: Math.abs(r.width - r.height) < 1, paper: svg.querySelector('rect').getAttribute('fill'), ink: svg.querySelector('path').getAttribute('fill'), label: svg.getAttribute('aria-label'), text: el.innerText, url: UP.phoneUrl, n: mine.length, dl: mine[0]?.download, inView: r.bottom <= innerHeight + 1 }; });
+        check(ph.w >= 140 && ph.sq && ph.paper === '#fff' && ph.ink === '#000' && /phone/.test(ph.label), 'Open it on your phone shows a square code, black on white in every theme, with a name for screen readers', JSON.stringify([ph.w, ph.sq, ph.paper, ph.ink, ph.label]));
+        check(/\/p\/night-bloom[\w-]*\?k=[\w-]+$/.test(ph.url) && ph.n === 1 && !ph.dl && /“My phone”/.test(ph.text) && /does not download/.test(ph.text), 'the code carries a private link called “My phone” that plays and does not download, and the text says so', JSON.stringify([ph.url, ph.n, ph.dl]));
+        await page.waitForTimeout(900);   // the step scrolls to the code, smoothly
+        check(await page.evaluate(() => { const b = UP.el.body, r = document.querySelector('.up-phone').getBoundingClientRect(), v = b.getBoundingClientRect(); return document.querySelector('.up-peek').hidden && r.bottom <= v.bottom + 1; }), 'the code takes the preview’s place and is in view');
+        await page.locator('.up-phone-b').click(); await page.waitForTimeout(300);
+        check((await page.evaluate(async () => ((await fetchPl(UP.pl.slug)).shares || []).filter(x => x.label === 'My phone').length)) === 1, 'a second press makes no second link');
+        await shot(page, `${tag}-09b-phone`); }
       await page.locator('.up-pane:not([hidden]) .up-opt', { hasText: 'Open the page' }).click();
       await page.waitForFunction(() => location.pathname.startsWith('/p/') && document.querySelectorAll('.row').length >= 6);
       check(!await page.locator('.up-pop').count(), 'Open the page shows the release and closes the popup', page.url());
       await scan(page, 'the release page');
+      if (sz === 'laptop') {   // a new private link: downloading is a choice, not what you get unasked (a tester's first link allowed it)
+        const sh = await page.evaluate(async () => { const slug = location.pathname.split('/')[2], p = await fetchPl(slug), el = sharePanel(p); document.body.append(el); await new Promise(r => setTimeout(r, 400));
+          const box = [...el.querySelectorAll('label')].find(l => /can download/.test(l.textContent)).querySelector('input'), row = box.closest('div'), name = row.querySelector('input[type="text"]'), was = box.checked;
+          name.value = 'Listen only check'; [...row.querySelectorAll('button')].find(b => b.textContent.trim() === 'Create link').click(); await new Promise(r => setTimeout(r, 900));
+          const made = ((await fetchPl(slug)).shares || []).find(x => x.label === 'Listen only check'); el.remove();
+          return { was, made: !!made, dl: made?.download, ph: name.placeholder }; });
+        check(sh.was === false && sh.made && !sh.dl, 'a new private link does not allow downloads unless “can download” is ticked', JSON.stringify(sh)); }
       check(!errs.length, 'no errors in the page', errs.slice(0, 3).join(' | '));
       await ctx.close();
     }

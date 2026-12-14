@@ -84,7 +84,7 @@ in every change.
   site is up, and the Mycel network reads it after a site has said hello: `sayHello()` sends the site's own address,
   and only that, to `MYCEL_HUB`, at most once a day, after an ordinary request is answered (test:
   `node tools/upload_test/hello.mjs`). What a site sends there is named on its privacy page and in Admin → Set-up →
-  Address: change those texts in the same commit as the code. It never carries more than every visitor sees, and nothing else on a site sends that header
+  Domain: change those texts in the same commit as the code. It never carries more than every visitor sees, and nothing else on a site sends that header
   (`tools/upload_test/firstrun.mjs` checks both).
 - `h()` drops `false`, `null` and `undefined` children; **`replaceChildren` and `append` do not** and print `false`,
   `null` or `0` as text. Filter the list first (`.filter(Boolean)`) or build it with `h()`.
@@ -189,6 +189,11 @@ in every change.
   change to them or to `card()`, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs`.
 - **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload
   code of its own. After a change to it, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/replace.mjs`.
+- **Copying** goes through `copyText(text, what, button)`: the toast names what was copied and the button reads “Copied” for
+  two seconds. Never call the clipboard directly for a link.
+- **The code to scan** (`static/qr.js`, used by “Open it on your phone” after an upload) is written out, no library. After a
+  change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/qr.mjs` on a Mac: macOS's own reader reads the
+  pictures back, and its own encoder is compared square by square.
 - **Alerts for notes** (`apiFeedback()` in the worker): one per person and release in half an hour, and Admin → Email & alerts
   says so. After a change, run `node tools/upload_test/alerts.mjs`. In the browser checks, click through `press()` from `site.mjs`
   where WebKit's click has been caught by the page.
@@ -216,7 +221,7 @@ in every change.
   request (`siteKeys()` in the worker) and kept in the table `site_keys`, never in `settings`, which go to pages and into
   backups. A secret that is set in Cloudflare wins over the site's own. `wrangler.jsonc` is what the button reads: no vars, no
   names, no routes; the main address is the setting `site_url`, which fills itself (`ownAddress()`). After a change to any of
-  this, to signing in, or to Set-up → Address or Password & sync key, run
+  this, to signing in, or to Set-up → Domain or Password & sync key, run
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/firstrun.mjs`: a site started as the button makes it.
 - Touch gestures: replay them with `PointerEvent`s of `pointerType: 'touch'`, then check the element's size and
   position after letting go.

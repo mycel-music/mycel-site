@@ -56,6 +56,15 @@ const escRx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const namesOf = st => [st.artist, ...String(st.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
 
 let toastT;
+/* Copy something and say so twice: in a toast that names what was copied, and on the button itself, which reads
+   “Copied” for two seconds. A user test showed that the toast alone can be missed. */
+const copyText = (text, what, btn) => navigator.clipboard.writeText(text).then(() => {
+  toast(what + ' copied');
+  if (!btn || btn.dataset.copied) return;
+  const was = [...btn.childNodes]; btn.dataset.copied = '1'; btn.style.minWidth = btn.offsetWidth + 'px';
+  btn.replaceChildren(I('check'), 'Copied');
+  setTimeout(() => { btn.replaceChildren(...was); delete btn.dataset.copied; btn.style.minWidth = ''; }, 2000);
+}, () => toast('Copying didn’t work in this browser. Select the text and copy it by hand.'));
 function toast(msg, act) {   // act: { label, run } adds one button, e.g. Undo
   const t = $('#toast'), hide = () => t.classList.remove('on', 'act');   // .act makes it tappable; a hidden toast must not be
   let done = false;
@@ -195,6 +204,7 @@ const ICON = {
   play: '<path d="M7.9 4.6v14.8L20.1 12z" fill="currentColor"/>',  // centroid at x=11.97: optically centred
   pause: '<path d="M6.5 5h3.6v14H6.5zM13.9 5h3.6v14h-3.6z" fill="currentColor"/>',
   prev: '<path d="M18.75 5.5v13L9.35 12zM5.25 5.5h2.2v13h-2.2z" fill="currentColor"/>',
+  phone: '<rect x="7.25" y="3" width="9.5" height="18" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.6 17.6h2.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
   next: '<path d="M5.25 5.5v13L14.65 12zM16.55 5.5h2.2v13h-2.2z" fill="currentColor"/>',
   out: '<path d="M7.5 16.5 16.5 7.5M9.5 7.5h7v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',
   into: '<path d="M5.5 12h13M13 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>',   // to a page of this site (out: to another site)
@@ -1610,7 +1620,7 @@ async function viewPlaylist(slug) {
         p.shop && h('button.btn', { onclick: () => openBuy(p) }, p.shop.whole ? `Buy · ${eur(p.shop.whole.mp3)}` : 'Buy tracks'),
         admin && h('button.btn', { onclick: () => { S.edit = true; route(); } }, 'Edit'),
         own && h('button.btn', { onclick: () => editOwn(p) }, 'Rename & notes'),
-        admin && p.visibility !== 'private' && h('button.btn', { onclick: () => navigator.clipboard.writeText(location.origin + '/p/' + p.slug).then(() => toast('Link copied')) }, 'Copy link')),
+        admin && p.visibility !== 'private' && h('button.btn', { onclick: e => copyText(location.origin + '/p/' + p.slug, 'Link to this page', e.currentTarget) }, 'Copy link')),
       stat, accessEl(p)), h('div.more', p.notes && h('p.notes', ...linkify(p.notes)), p.credit && h('p.credit', p.credit), linkBtns(p.links),
       extras.box));
   }
@@ -1799,7 +1809,7 @@ function sharePanel(p) {
             '♪ ' + (ids.length > 1 ? `${ids.length} tracks` : p.tracks.find(x => x.id === ids[0])?.title || 'one track')))(String(s.track_id).split(',')), gone && h('span.tag', 'expired'), soon && h('span.tag.hot', 'ends ' + fmtDate(dayOf(s.expires))), s.devs >= 4 && h('span.tag.hot', { title: 'Opened in four or more browsers — it may have been passed on' }, 'widely used'),
             h('small', `${s.download ? 'download' : 'listen only'}${stems ? ' + stems' : ''} · opened\u00a0${s.hits}×` + (sm.played ? ` · played\u00a0${sm.played}` : '') + (owner && s.by_name ? ` · by ${s.by_name}` : ''))),
           h('span.chev')),
-        h('button.btn.sm', { type: 'button', 'aria-label': `Copy the link for ${name || 'this person'}`, onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied')) }, 'Copy')),
+        h('button.btn.sm', { type: 'button', 'aria-label': `Copy the link for ${name || 'this person'}`, onclick: e => copyText(url, name ? `Private link for ${name}` : 'Private link', e.currentTarget) }, 'Copy')),
         h('div.lk-set', { id, hidden: open !== s.token },
           h('div.lk-who', s.person ? h('p.msg', `${s.person} is on your team: rename them in Admin → Team, and their links follow.`)
             : h('label.f', h('span', 'Name'), h('input', { type: 'text', value: s.label || '', maxLength: 200, onchange: rename,
@@ -1815,7 +1825,7 @@ function sharePanel(p) {
             h('button.btn.sm.danger', { type: 'button', onclick: async () => { if (await sure(`Revoke ${s.label || 'this link'}?`, 'It stops working at once.', 'Revoke')) { await api('team/share/' + s.token, undefined, 'DELETE'); open = null; drawShares(); } } }, 'Revoke')))); }));
   };
   drawShares();
-  const shLabel = h('input', { type: 'text', placeholder: owner ? 'Their first name, e.g. Paola' : 'Club or person, e.g. Berghain — Pablo' }), shDl = h('input', { type: 'checkbox', checked: true });
+  const shLabel = h('input', { type: 'text', placeholder: owner ? 'Their first name, e.g. Sam' : 'Club or person, e.g. The club — Sam' }), shDl = h('input', { type: 'checkbox' });   // downloads are a choice, never the default: a tester's first link allowed them unasked
   const shExp = h('input.exp', { type: 'date', title: 'The link stops working after this day. Empty = it never ends.' });
   const exp90 = () => { shExp.value = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10); }; exp90();   // new links end after 90 days unless you change it
   let shPick = null;
@@ -2894,7 +2904,7 @@ async function shareTracks(ts, p) {
   if (!r) return;
   try {
     const d = await api('team/track-share', { playlist: p.id, tracks: ts.map(x => x.id), label: name.value, note: note.value, role: picked?.role, color: picked?.color, download: dl.checked, expires: endOfDay(until.value) });
-    const copy = () => navigator.clipboard.writeText(d.url).then(() => toast('Link copied'));
+    const copy = e => copyText(d.url, 'Private link', e?.currentTarget);
     openModal(h('h2', 'Link ready'), h('p', `A private link to ${what} for ${name.value.trim()}${dl.checked ? ', with download' : ', listening only'}. They see only ${one ? 'this track' : 'these tracks'}, nothing else from “${p.title}”.`),
       h('input.mono', { type: 'text', value: d.url, readOnly: true, onfocus: e => e.target.select() }),
       h('div.actions', h('button.btn.solid', { onclick: copy }, 'Copy link'), h('a.btn', { href: '/p/' + d.slug, onclick: closeModal }, 'Open its page')),
@@ -3421,7 +3431,7 @@ const ADM_GROUPS = [
     ['visitors', 'Visitors', 'Visits to your page, counted without cookies.', 'Only you', 'statistics analytics cloudflare'],
     ['qr', 'QR scans', 'How often your stickers were scanned.', 'Only you', 'stickers codes']]],
   ['Set-up', [['features', 'Features', 'Switch whole parts on or off: superfans, team, promo, chat, QR.', 'Only you', 'modules switch first steps admin menu folded groups'],
-    ['address', 'Address', 'Where your site lives on the web, and your own domain.', 'Only you', 'domain url link workers.dev custom name web'],
+    ['address', 'Domain', 'Your site’s web address, and how to use a domain of your own.', 'Only you', 'address domain url link workers.dev custom name web'],
     ['email', 'Email & alerts', 'How the site writes to you and to others.', 'Only you', 'notifications resend ntfy push mail'],
     ['payments', 'Payments', 'PayPal for the shop and the pass.', 'Only you', 'paypal sandbox live keys money'],
     ['bot', 'Bot protection', 'Keeps spam out of your forms.', 'Only you', 'turnstile captcha spam key'],
@@ -3798,7 +3808,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         h('button.btn', { onclick: async () => { try {
           const r = await api('admin/fan/new', { email: gMail.value, name: gName.value, nomail: gSelf.checked });
           if (r.link) {
-            const copy = () => navigator.clipboard.writeText(r.link).then(() => toast('Link copied'));
+            const copy = e => copyText(r.link, 'Sign-in link', e?.currentTarget);
             openModal(h('h2', `${gName.value.trim() || 'Their'} superfan pass`), h('p', `A pass for 12 months is on ${gMail.value.trim()}. Put this sign-in link into your message:`),
               h('input.mono', { type: 'text', value: r.link, readOnly: true, onfocus: e => e.target.select() }), h('div.actions', h('button.btn.solid', { onclick: copy }, 'Copy link')),
               h('p.mut', 'It works once, for 30 days, and signs that browser in. On another device they ask for a new link with their address at ' + location.origin + '/signin.'));
@@ -3941,7 +3951,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
         f('Cloudflare Turnstile site key (bot check on public forms)', 'turnstile_site_key', { ph: '0x4AAAA…' })),
       storage: () => storageSection(d),
       address: () => { const a = d.address, host = u => u.replace(/^https?:\/\//, ''), own = a.fixed || !!st.site_url;
-        return section('Your site’s address', { about: 'Every site starts on an address from Cloudflare (…workers.dev). With a domain of your own, people and search engines find you under your name. The first address keeps working, so links you already sent stay good.' },
+        return section('Your site’s domain', { about: 'Every site starts on an address from Cloudflare (…workers.dev). With a domain of your own, people and search engines find you under your name. The first address keeps working, so links you already sent stay good.' },
           checkBox([checkRow(own, `Your main address is ${host(a.main)}`, 'No domain of your own yet', `Your site works as it is, at ${host(a.here)}.`)]),
           /* one click per step, what to click on a line of its own and the explanation under it: the whole way was one
              sentence once, and a pilot artist who had just bought a domain could not follow it */
@@ -3962,7 +3972,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
               howStep('Wait until Cloudflare says the domain is active', 'Cloudflare sends you an email. It often takes an hour and can take up to a day. Then go on with step 2 above.'))),
           own && a.here !== a.main && h('p.msg.measure-m', `Right now you are looking at the site through ${host(a.here)}. Search engines are pointed to the main address.`),
           a.fixed ? h('p.msg.measure-m', 'The main address is written in this site’s config file (', h('code', 'SITE_URL'), '), so it can’t be changed here.')
-            : subSection('Main address', h('p.measure-m', 'The one address search engines list. Leave it empty and it becomes your own domain as soon as the site is opened through it.'), f('Address', 'site_url', { ph: 'music.example.com' })),
+            : subSection('Main address', h('p.measure-m', 'The one address search engines list. Leave it empty and it becomes your own domain as soon as the site is opened through it.'), f('Domain', 'site_url', { ph: 'music.example.com' })),
           /* "I'm here" (sayHello() in the worker): said in full, with what was last sent */
           (hi => subSection('Your site says hello to Mycel',
             h('p', 'At most once a day, on its first visit of the day, your site tells the Mycel network that it is here: its address, the version of Mycel it runs, and your artist name. That is how Mycel knows who is part of the network.'),
@@ -4238,9 +4248,10 @@ function updState(newest) {
 }
 const UPD_RUN = [h('b', 'Run workflow')], UPD_GO = what => ['Choose ', h('code', what), '.'];
 const UPD_DLG = {
-  on: ['Turn on updates', 'GitHub opens with the file that does the updates, already filled in. You only confirm it.',
-    [['Check that GitHub shows you signed in as the owner of your site’s code.'], ['Press the green ', h('b', 'Commit changes…'), ', then ', h('b', 'Commit changes'), ' again.'],
-      ['Come back here. In about a minute this page says ', h('b', 'Up to date'), '.']]],
+  on: ['Turn on updates', 'Three clicks, once. After that your site updates by itself.',
+    [['Press ', h('b', 'Open GitHub'), ', below.'], ['In GitHub, press the green ', h('b', 'Commit changes…'), ', then ', h('b', 'Commit changes'), ' again.'],
+      ['Come back here. In about a minute this page says ', h('b', 'Up to date'), '.']],
+    'GitHub opens with the file that does the updates, already filled in, so there is nothing to type. If it asks you to sign in, sign in as the owner of your site’s code.'],
   pause: ['Pause updates', 'GitHub opens the page of your site’s updates. There:', [['Press ', ...UPD_RUN, '.'], UPD_GO('pause updates'), ['Press the green ', ...UPD_RUN, '.']]],
   resume: ['Resume updates', 'GitHub opens the page of your site’s updates. There:', [['Press ', ...UPD_RUN, '.'], UPD_GO('resume updates'), ['Press the green ', ...UPD_RUN, '. The newest version comes at once.']]],
   undo: ['Undo this update', 'Your site goes back to the version it had before, and updates pause. GitHub opens the page of your site’s updates. There:',
@@ -4249,7 +4260,7 @@ const UPD_DLG = {
   late: ['See the last run', 'GitHub opens the page of your site’s updates. The newest run at the top says, in plain words, what went wrong. If it doesn’t make sense, send its page to Mycel.', []],
 };
 function updDialog(k) {
-  const [t, lead, steps] = UPD_DLG[k], st = S.site.mycel.stamp;
+  const [t, lead, steps, why] = UPD_DLG[k], st = S.site.mycel.stamp;
   const go = h('a.btn.solid', { target: '_blank', rel: 'noopener', onclick: () => setTimeout(closeModal, 300) }, 'Open GitHub', I('out')), msg = h('p.msg');
   if (k !== 'on') go.href = `https://github.com/${st.repo}/actions/workflows/mycel-update.yml`;
   else {   // the file comes from the site's own channel, so it is always the one that goes with this version
@@ -4259,7 +4270,7 @@ function updDialog(k) {
       go.classList.remove('off'); go.removeAttribute('aria-disabled'); go.replaceChildren('Open GitHub', I('out'));
     }).catch(() => { go.replaceChildren('Open GitHub', I('out')); msg.className = 'msg err'; msg.textContent = 'GitHub didn’t answer, so the file isn’t ready. Close this window and try again in a minute.'; });
   }
-  openModal(h('div.dlg', h('h2', t), h('p.dlg-lead', lead), steps.length > 0 && h('ol.upd-steps', steps.map(x => h('li', x))), msg,
+  openModal(h('div.dlg', h('h2', t), h('p.dlg-lead', lead), steps.length > 0 && h('ol.upd-steps', steps.map(x => h('li', x))), why && h('p.msg.upd-why', why), msg,
     h('div.dlg-btns', h('button.btn', { type: 'button', onclick: () => closeModal() }, 'Cancel'), go)));
   $('#modal .sheet').classList.add('sheet-dlg');
 }
@@ -4373,7 +4384,7 @@ function fsSteps(d) {
 const fsMoon = k => { const rx = (Math.abs(1 - 2 * k) * 9).toFixed(2);
   return h('span.adm-ic.fs-moon', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${k >= 1 ? '<circle class="s" cx="12" cy="12" r="9"/>' : k > 0 ? `<path class="s" d="M12 3A9 9 0 0 1 12 21A${rx} 9 0 0 ${k < .5 ? 0 : 1} 12 3z"/>` : ''}<circle cx="12" cy="12" r="9"${k ? '' : ' class="d"'}/></svg>` }); };
 function fsCard(d) {
-  const steps = fsSteps(d), total = steps.length, done = steps.filter(x => x.done).length, skipped = steps.filter(x => x.skipped), now = steps.find(x => !x.done && !x.skipped);
+  const st0 = d.settings, steps = fsSteps(d), total = steps.length, done = steps.filter(x => x.done).length, skipped = steps.filter(x => x.skipped), now = steps.find(x => !x.done && !x.skipped);
   const act = (x, cls) => x.k === 'name' ? h('button' + cls, { type: 'button', 'data-step': x.k, onclick: async () => { if (await fsName('step') === 'saved') route(); } }, x.act)
     : x.k === 'music' ? h('button' + cls, { type: 'button', 'data-step': x.k, onclick: () => upOpen() }, x.act) : h('a' + cls, { href: '/admin/' + x.k, 'data-step': x.k }, x.act);
   const top = (k, t, ...text) => h('div.fs-top', fsMoon(k), h('h2', t), h('p', text));
@@ -4391,7 +4402,7 @@ function fsCard(d) {
       : x === now ? h('li.fs-step.now', h('span.fs-pic', admIc(x.ic)), h('div', h('b', x.t), h('small', x.about), h('div.fs-acts', act(x, '.btn.sm.solid'),
           h('button.fs-link', { type: 'button', 'data-skip': x.k, onclick: async () => { await fsSet(f => f.add(x.k)); route(); } }, x.k === 'look' ? 'Keep the look as it is' : 'Skip this step'))), h('span.fs-state', 'next'))
       : h('li.fs-step' + (x.skipped ? '.skip' : ''), h('span.fs-pic', admIc(x.ic)), h('div', h('b', x.t), x.skipped && h('small', x.k === 'look' ? 'Kept as it is.' : 'Skipped.')), act(x, '.fs-link')))),
-    h('div.fs-foot', h('small', `Your page is online at ${location.host}.`),
+    h('div.fs-foot', h('small', `Your page is online at ${location.host}.`, d.address && !(d.address.fixed || st0.site_url) && [' Already have a domain? ', h('a', { href: '/admin/address', 'data-fs': 'domain' }, 'Connect it under Set-up → Domain'), '.']),
       h('button.fs-link', { type: 'button', 'data-fs': 'skip', onclick: async () => { await fsSet(f => f.add('off')); S.fsAway = true; route(); } }, 'Skip the first steps')));
 }
 const FS_WEL_ART = '<svg viewBox="0 0 220 88" aria-hidden="true"><defs><clipPath id="fs-sky"><rect width="220" height="66"/></clipPath></defs><path d="M24 66h172"/><g clip-path="url(#fs-sky)"><circle class="rise soft" cx="110" cy="62" r="30"/></g><circle class="dash" cx="110" cy="62" r="46" clip-path="url(#fs-sky)"/><circle class="soft" cx="62" cy="40" r="2.5"/><circle class="soft" cx="166" cy="30" r="1.8"/></svg>';
@@ -5095,7 +5106,7 @@ function upNextPeeks(U) {
 }
 function upPaneDone(U) {
   const el = U.el;
-  el.doneEye = h('p.eyebrow'); el.doneT = h('h3'); el.doneBy = h('p.up-card-by'); el.doneFacts = h('p.up-card-facts'); el.doneWho = h('p.up-card-who'); el.doneNote = h('p.msg'); el.link = h('div.up-linkrow', { hidden: true });
+  el.doneEye = h('p.eyebrow'); el.doneT = h('h3'); el.doneBy = h('p.up-card-by'); el.doneFacts = h('p.up-card-facts'); el.doneWho = h('p.up-card-who'); el.doneNote = h('p.msg'); el.link = h('div.up-linkrow', { hidden: true }); el.phone = h('div.up-phone', { hidden: true });
   el.nextPeek = {};
   const next = (k, t, d, run) => h('button.up-opt.up-next-o', { type: 'button', onclick: run, onpointerenter: () => upPeek(U, k), onfocus: () => upPeek(U, k) }, upSide(k), h('span.up-next-t', h('b', t), h('small', d)),
     el.nextPeek[k] = h('span.up-next-peek', h('span.up-peek-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>` }), h('small')));
@@ -5103,16 +5114,29 @@ function upPaneDone(U) {
     next('open', 'Open the page', 'See it the way your listeners will.', () => { const slug = U.pl.slug; upClose(); go('/p/' + slug); }),
     next('link', 'Make a private link', 'Send it to someone before it is public.', async () => {
       try {
-        const url = `${location.origin}/p/${U.pl.slug}?k=${(await api('admin/share', { playlist: U.pl.id, label: '' })).token}`, inp = h('input', { type: 'text', readOnly: true, value: url, 'aria-label': 'Private link', onfocus: e => e.target.select() });
+        let copyB; const url = `${location.origin}/p/${U.pl.slug}?k=${(await api('admin/share', { playlist: U.pl.id, label: '' })).token}`, inp = h('input', { type: 'text', readOnly: true, value: url, 'aria-label': 'Private link', onfocus: e => e.target.select() });
         el.link.hidden = false;
-        el.link.replaceChildren(inp, h('button.btn.sm', { type: 'button', onclick: () => navigator.clipboard.writeText(url).then(() => toast('Link copied'), () => inp.select()) }, 'Copy'));
-        navigator.clipboard.writeText(url).then(() => toast('Private link copied'), () => {});
+        el.link.replaceChildren(inp, copyB = h('button.btn.sm', { type: 'button', onclick: e => copyText(url, 'Private link', e.currentTarget) }, 'Copy'));
+        copyText(url, 'Private link', copyB);
       } catch (e) { toast(e.message); }
     }),
     next('more', U.into ? 'Add more to it' : U.kind === 'mix' ? 'Add another mix' : U.kind === 'loose' ? 'Add more music' : 'Add another release', U.into ? 'More files for the same one.' : 'Start again with new files.', () => { const slug = U.into && U.pl.slug; upClose(); if (slug) U.saves.then(() => upInto(slug)); else upOpen(); }));
+  /* "Open it on your phone": a quiet action on the heading's line, so the step needs no more room. A phone has no use
+     for a code to scan with a phone, so it is offered on computers only. The link is made once. */
+  el.phoneB = !matchMedia('(hover: none)').matches && h('button.btn.sm.up-phone-b', { type: 'button', onclick: async () => {
+    try {
+      U.phoneUrl ||= `${location.origin}/p/${U.pl.slug}?k=${(await api('admin/share', { playlist: U.pl.id, label: 'My phone' })).token}`;
+      const svg = (await import('/static/qr.js')).qrSvg(U.phoneUrl, 'A code that opens this release on your phone');
+      el.phone.hidden = false; el.peek.hidden = true;   // the code takes the preview's place
+      el.phone.replaceChildren(svg ? h('span.up-phone-qr', { innerHTML: svg }) : h('input', { type: 'text', readOnly: true, value: U.phoneUrl, 'aria-label': 'Private link', onfocus: e => e.target.select() }),
+        h('span.up-phone-t', h('b', svg ? 'Point your phone’s camera at this code' : 'Open this link on your phone'),
+          h('small', 'It opens this release through a private link called “My phone”, so you don’t have to sign in there. The link plays the music and does not download it. You can close it at any time: open the release, then Share.')));
+      el.phone.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } catch (e) { toast(e.message); }
+  } }, I('phone'), 'Open it on your phone');
   const pane = h('div.up-pane', el.doneEye,
     h('div.up-card', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 120, height: 120 }), h('div', el.doneT, el.doneBy, el.doneFacts, el.doneWho)),
-    el.doneNote, h('h4.t-cap.up-next-h', 'What next?'), el.next, el.link, el.peek = h('div.up-peek', { 'aria-hidden': 'true' }));
+    el.doneNote, h('div.up-next-head', h('h4.t-cap.up-next-h', 'What next?'), el.phoneB), el.next, el.link, el.phone, el.peek = h('div.up-peek', { 'aria-hidden': 'true' }));
   upPeek(U, 'open'); upNextPeeks(U);
   return pane;
 }
@@ -5254,7 +5278,7 @@ function upPaint(all) {
     el.doneT.textContent = U.title.trim() || 'Untitled'; el.doneBy.textContent = U.artist;
     el.doneFacts.textContent = [U.kind === 'mix' && one ? null : nn(n - failed), `${Math.max(1, Math.round(secs / 60))} min`].filter(Boolean).join(' · ');
     el.doneWho.replaceChildren(...[U.vis === 'private' && I('lock'), ' ' + upVis(U.vis).done + (U.vis !== 'private' && !clean ? ', once everything has arrived' : '')].filter(Boolean));
-    el.next.classList.toggle('wait', !U.finished || !done); upNextPeeks(U);
+    el.next.classList.toggle('wait', !U.finished || !done); if (el.phoneB) el.phoneB.disabled = !U.finished || !done; upNextPeeks(U);
     el.fwd.textContent = U.step === 5 ? (U.finished ? 'Close' : 'Carry on in the corner') : U.step === 4 ? 'Finish' : 'Next: ' + ['', '', 'Details', 'Access'][U.step];
   }
   if (U.step === 5) el.doneNote.textContent = !U.finished ? `${one ? upPct(U) : done + ' of ' + n} so far. You can close this window: the upload carries on in the corner, and what is finished is already saved as a private draft.`

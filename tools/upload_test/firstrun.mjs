@@ -121,7 +121,7 @@ try {
 
   /* ---------------------------------------------------------------- the two admin pages */
   for (const engine of engines) {
-    console.log(`\n${engine}: Set-up → Address, Password & sync key`);
+    console.log(`\n${engine}: Set-up → Domain, Password & sync key`);
     const browser = await pw[engine].launch(engine === 'chromium' ? { channel: 'chromium' } : {});
     try {
       for (const [sz, viewport] of Object.entries({ laptop: { width: 1280, height: 800 }, phone: { width: 390, height: 844 } })) for (const theme of sz === 'laptop' ? ['light', 'dark'] : ['light']) {
@@ -159,7 +159,7 @@ try {
         check(/No domain of your own yet/.test(t) && t.includes(`localhost:${site.port}`) && /Open the “Domains” tab/.test(t) && await page.locator('.checks li.no svg').count() === 1, `${tag}: Address says there is no own domain yet, where the site is, and how to add one, with a drawn mark`);
         check(await page.locator('ol.steps').first().locator('> li > b').count() === 6 && /custom domain/.test(t) && await page.evaluate(() => [...document.querySelectorAll('ol.steps > li')].every(li => { const b = li.querySelector('b'), s = li.querySelector('span'); return !s || s.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1; })), `${tag}: … as six numbered steps, what to click on its own line and the explanation under it`);
         check(/Bought your domain somewhere else/i.test(t) && await page.locator('ol.steps').nth(1).locator('> li').count() === 4 && /you keep paying for it there/.test(t) && /nameservers/.test(t) && /email keep working/.test(t), `${tag}: … and how a domain bought elsewhere comes to Cloudflare without breaking its website and email`);
-        check(!sc.hits.length && !sc.wide, `${tag}: Address has no stray text and is not too wide`, [...sc.hits, sc.wide && 'too wide'].filter(Boolean).join(' | '));
+        check(!sc.hits.length && !sc.wide, `${tag}: Domain has no stray text and is not too wide`, [...sc.hits, sc.wide && 'too wide'].filter(Boolean).join(' | '));
         if (shots) await page.screenshot({ path: join(shots, `${engine}-${sz}-${theme}-address-new.png`), fullPage: true });
         const field = page.locator('[data-set="site_url"]');
         await field.fill('music.example.com'); await field.blur(); await page.waitForTimeout(1200);
