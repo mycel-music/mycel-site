@@ -36,7 +36,7 @@ const VERSION = UPDATES.versions[0];
    or last undone. Not set when the site runs with `wrangler dev` or was built before B2's step four. */
 const STAMP = typeof MYCEL_STAMP === 'undefined' ? null : MYCEL_STAMP;   // eslint-disable-line no-undef
 /* Modules: switched in Admin → Set-up → Features. Off hides the feature and closes its API; data stays.
-   The shop has its own switch (off / only you / everyone) in Admin → Shop. */
+   The shop has its own switch (off / only you / everyone) in Admin → Sell your music. */
 const MODULES = {
   superfan: { label: 'Superfan pass', about: 'a 12-month pass that opens superfan releases', paths: /^\/api\/(shop\/pass|fan\/|admin\/fan\/)/ },
   team: { label: 'Team', about: 'team accounts with roles, sign-in links, playlists and sends', paths: /^\/api\/(team\/|admin\/(team|role|send)\b)/ },
@@ -645,7 +645,7 @@ async function apiSite(c) {
     if (!mb.seen || t - mb.seen > 7200) { visit = { start: t, prev: mb.seen || null }; c.ex.waitUntil(c.run('UPDATE users SET seen=?, seen_prev=?, visit_start=? WHERE id=?', t, mb.seen || null, t, mb.id)); }
     else { visit = { start: mb.visit_start || t, prev: mb.seen_prev || null }; if (t - mb.seen > 300) c.ex.waitUntil(c.run('UPDATE users SET seen=? WHERE id=?', t, mb.id)); }
   }
-  /* price buttons in the home page's lists, only when the artist switched them on (Admin → Shop): what each public
+  /* price buttons in the home page's lists, only when the artist switched them on (Admin → Sell your music): what each public
      release or mix costs whole, or what its cheapest track costs */
   const buy = new Map();
   if (s.shop_home_buy === 'on' && await shopReady(c)) {
@@ -1575,7 +1575,7 @@ async function zipResponse(c, entries, cover, filename, known) {
 }
 
 /* ---------------------------------------------------------------- shop: digital downloads paid with PayPal
-   Admin → Shop switches it: off, only you (signed in as admin), or everyone; payments go to the PayPal sandbox or the
+   Admin → Sell your music switches it: off, only you (signed in as admin), or everyone; payments go to the PayPal sandbox or the
    live account. Secrets (pasted into Cloudflare): PAYPAL_CLIENT_ID + PAYPAL_SECRET (live),
    PAYPAL_SANDBOX_CLIENT_ID + PAYPAL_SANDBOX_SECRET (test money).
    A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more.
@@ -1649,7 +1649,7 @@ async function paypal(c, mode, path, body, reqId) {
   const tr = await fetch(base + '/v1/oauth2/token', { method: 'POST', body: 'grant_type=client_credentials',
     headers: { authorization: 'Basic ' + btoa(id + ':' + secret), 'content-type': 'application/x-www-form-urlencoded' } });
   const tok = (await tr.json().catch(() => ({}))).access_token;
-  if (!tok) { console.error('paypal token', tr.status); throw new Err(502, tr.status === 401 && await c.admin() ? 'PayPal rejects the shop’s keys — see Admin → Set-up → Payments.' : 'PayPal did not answer — please try again.'); }
+  if (!tok) { console.error('paypal token', tr.status); throw new Err(502, tr.status === 401 && await c.admin() ? 'PayPal rejects the shop’s keys — see Admin → Money → Sell your music, under PayPal.' : 'PayPal did not answer — please try again.'); }
   const r = await fetch(base + path, { method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,
     headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json', 'paypal-request-id': reqId } });
   const d = await r.json().catch(() => ({}));

@@ -30,19 +30,19 @@ let n = 0;
 const fresh = (name, sec = 4) => tone(join(dir, `${++n} ${name}.wav`), sec + n / 100, 44100, 'pcm_s16le');   // a new file each time: the site knows a file it has seen
 const pic = join(dir, 'shirt.png'); ff('-f', 'lavfi', '-i', 'color=c=0xc0502a:s=300x200', '-frames:v', '1', pic);
 const TABS = ['overview', 'releases', 'mixes', 'live', 'merch', 'deleted', 'profile', 'look', 'sections', 'legal', 'newsletter', 'superfans', 'promo', 'team', 'shop', 'pass', 'donations', 'sales',
-  'feedback', 'downloads', 'visitors', 'qr', 'features', 'address', 'email', 'payments', 'bot', 'storage', 'updates', 'password'];
+  'feedback', 'downloads', 'visitors', 'qr', 'features', 'address', 'email', 'bot', 'storage', 'updates', 'password'];
 /* the tabs there were before, and the page each address leads to now */
 const OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', team: 'team', feedback: 'feedback', live: 'live', merch: 'merch', shop: 'shop', removed: 'deleted', settings: 'profile' };
 /* every section the tabs had (the map in the design note), by the title it has now, and the page it must be on */
 const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], mixes: ['Add a mix, video or article', 'Mixes & Live', 'Press'], promo: ['Add to promo pool', 'Contacts'],
   newsletter: ['Subscribers'], team: ['Team', 'Roles'], feedback: ['Feedback'], downloads: ['Recent downloads'], live: ['Add a date', 'Dates'], merch: ['Add an item', 'Items'],
-  shop: ['Shop', 'Prices'], payments: ['Payments'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
+  shop: ['Prices', 'Receipt and tips'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
   profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
   visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s domain'], password: ['Admin password', 'Sync key', 'Log out'] };
 /* every field Settings → Site had, and the page it is on now */
 const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials'], sections: ['why'], bot: ['turnstile_site_key'],
-  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop', 'shop_home_buy', 'shop_track_price', 'shop_tax_note', 'tip_after'],
-  address: ['site_url'], payments: ['shop_env'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
+  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop_track_price', 'shop_tax_note', 'tip_after'],
+  address: ['site_url'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 
 site = await startSite(dir);
@@ -197,7 +197,7 @@ try {
       // the search
       await page.locator('.adm-find input').fill('paypal'); await page.waitForTimeout(200);
       let hits = await page.evaluate(() => ({ items: [...document.querySelectorAll('.adm-item')].filter(a => a.offsetParent).map(a => a.getAttribute('href')), groups: [...document.querySelectorAll('.adm-grp > .t-cap')].filter(a => a.offsetParent).map(a => a.textContent) }));
-      check(hits.items.includes('/admin/payments') && hits.items.length < 5 && !hits.groups.includes('Music'), 'search “paypal” leaves Payments and hides the groups with no hit', JSON.stringify(hits));
+      check(hits.items.includes('/admin/shop') && hits.items.length < 5 && !hits.groups.includes('Music'), 'search “paypal” leaves Sell your music and hides the groups with no hit', JSON.stringify(hits));
       await page.locator('.adm-find input').fill('impressum'); await page.waitForTimeout(200); await page.locator('.adm-find input').press('Enter'); await page.waitForTimeout(700);
       check(new URL(page.url()).pathname === '/admin/legal' && await page.locator('.adm-item').count() === TABS.length && await page.locator('.adm-find input').inputValue() === '', 'search “impressum”, Enter: the Legal page opens and the list is whole again');
       await page.locator('.adm-find input').fill('zzzz'); await page.waitForTimeout(200);
@@ -218,9 +218,9 @@ try {
       check(new URL(page.url()).pathname === '/admin/overview' && await page.locator('.ov').count() === 1, 'an address that is no page shows the Overview');
       // cross-links between the halves of Shop and of the superfan pass
       const see = [];
-      for (const [from, to] of [['shop', 'payments'], ['payments', 'shop'], ['pass', 'superfans'], ['superfans', 'pass'], ['payments', 'legal'], ['releases', 'pass']]) { await page.goto(site.front + '/admin/' + from); await page.waitForTimeout(700);
+      for (const [from, to] of [['pass', 'superfans'], ['superfans', 'pass'], ['releases', 'pass']]) { await page.goto(site.front + '/admin/' + from); await page.waitForTimeout(700);
         if (!await page.locator(`.adm-pg a[href="/admin/${to}"]`).count()) see.push(`${from} → ${to}`); }
-      check(!see.length, 'Shop, Payments, Superfan pass and Superfans each point to their other half, and Releases & playlists points to the superfan playlists', see.join('; '));
+      check(!see.length, 'Superfan pass and Superfans each point to their other half, and Releases & playlists points to the superfan playlists', see.join('; '));
       // a feature switched off takes its page along
       await site.api('POST', '/api/admin/settings', { mod_promo: 'off', mod_qr: 'off' });
       await page.goto(site.front + '/admin/pool'); await page.waitForTimeout(700);
@@ -254,15 +254,30 @@ try {
     {
       console.log(`\n${engine}: set-up lists and empty states`);
       const { ctx, page } = await open('laptop', 'light', '/admin/payments');
-      const rows = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), no: l.classList.contains('no'), t: l.innerText })));
-      check(rows.length === 4 && rows.every(r => r.svg), 'Payments: four set-up rows, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
-      check(rows.some(r => r.no && /Test money is not connected to PayPal/.test(r.t) && /steps are below/.test(r.t)), 'Payments: missing sandbox keys say what, and that the steps follow');
-      check(/Compute →\sWorkers\s&\sPages →\sthis\ssite →\sSettings →\sVariables\sand\sSecrets/.test(await page.locator('.checks-w').first().innerText()), 'Payments: where in Cloudflare, said once under the list, Compute included');
-      { const st = await page.locator('.sec-add').evaluateAll(ss => ss.map(x => ({ h: x.querySelector('h3')?.innerText, li: [...x.querySelectorAll('ol.steps > li')].map(l => ({ b: l.querySelector(':scope > b')?.innerText || '', span: !!l.querySelector(':scope > span'), below: (() => { const b = l.querySelector(':scope > b'), sp = l.querySelector(':scope > span'); return !!(b && sp && sp.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1); })() })), code: [...x.querySelectorAll('code')].map(c => c.innerText), t: x.innerText })));
-        const tm = st.find(x => /Connect test money/i.test(x.h || ''));
-        check(tm && tm.li.length === 10 && tm.li.every(l => l.b && l.span && l.below), 'Payments: test money is ten numbered steps, each what to do in bold with the explanation on its own line below', tm ? tm.li.map(l => l.b).join(' | ') : st.map(x => x.h).join());
-        check(tm && /Dashboard/.test(tm.t) && /Switch to Sandbox/.test(tm.t) && /Compute/.test(tm.t) && tm.code.includes('PAYPAL_SANDBOX_CLIENT_ID') && tm.code.includes('PAYPAL_SANDBOX_SECRET'), 'Payments: the steps name PayPal’s Dashboard and Sandbox switch, Cloudflare’s Compute menu, and both secret names');
-        check(st.some(x => /Real money, later/i.test(x.h || '') && /PAYPAL_CLIENT_ID/.test(x.t)), 'Payments: real money is one line for later, with its two names'); }
+      /* Payments was a page of its own: its address opens the PayPal step of Sell your music */
+      check(await page.locator('.sell-stop.sel').getAttribute('data-step') === '2' && /Connect PayPal/.test(await page.locator('.sec-top h2').first().innerText()), 'the old Payments address opens the PayPal step of Sell your music');
+      const rows = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), no: l.classList.contains('no'), t: l.innerText || l.textContent })));
+      check(rows.length === 2 && rows.every(r => r.svg), 'PayPal step: a row for real money and one for play money, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
+      check(rows.some(r => r.no && /Real money is not connected to PayPal/.test(r.t) && /steps are below/.test(r.t)), 'PayPal step: missing live keys say what, and that the steps follow');
+      check(/Compute →\sWorkers\s&\sPages →\sthis\ssite →\sSettings →\sVariables\sand\sSecrets/.test(await page.locator('.checks-w').first().innerText()), 'PayPal step: where in Cloudflare, said once under the list, Compute included');
+      { const st = await page.locator('.sec-add').evaluateAll(ss => ss.map(x => ({ h: x.querySelector('h3')?.innerText, li: [...x.querySelectorAll('ol.steps > li')].map(l => ({ b: l.querySelector(':scope > b')?.innerText || '', span: !!l.querySelector(':scope > span'), below: (() => { const b = l.querySelector(':scope > b'), sp = l.querySelector(':scope > span'); return !!(b && sp && sp.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1); })() })), code: [...x.querySelectorAll('code')].map(c => c.textContent), t: x.textContent })));
+        const rm = st.find(x => /Connect your PayPal account/i.test(x.h || ''));
+        check(rm && rm.li.length === 10 && rm.li.every(l => l.b && l.span && l.below), 'PayPal step: real money is ten numbered steps, each what to do in bold with the explanation on its own line below', rm ? rm.li.map(l => l.b).join(' | ') : st.map(x => x.h).join());
+        check(rm && /Dashboard/.test(rm.t) && /Switch to Live/.test(rm.t) && /Compute/.test(rm.t) && rm.code.includes('PAYPAL_CLIENT_ID') && rm.code.includes('PAYPAL_SECRET'), 'PayPal step: the steps name PayPal’s Dashboard and Live switch, Cloudflare’s Compute menu, and both secret names');
+        const more = page.locator('details.sell-more');
+        check(!await more.evaluate(d => d.open), 'PayPal step: practising with play money is folded away');
+        await more.locator('summary').click(); await page.waitForTimeout(300);
+        const pm = (await page.locator('details.sell-more .sec-add').evaluateAll(ss => ss.map(x => ({ n: x.querySelectorAll('ol.steps > li').length, code: [...x.querySelectorAll('code')].map(c => c.textContent), t: x.innerText }))))[0];
+        check(pm && pm.n === 10 && /Switch to Sandbox/.test(pm.t) && pm.code.includes('PAYPAL_SANDBOX_CLIENT_ID') && pm.code.includes('PAYPAL_SANDBOX_SECRET') && await page.locator('details.sell-more [data-set="shop_env"]').count() === 1, 'PayPal step: opened, it has the same ten steps with Sandbox and its two names, and the choice of money'); }
+      /* Open: what opening for everyone needs, with the way to each */
+      await page.locator('.sell-stop[data-step="3"]').click(); await page.waitForTimeout(600);
+      { const need = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), t: l.innerText })));
+        check(need.length === 3 && need.every(r => r.svg) && /PayPal is not connected/.test(need[0].t) && /legal page is empty/.test(need[1].t) && /No receipt emails yet/.test(need[2].t), 'Open: three rows say what opening for everyone needs', need.map(r => r.t.slice(0, 30)).join(' | '));
+        check(await page.locator('.checks a[href="/admin/email"]').count() === 1 && await page.locator('.checks a[href="/admin/legal"]').count() === 1 && !/RESEND_API_KEY/.test(await page.locator('.checks').innerText()), 'Open: the receipt row points to Email & alerts and the legal row to the legal page');
+        await page.locator('.sell-card[data-shop-set="admin"]').click(); await page.waitForSelector('#modal h2');
+        check(/couldn’t buy anything yet/.test(await page.locator('#modal').innerText()), 'Open: “Only me” without PayPal is refused, with the reason');
+        await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+        check(await page.locator('.sell-card.on').getAttribute('data-shop-set') === 'off', 'Open: and the shop stays closed'); }
       await page.goto(site.front + '/admin/sales'); await page.waitForTimeout(900);
       check(!await page.locator('.sales .chart').count() && /No sales in the last 30 days/.test(await page.locator('.sales').innerText()), 'Sales: no empty chart, a sentence instead');
       const text = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); return page.locator('.adm-pg').innerText(); };
@@ -275,8 +290,6 @@ try {
         check(pu && pu.li.length === 8 && pu.li.every(Boolean) && pu.code.includes('NTFY_TOPIC') && /nobody can guess/.test(pu.t), 'Email & alerts: phone push is eight numbered steps and says the name must be hard to guess', pu ? String(pu.li.length) : '');
         check(await page.locator('.checks li').count() === 2 && !/Variables\sand\sSecrets →|RESEND_API_KEY/.test(await page.locator('.checks-w').first().innerText()), 'Email & alerts: the two rows stay short; the names are in the steps');
         check(/half hour/.test(await page.locator('.checks-w > .msg').first().innerText().catch(() => '')), 'Email & alerts: says that notes from one person on one release alert once in half an hour'); }
-      await text('/admin/payments');
-      check(/No receipt emails yet/.test(await page.locator('.checks').innerText()) && await page.locator('.checks a[href="/admin/email"]').count() === 1 && !/RESEND_API_KEY/.test(await page.locator('.checks').innerText()), 'Payments: the receipt row points to Email & alerts instead of repeating the set-up');
       set = await text('/admin/qr');
       check(/No scans yet/.test(set) && !await page.locator('.qr-chart').count(), 'QR scans: no empty QR chart');
       check(/ADMIN_PASSWORD/.test(await text('/admin/password')), 'Password: how to change the password');

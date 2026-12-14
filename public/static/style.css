@@ -2073,3 +2073,59 @@ html:has(.up-pill) #toast { bottom: calc(var(--player) + var(--sp-4) + env(safe-
 .ed-box + .panel.ed-fold, :not(.ed-fold) + .panel.ed-fold { margin-top: var(--sp-6); }
 .ed-fold > summary { cursor: pointer; list-style-position: inside; }
 .ed-fold-in { margin-top: var(--sp-3); }
+
+/* ---------------------------------------------------------------- Sell your music (admin/shop)
+   A path of four steps the site ticks off itself (.sell-path), each with a moon: more light, nearer to open. The open
+   step is the section under it; the others are one line each (.sell-fold). Open is three cards (.sell-cards). */
+.sell-lead { margin: var(--sp-4) 0 var(--sp-4); font-size: var(--fs-lead); }
+.sell-path { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.sell-stop { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--sp-3); align-items: center; padding: var(--sp-3) var(--sp-4); border-left: 1px solid var(--line); text-align: left; }
+.sell-stop:first-child { border-left: 0; }
+.sell-stop > .adm-ic { grid-row: span 2; width: 40px; height: 40px; color: var(--dim); }
+.sell-stop b { font-weight: var(--fw-semi); }
+.sell-stop small { display: flex; align-items: center; gap: var(--sp-1); font: var(--f-tag); letter-spacing: var(--ls-tag); text-transform: uppercase; color: var(--mut); }
+.sell-stop.done > .adm-ic, .sell-stop.now > .adm-ic { color: var(--fg); }
+.sell-stop.done small { color: var(--ok); } .sell-stop.now small { color: var(--acc); } .sell-stop.later b { color: var(--mut); }
+.sell-stop.sel { box-shadow: inset 0 -2px 0 var(--fg); }
+.sell-path + .sec { margin-top: var(--sp-4); }
+.sell-def { max-width: 220px; } .sell-def input { font-variant-numeric: tabular-nums; }
+.sell-keep { margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); color: var(--body); } .sell-keep b { color: var(--fg); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
+.sell-heavy { display: grid; gap: var(--sp-1); border: 1px solid var(--line); border-left: 2px solid var(--acc); border-radius: var(--r); padding: var(--sp-3); margin: 0 0 var(--sp-4); font-size: var(--fs-small); color: var(--body); }
+.sell-heavy b { color: var(--fg); font-weight: var(--fw-semi); }
+.sell-dots { list-style: none; padding: 0; margin: 0 0 var(--sp-3); display: grid; gap: var(--sp-1); }
+.sell-dots li { position: relative; padding-left: var(--sp-4); color: var(--body); }
+.sell-dots li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--dim); }
+.sell-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3); } .sell-foot .msg { margin: 0; }
+.sell-fee { border-collapse: collapse; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.sell-fee th { font: var(--f-tag); letter-spacing: var(--ls-tag); text-transform: uppercase; color: var(--mut); text-align: right; padding: 0 0 var(--sp-1) var(--sp-5); }
+.sell-fee td { text-align: right; padding: var(--sp-1) 0 var(--sp-1) var(--sp-5); border-top: 1px solid var(--line); }
+.sell-fee :is(th, td):first-child { text-align: left; padding-left: 0; } .sell-fee td:first-child { color: var(--body); } .sell-fee td.k { color: var(--fg); font-weight: var(--fw-semi); }
+.sell-more { margin-top: var(--sp-4); } .sell-more summary { cursor: pointer; color: var(--mut); font: inherit; font-size: var(--fs-small); }
+.sell-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.sell-card { display: grid; grid-template-rows: 84px auto 1fr auto; gap: var(--sp-1); text-align: left; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); overflow: hidden; }
+.sell-card.on { box-shadow: 0 0 0 1px var(--fg); }
+.sell-card.wait > :not(.sell-art) { opacity: .55; }
+.sell-art { display: grid; place-items: center; background: var(--sunk); } .sell-art .adm-ic { width: 48px; height: 48px; }
+.sell-card > :not(.sell-art) { padding: 0 var(--sp-3); }
+.sell-card b { font-size: var(--fs-lead); font-weight: var(--fw-semi); margin-top: var(--sp-2); } .sell-ld { color: var(--body); font-size: var(--fs-small); }
+.sell-facts { display: grid; gap: 2px; align-self: end; padding-top: var(--sp-1); padding-bottom: var(--sp-3); }
+.sell-fact { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-small); } .sell-fact .t-cap { white-space: nowrap; } .sell-fact > span:last-child { text-align: right; }
+.sell-fact i { flex: 1; min-width: var(--sp-2); height: 2px; background: radial-gradient(circle, var(--dim) 1px, transparent 1.2px) right center / 6px 2px repeat-x; }
+.sell-needs { margin: 0 0 calc(-1 * var(--sp-2)); }
+.sell { scroll-margin-top: 96px; }
+.sell-next { justify-content: flex-end; }
+.sell-tick { display: grid; place-items: center; width: 18px; height: 18px; flex: none; } .sell-tick .adm-ic { width: 16px; height: 16px; } .sell-fold .sell-tick .i { color: var(--ok); }
+.sell-fold { display: grid; margin-top: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r); }
+.sell-fold button { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); text-align: left; color: var(--mut); }
+.sell-fold button:first-child { border-top: 0; } .sell-fold b { color: var(--fg); font-weight: var(--fw-medium); } .sell-fold button > span:last-child { margin-left: auto; font-size: var(--fs-small); text-align: right; }
+button.lnk { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 699px) {
+  .sell-path { grid-template-columns: 1fr 1fr; }
+  .sell-stop { grid-template-columns: 28px minmax(0, 1fr); padding: var(--sp-2) var(--sp-3); } .sell-stop > .adm-ic { width: 28px; height: 28px; }
+  .sell-stop:nth-child(3) { border-left: 0; } .sell-stop:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .sell-cards { grid-template-columns: 1fr; }
+  .sell-card { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-3); padding: var(--sp-3); }
+  .sell-card .sell-art { grid-row: 1 / span 2; aspect-ratio: 1; border-radius: 2px; } .sell-art .adm-ic { width: 34px; height: 34px; }
+  .sell-card > :not(.sell-art) { padding: 0; grid-column: 2; } .sell-card b { margin-top: 0; } .sell-card .sell-facts { grid-column: 1 / -1; padding: var(--sp-2) 0 0; }
+  .sell-fold button > span:last-child { display: none; }
+}

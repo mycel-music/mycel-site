@@ -62,17 +62,47 @@ try {
       /* Admin → Shop, the line over the price list: it must say that a release sold whole sells its tracks too (a pilot read the old line as "no single tracks are sold") */
       await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
       await set({ shop: 'admin' });
-      await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.shop-list .rel');
+      await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.sell-path');
+      const step = async i => { await page.locator(`.sell-stop[data-step="${i}"]`).evaluate(b => b.click()); await page.waitForTimeout(500); };
+      await step(3);
       { /* PayPal does not accept the made-up keys (or cannot be reached): the shop says so and will not open for everyone */
-        const sel = page.locator('label.f', { has: page.locator('span', { hasText: /^Shop$/ }) }).locator('.dd');   // the site's own menu, a button with a list
-        check(await page.locator('[data-shop="nokeys"]').isVisible(), `${engine} ${sz}: while PayPal is not connected, the Shop page says that nobody can pay yet`);
-        await sel.evaluate(b => b.click()); await page.locator('[role=option]', { hasText: 'for everyone' }).evaluate(b => b.click()); await page.waitForSelector('#modal h2');
+        const on = () => page.locator('.sell-card.on').getAttribute('data-shop-set');   // Open is three cards; the chosen one is marked
+        check(await page.locator('[data-shop="nokeys"]').isVisible(), `${engine} ${sz}: while PayPal is not connected, the Open step says that nobody can pay yet`);
+        await page.locator('.sell-card[data-shop-set="on"]').evaluate(b => b.click()); await page.waitForSelector('#modal h2');
         const dlg = await page.locator('#modal').innerText();
-        check(/can’t open for everyone yet/.test(dlg) && /Set-up → Payments/.test(dlg), `${engine} ${sz}: opening for everyone is refused, with the way to Payments`, dlg.slice(0, 160));
+        check(/can’t open for everyone yet/.test(dlg) && /under PayPal, on this page/.test(dlg), `${engine} ${sz}: opening for everyone is refused, with the way to the PayPal step`, dlg.slice(0, 160));
         await page.keyboard.press('Escape'); await page.waitForTimeout(400);
         const now = (await (await fetch(site.front + '/api/site')).json()).settings.shop;
-        check(now !== 'on' && /^Only me/.test(await sel.innerText()), `${engine} ${sz}: and the shop stays as it was`, now + ' ' + await sel.innerText()); }
+        check(now !== 'on' && await on() === 'admin', `${engine} ${sz}: and the shop stays as it was`, now + ' ' + await on());
+        /* the same window's button leads to the PayPal step, on the same page */
+        await page.locator('.sell-card[data-shop-set="on"]').evaluate(b => b.click()); await page.waitForSelector('#modal h2');
+        await page.locator('#modal button', { hasText: 'Show the PayPal step' }).click(); await page.waitForTimeout(600);
+        check(await page.locator('.sell-stop.sel').getAttribute('data-step') === '2' && /Connect PayPal/.test(await page.locator('.sec-top h2').first().innerText()) && new URL(page.url()).pathname === '/admin/shop', `${engine} ${sz}: its button opens the PayPal step on the same page`); }
       await set({ shop: 'on' });
+      await step(0); await page.waitForSelector('.shop-list .rel');
+      { /* the path: four steps, each with a drawn moon; with prices set and nothing else, Prices is done and Try it is next */
+        const stops = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => ({ t: b.querySelector('b').innerText, s: b.querySelector('small').innerText.trim().toLowerCase(), svg: !!b.querySelector(':scope > .adm-ic svg') })));
+        check(stops.map(x => x.t).join() === 'Prices,Try it,PayPal,Open' && stops.every(x => x.svg) && stops[0].s === 'done' && stops[1].s === (globalThis.tried ? 'done' : 'next') && stops[2].s === (globalThis.tried ? 'next' : 'later'), `${engine} ${sz}: the path shows four steps, Prices done and ${globalThis.tried ? 'PayPal' : 'Try it'} next`, JSON.stringify(stops));
+        const kd = (await page.locator('[data-keep="default"]').innerText()).replace(/\u00a0/g, ' ');
+        check(/Of 1,50 € you keep about 1,07 €/.test(kd) && /which is 29 % of this price/.test(kd) && /heavy on a price this small/.test(kd), `${engine} ${sz}: under the default price, what is left of it, and a warning when the fee takes a quarter or more`, kd.slice(0, 200));
+        check(await page.locator('.sell-fold button').count() === 3 && await page.locator('[data-sell="next"]').innerText() === (globalThis.tried ? 'Next: PayPal' : 'Next: Try it'), `${engine} ${sz}: the other three steps are one line each, and the done step offers the next one`);
+        if (shots) await page.screenshot({ path: join(shots, `${engine}-${sz}-sell-prices.png`), fullPage: true });
+        for (const [i, n] of [[1, 'try'], [2, 'paypal'], [3, 'open']]) { await step(i);
+          const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+          check(wide <= 0 && !/\b(undefined|NaN|null|false)\b/.test(await page.locator('.adm-pg').innerText()), `${engine} ${sz}: step ${n} fits the width and shows no stray words`, String(wide));
+          if (shots) await page.screenshot({ path: join(shots, `${engine}-${sz}-sell-${n}.png`), fullPage: true }); }
+        const tops = await page.locator('.sell-card b').evaluateAll(bs => bs.map(b => Math.round(b.getBoundingClientRect().top)));
+        check(sz !== 'laptop' || new Set(tops).size === 1, `${engine} ${sz}: the three cards’ names stand on one line`, tops.join());
+        const facts = await page.locator('.sell-card .sell-facts').evaluateAll(fs => fs.map(f => Math.round(f.getBoundingClientRect().top)));
+        check(sz !== 'laptop' || new Set(facts).size === 1, `${engine} ${sz}: and their facts too, whatever the length of the sentence above`, facts.join());
+        /* Try it: a test order without PayPal opens the buyer's download page, and the path ticks the step off */
+        await step(1); await page.locator('[data-sell="test"]').click(); await page.waitForURL(/\/order\//, { timeout: 15000 }).catch(() => {});
+        check(/\/order\//.test(page.url()), `${engine} ${sz}: “Make a test order” opens the buyer’s download page`, page.url());
+        await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.sell-path');
+        const after = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => b.querySelector('small').innerText.trim().toLowerCase()));
+        globalThis.tried = true;   // the site is one for every size and browser: from here on Try it is done
+        check(after[1] === 'done' && after[2] === 'next' && await page.locator('.sell-stop.sel').getAttribute('data-step') === '2', `${engine} ${sz}: after it, Try it is done and the page opens at PayPal, the next step`, after.join());
+        await step(0); await page.waitForSelector('.shop-list .rel'); }
       const line = await page.evaluate(() => [...document.querySelectorAll('p.msg')].map(x => x.innerText).find(x => /not for sale|sold whole/.test(x) && !/Prices are for MP3/.test(x)) || '');
       check(line === '2 releases sold whole, each track by track too · 1 sold track by track only · 2 not for sale, one of them a mix or live set', `${engine} ${sz}: the line over the price list says what is sold whole, what track by track, and that a mix is among those not for sale`, line);
       /* and under it what the lowest prices in use leave after PayPal's fee (2,99 % + 0,39 €): of a 0,99 € track 42 % goes, and no price field said so */

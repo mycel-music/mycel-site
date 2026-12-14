@@ -847,7 +847,7 @@ function mixRow(p) {
   return row;
 }
 
-/* the optional price button in the home page's lists (Admin → Shop; p.buy comes with the site's answer only when it is on):
+/* the optional price button in the home page's lists (Admin → Sell your music; p.buy comes with the site's answer only when it is on):
    the pill the track rows use, opening the same Buy window */
 const buyPill = (p, cls = '') => p.buy && h('button.btn.sm.buy-t' + cls, { type: 'button', title: 'Buy ' + p.title, onclick: async () => { try { openBuy(await fetchPl(p.slug)); } catch (e) { toast(e.message); } } },
   p.buy.whole ? `Buy · ${eur(p.buy.whole)}` : `Tracks from ${eur(p.buy.from)}`);
@@ -3408,6 +3408,9 @@ const ADM_ART = {
   superfans: '<circle cx="12" cy="12" r="9" class="d"/><circle cx="12" cy="12" r="6"/><circle class="s" cx="12" cy="12" r="2.4"/>',
   promo: '<circle class="f" cx="9" cy="14" r="3.5"/><path d="M14 10.5a5 5 0 0 1 0 7M16.5 8a8.5 8.5 0 0 1 0 12"/><path d="M5 5.5l3 3"/>',
   team: '<circle cx="8" cy="10" r="3"/><circle cx="16" cy="10" r="3"/><circle class="f" cx="12" cy="15" r="3"/><path d="M3 20a5 5 0 0 1 6-3.6M21 20a5 5 0 0 0-6-3.6"/>',
+  moon0: '<circle cx="12" cy="12" r="9"/>', moon1: '<circle cx="12" cy="12" r="9"/><path class="s" d="M12 3a9 9 0 0 1 0 18a5 9 0 0 0 0-18z"/>',
+  moon2: '<circle cx="12" cy="12" r="9"/><path class="s" d="M12 3a9 9 0 0 1 0 18z"/>', moon3: '<circle cx="12" cy="12" r="9"/><path class="s" d="M12 3a9 9 0 0 1 0 18a5 9 0 0 1 0-18z"/>',
+  moon4: '<circle class="s" cx="12" cy="12" r="9"/>', moonme: '<circle cx="12" cy="12" r="9"/><circle class="s" cx="12" cy="12" r="4"/>',
   shop: '<circle cx="12" cy="12" r="8.5"/><circle class="f" cx="12" cy="12" r="5.5"/><path d="M12 9v6"/>',
   pass: '<path class="f" d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><path d="M14 7.5v9" class="d"/>',
   donations: '<path class="f" d="M12 19s-7-4.4-7-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 1.8C19 14.6 12 19 12 19z"/>',
@@ -3449,7 +3452,7 @@ const ADM_GROUPS = [
     ['superfans', 'Superfans', 'Who has the pass, and until when.', 'Only you', 'fans pass give free'],
     ['promo', 'Promo list', 'DJs, labels and press who get your promos and leave feedback.', 'Only you', 'promo pool contacts djs press radio csv'],
     ['team', 'Team', 'People who help you: their sign-in and what they may do.', 'Only you', 'roles rights members invite']]],
-  ['Money', [['shop', 'Shop', 'Selling downloads, prices, and whether the shop is open.', 'Everyone, when it is open', 'prices sell tax tip buy'],
+  ['Money', [['shop', 'Sell your music', 'Prices, a test order, PayPal, and whether the shop is open.', 'Everyone, when it is open', 'prices sell shop tax tip buy paypal payments sandbox live keys money'],
     ['pass', 'Superfan pass', 'The price and text of the 12-month pass, and the playlists it opens.', 'Everyone', 'superfan playlists price'],
     ['donations', 'Donations', 'A link where people can give what they like.', 'Everyone', 'donate paypal.me ko-fi tip'],
     ['sales', 'Sales', 'Orders and what came in.', 'Only you', 'orders revenue receipts refunds']]],
@@ -3460,7 +3463,6 @@ const ADM_GROUPS = [
   ['Set-up', [['features', 'Features', 'Switch whole parts on or off: superfans, team, promo, chat, QR.', 'Only you', 'modules switch first steps admin menu folded groups'],
     ['address', 'Domain', 'Your site’s web address, and how to use a domain of your own.', 'Only you', 'address domain url link workers.dev custom name web'],
     ['email', 'Email & alerts', 'How the site writes to you and to others.', 'Only you', 'notifications resend ntfy push mail'],
-    ['payments', 'Payments', 'PayPal for the shop and the pass.', 'Only you', 'paypal sandbox live keys money'],
     ['bot', 'Bot protection', 'Keeps spam out of your forms.', 'Only you', 'turnstile captcha spam key'],
     ['storage', 'Storage', 'How much space your music takes, and what it costs.', 'Only you', 'r2 cloudflare gb cost'],
     ['updates', 'Updates', 'Which version of Mycel your site runs, and what came with it.', 'Only you', 'version mycel new changes what is new release notes'],
@@ -3472,7 +3474,7 @@ const ADM_OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'new
 const ADM_MOD = { promo: 'promo', team: 'team', qr: 'qr' };
 const ADM_SET = ['profile', 'look', 'sections', 'legal', 'donations', 'visitors', 'qr', 'features', 'address', 'email', 'bot', 'storage', 'password'];
 const admPage = k => ADM_GROUPS.flatMap(g => g[1].map(p => ({ k: p[0], t: p[1], d: p[2], who: p[3], q: p[4], g: g[0] }))).find(p => p.k === k);
-/* a quiet line that points to the page where the other half of something is: 'Money → Shop' as a link */
+/* a quiet line that points to the page where the other half of something is: 'People → Superfans' as a link */
 const admSee = (text, k) => { const p = admPage(k); return h('p.msg.adm-see', text, h('a', { href: '/admin/' + k }, `${p.g} → ${p.t}`), '.'); };
 
 /* quiet: a redraw after a saved setting (it runs inside a save, so it must not wait for the saves) */
@@ -3490,6 +3492,7 @@ async function viewAdmin(tab, quiet) {
   const d = await api('admin/all');
   /* /admin itself is the Overview, and on a phone the list of pages; an old tab's address leads to its new page */
   const groups = ADM_GROUPS.map(([g, ps]) => [g, ps.filter(p => !ADM_MOD[p[0]] || modOn(ADM_MOD[p[0]]))]), bare = !tab;
+  if (tab === 'payments') { S.sellAt = 2; tab = 'shop'; }   // Payments was a page of its own: it is the PayPal step of Sell your music
   tab = ADM_OLD[tab] || tab || 'overview';
   if (!groups.some(g => g[1].some(p => p[0] === tab))) tab = 'overview';
   const want = bare ? '/admin' : '/admin/' + tab;
@@ -3711,26 +3714,28 @@ async function viewAdmin(tab, quiet) {
   if (['shop', 'payments', 'pass', 'superfans', 'sales'].includes(tab)) {
     const sh = await api('admin/shop'), st = sh.settings, rd = sh.ready, base = +st.shop_track_price || 0;
     const SB_KEYS = ['PAYPAL_SANDBOX_CLIENT_ID', 'PAYPAL_SANDBOX_SECRET'], LIVE_KEYS = ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET'];
-    const keyRow = (m, names) => { const k = (rd.keys || {})[m] || 'missing', money = m === 'live' ? 'Real money' : 'Test money';
+    const keyRow = (m, names) => { const k = (rd.keys || {})[m] || 'missing', money = m === 'live' ? 'Real money' : 'Play money';
       return checkRow(rd[m], `${money}: PayPal accepts the ${m} keys`,
         k === 'missing' ? `${money} is not connected to PayPal yet` : k === 'unreachable' ? `PayPal could not be reached just now to check the ${m} keys` : `PayPal ${k.replace('rejected', 'does not accept the ' + m + ' keys')}`,
         k === 'unreachable' ? 'This page checks again each time you open it.'
-          : k === 'missing' ? (m === 'live' && !rd.sandbox ? 'Comes after test money, the same way. See “Real money, later” below.' : 'It needs two keys from PayPal, saved in Cloudflare. The steps are below.') : `Copy the two ${m} keys from PayPal again and save them over the old ones, as in the steps below.`); };
+          : k === 'missing' ? 'It needs two keys from PayPal, saved in Cloudflare. The steps are below.' : `Copy the two ${m} keys from PayPal again and save them over the old ones, as in the steps below.`); };
     /* the way to the keys, one click per step: it was one sentence once, and a pilot artist with a new PayPal business
        account could not find the keys (the developer site has its own Dashboard) nor the place for them in Cloudflare */
     const keySteps = (m, names) => { const live = m === 'live', mode = live ? 'Live' : 'Sandbox';
       return howSteps(
         howStep('Open developer.paypal.com and log in', 'With your PayPal business account, the same login as on paypal.com. The developer site is where PayPal keeps the keys for websites.'),
         howStep('Open Dashboard →\u00a0Apps & Credentials', 'Dashboard is at the top of the page; Apps & Credentials is then in the menu on the left.'),
-        howStep(`Switch to ${mode}`, `The switch is at the top left, under the PayPal logo. ${live ? 'Real money needs Live.' : 'Test money needs Sandbox; the page then says “Viewing sandbox API credentials”.'}`),
+        howStep(`Switch to ${mode}`, `The switch is at the top left, under the PayPal logo. ${live ? 'Real money needs Live.' : 'Play money needs Sandbox; the page then says “Viewing sandbox API credentials”.'}`),
         howStep(live ? 'Find your app in the list, or make one' : 'Find “Default Application” in the list', live ? 'If the list is empty, press Create App and give it a name, for example your artist name. Its Client ID and Secret are in the same list.' : 'PayPal makes it for you. If the list is empty, press Create App and give it any name.'),
         ...cfOpenSteps(),
         howStep(['Add a secret named ', h('code', names[0])], ['Choose the type “Secret”, type the name exactly as here, and paste PayPal’s ', h('i', 'Client ID'), ' as its value. The copy button is right of the ID in PayPal.']),
         howStep(['Add a secret named ', h('code', names[1])], ['Paste PayPal’s ', h('i', 'Secret'), ' as its value. The copy button right of the dots copies it unseen.']),
-        cfSaveStep(`When PayPal accepts the keys, ${live ? 'Real' : 'Test'} money above shows a tick.`)); };
+        cfSaveStep(`When PayPal accepts the keys, ${live ? 'Real' : 'Play'} money above shows a tick.`)); };
     const pick = (opts, v, name) => select({ value: v, 'aria-label': name }, opts);
-    const mode = pick([['off', 'Off — nothing is for sale'], ['admin', 'Only me — buy buttons show when I am signed in as admin'], ['on', 'On — for everyone']], st.shop);
-    const env = pick([['sandbox', 'PayPal sandbox — test money'], ['live', 'PayPal live — real money']], st.shop_env);
+    const sellHost = h('div.sell'), stepTo = i => { S.sellAt = i; sellHost.replaceChildren(...sellPage().filter(Boolean));   // a step opens at once: nothing is asked of the server
+      const r = sellHost.getBoundingClientRect(); if (r.top < 0 || r.top > innerHeight * .6) sellHost.scrollIntoView({ block: 'start' }); };
+    const mode = pick([['off', 'Closed'], ['admin', 'Only me'], ['on', 'Open']], st.shop, 'Who sees the buy buttons');   // not on the page: the three cards of Open set it, so its checks and its saving stay in one place
+    const env = pick([['live', 'Real money'], ['sandbox', 'PayPal’s play money (sandbox)']], st.shop_env, 'Money in use');
     const homeBuy = pick([['off', 'Off — no prices in the lists'], ['on', 'On — a price under each release']], st.shop_home_buy || 'off');
     autoSave(homeBuy, st, 'shop_home_buy');
     const def = inp('e.g. 1,50'), tax = inp('e.g. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.');
@@ -3740,14 +3745,16 @@ async function viewAdmin(tab, quiet) {
     /* selling to everyone and real money never start by one tap in a menu: both ask first */
     const warn = live => !live || (rd.live && rd.legal) ? '' : ' The live PayPal keys or the Impressum are missing, so buyers would hit an error.';
     /* the shop never opens for everyone while nobody could pay: PayPal must accept the keys of the money in use */
-    const moneyName = m => m === 'live' ? 'real money' : 'test money';
-    const noKeys = async (m, title) => { if (await ask({ title, lead: `PayPal is not connected for ${moneyName(m)} yet${(rd.keys || {})[m] && rd.keys[m] !== 'missing' ? ' (' + (rd.keys[m] === 'unreachable' ? 'it could not be reached just now' : 'it does not accept the keys') + ')' : ''}, so nobody could pay and no buy buttons would show. The steps are in Set-up → Payments.`,
-      buttons: [{ label: 'Open Payments', value: true, solid: true }], cancel: 'Not now' })) go('/admin/payments'); return false; };
-    autoSave(mode, st, 'shop', { after: redraw('shop'), check: async x => x !== 'on' || x === st.shop || (!rd[st.shop_env === 'live' ? 'live' : 'sandbox'] ? noKeys(st.shop_env === 'live' ? 'live' : 'sandbox', 'The shop can’t open for everyone yet') : await sure('Open the shop for everyone?',
+    const moneyName = m => m === 'live' ? 'real money' : 'PayPal’s play money';
+    const noKeys = async (m, title) => { if (await ask({ title, lead: `PayPal is not connected for ${moneyName(m)} yet${(rd.keys || {})[m] && rd.keys[m] !== 'missing' ? ' (' + (rd.keys[m] === 'unreachable' ? 'it could not be reached just now' : 'it does not accept the keys') + ')' : ''}, so nobody could pay and no buy buttons would show. The steps are under PayPal, on this page.`,
+      buttons: [{ label: 'Show the PayPal step', value: true, solid: true }], cancel: 'Not now' })) stepTo(2); return false; };
+    const noLegal = async () => { if (await ask({ title: 'The shop can’t open for everyone yet', lead: 'Your legal page is empty. A shop that sells to everyone has to say who runs it.',
+      buttons: [{ label: 'Open the legal page', value: true, solid: true }], cancel: 'Not now' })) go('/admin/legal'); return false; };
+    autoSave(mode, st, 'shop', { after: redraw('shop'), check: async x => x === 'off' || x === st.shop || (!rd[st.shop_env === 'live' ? 'live' : 'sandbox'] ? noKeys(st.shop_env === 'live' ? 'live' : 'sandbox', x === 'on' ? 'The shop can’t open for everyone yet' : 'You couldn’t buy anything yet') : x === 'admin' ? true : !rd.legal ? noLegal() : await sure('Open the shop for everyone?',
       (st.shop_env === 'live' ? 'Visitors can buy with real money.' : 'It is in test mode: visitors see the buy buttons, but no real money is taken.') + warn(st.shop_env === 'live'), 'Open the shop')) });
     autoSave(env, st, 'shop_env', { after: redraw('shop_env'), check: async x => x === st.shop_env || (st.shop === 'on' && !rd[x === 'live' ? 'live' : 'sandbox'] ? noKeys(x, `The open shop can’t switch to ${moneyName(x)} yet`) : x === 'live'
       ? await sure('Take real money?', (st.shop === 'on' ? 'The shop is open to everyone, so real payments start at once.' : 'Real payments start as soon as the shop is on. While it is on for you only, your own purchases cost real money.') + warn(true), 'Take real money')
-      : st.shop !== 'on' || await sure('Back to test money?', 'The shop stays open, but nobody can buy with real money.', 'Use test money')) });
+      : st.shop !== 'on' || await sure('Back to play money?', 'The shop stays open, but nobody can buy with real money.', 'Use play money')) });
     const cents = (el, empty) => ({ get: () => String(toCents(el.value) || ''), check: () => !el.value.trim() || toCents(el.value) > 0 || 'Please type a price, e.g. 1,50.', say: x => x ? `Saved: ${eur(+x)}` : `Saved: ${empty}` });
     autoSave(def, st, 'shop_track_price', { ...cents(def, 'no default price'), after: redraw('shop_track_price') });
     autoSave(fanP, st, 'fan_price', cents(fanP, 'the pass is not on sale'));
@@ -3913,28 +3920,81 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       const open = sh.orders.filter(o => o.status === 'new' && o.paypal_id && ['live', 'sandbox'].includes(o.env) && Date.now() / 1000 - o.created > 600).slice(0, 5);
       (async () => { let done = 0; for (const o of open) { try { if ((await api('admin/order/' + o.id, { action: 'check', capture: true })).settle?.ok) done++; } catch {} }
         if (done) { toast(`${done} payment${done === 1 ? '' : 's'} approved at PayPal ${done === 1 ? 'was' : 'were'} never finished. Finished now, download sent.`); again(); } })(); }
-    const payNow = st.shop_env === 'live' ? 'real money' : 'test money';
-    add(tab === 'shop' ? [section('Shop', { form: true, about: 'Changes save by themselves: menus at once, text and prices when you leave the field. Opening the shop asks first.' },
-      h('label.f', h('span', 'Shop'), mode),
-      h('div.two', h('label.f', h('span', 'Price of a single track (MP3), €'), def), h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax)),
-      h('label.f', h('span', 'Price buttons in the lists on your home page'), homeBuy),
-      h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
-      h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
-      st.shop !== 'off' && !rd[st.shop_env === 'live' ? 'live' : 'sandbox'] && h('p.msg.err', { 'data-shop': 'nokeys' }, `Nobody can pay yet: PayPal is not connected for ${payNow}.`),
-      admSee(`Payments run with ${payNow}. PayPal, and what is still missing for it, is in `, 'payments')),
-      section('Prices', { about: `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}. A mix or live set is not for sale until you tick it or give it a price. To take a track out of sale, open its release here and untick it.` },
-      h('div.shop-bar', find, show),
-      listEl)]
-      : tab === 'payments' ? section('Payments', { form: true, about: 'PayPal takes the money for the shop and the superfan pass. Start with test money. The menu saves at once; taking real money asks first.' },
-      h('label.f', h('span', 'Payments'), env),
-      checkList(keyRow('sandbox', SB_KEYS), keyRow('live', LIVE_KEYS),
-        checkRow(rd.mail, 'Receipts are emailed to buyers (through Resend)', 'No receipt emails yet', mailHow()),
-        checkRow(rd.legal, 'The legal page is filled in', 'The legal page is empty', ['Fill it in under ', h('a', { href: '/admin/legal' }, 'Your page → Legal page'), '.'])),
-      !rd.sandbox && (rd.keys?.sandbox || 'missing') !== 'unreachable' && subSection('Connect test money', keySteps('sandbox', SB_KEYS)),
-      !rd.live && (rd.keys?.live || 'missing') !== 'unreachable' && (rd.sandbox
-        ? subSection('Connect real money', h('p.msg', 'When test purchases work. The same way as test money, with Live instead of Sandbox and two other names.'), keySteps('live', LIVE_KEYS))
-        : subSection('Real money, later', h('p.msg', ['When test purchases work: the same steps with Live instead of Sandbox, saved as ', h('code', LIVE_KEYS[0]), ' and ', h('code', LIVE_KEYS[1]), '.']))),
-      admSee('Whether the shop is open, and the prices, are in ', 'shop'))
+    const payNow = st.shop_env === 'live' ? 'real money' : 'PayPal’s play money';
+    /* Sell your music: one page, a path of four steps that the site ticks off itself. The step that is next is open; the
+       others are one line each under it. Payments was a page of its own and is the PayPal step. */
+    const share = c => Math.round((c - kept(c)) / c * 100);
+    /* what is left of the default price, said where it is typed; a warning when the fee takes a quarter or more */
+    const keepDef = h('div', { 'data-keep': 'default' }), keepDefSay = () => { const c = toCents(def.value);
+      keepDef.replaceChildren(...(!c ? [] : [h('p.msg.sell-keep', 'Of ', eurNb(c), ' you keep about ', h('b', eurNb(kept(c))), `. ${PP_FEE_SAYS}, which is ${share(c)} % of this price.`),
+        share(c) >= 25 && h('div.sell-heavy', h('b', 'PayPal’s fee is heavy on a price this small.'),
+          h('span', `Its fixed part of ${eurNb(PP_FEE.fix)} comes off every sale, whatever the price. At ${eurNb(150)} a track you would keep ${eurNb(kept(150))}. PayPal also has a lower rate for small payments, which you can apply for at PayPal.`))])); };
+    def.addEventListener('input', keepDefSay); keepDefSay();
+    const sellPage = () => {
+      const moneyIn = st.shop_env === 'live' ? 'live' : 'sandbox', paid = rd[moneyIn], sells = p => state(p).whole || state(p).single.length;
+      const firstSale = rels.find(sells), tried = sh.orders.some(o => o.env === 'test');
+      const done = [!!firstSale, tried, paid, st.shop === 'on' && paid], next = done.indexOf(false), at = Math.min(3, Math.max(0, S.sellAt ?? (next < 0 ? 0 : next)));
+      const STEPS = [['Prices', 'moon1'], ['Try it', 'moon2'], ['PayPal', 'moon3'], ['Open', 'moon4']];
+      const stateOf = i => done[i] ? 'done' : i === next ? 'now' : 'later';
+      const path = h('div.sell-path', { role: 'list', 'aria-label': 'The steps to an open shop' }, STEPS.map(([t, m], i) =>
+        h(`button.sell-stop.${stateOf(i)}${i === at ? '.sel' : ''}`, { type: 'button', role: 'listitem', 'aria-current': i === at ? 'step' : null, 'data-step': String(i), onclick: () => stepTo(i) },
+          admIc(stateOf(i) === 'later' ? 'moon0' : m), h('b', t), h('small', stateOf(i) === 'done' ? [I('check'), 'Done'] : stateOf(i) === 'now' ? 'Next' : 'Later'))));
+      const stepLink = (i, text) => h('button.lnk', { type: 'button', onclick: () => stepTo(i) }, text);
+      const steps = [
+        () => section('Prices', { about: `Set what one track costs. Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? '' : ' — none set, so it is not sold singly'}. A mix or live set is not for sale until you tick it or give it a price.` },
+          h('div.measure-m', h('label.f.sell-def', h('span', 'One track (MP3), €'), def), keepDef),
+          h('div.shop-bar', find, show), listEl),
+        () => section('Try it', { form: true, about: 'Make a test order before you touch PayPal. No money moves. You see exactly what a buyer gets.' },
+          h('ul.sell-dots', h('li', 'The download page opens, as a buyer sees it after paying.'),
+            h('li', rd.mail ? 'The receipt arrives at your own address.' : 'No receipt is sent: email is not set up yet.'), h('li', 'The order is marked as a test and stays out of your sales figures.')),
+          !rd.mail && h('p.msg.err', 'Without email, a real buyer’s download link exists only on the page they land on after paying. ', h('a', { href: '/admin/email' }, 'Set up email'), '.'),
+          tried && checkList(checkRow(true, ['A test order was made. It is under ', h('a', { href: '/admin/sales' }, 'Sales'), ', with “Sandbox and test orders” chosen.'])),
+          h('div.sell-foot', firstSale ? h(`button.btn${tried ? '' : '.solid'}`, { type: 'button', 'data-sell': 'test', onclick: () => test(firstSale, state(firstSale).whole ? null : state(firstSale).single[0]) }, tried ? 'Make another test order' : 'Make a test order')
+            : h('p.msg', 'Nothing is for sale yet, so there is nothing to order. ', stepLink(0, 'Set a price first'), '.'),
+            firstSale && h('span.msg', `It orders “${firstSale.title}” and opens its download page.`))),
+        () => section('Connect PayPal', { form: true, about: 'A buyer pays into your own PayPal business account. Mycel takes nothing and never holds the money. PayPal keeps a fee on every sale; what that means for your prices is further down.' },
+          checkList(keyRow('live', LIVE_KEYS)),
+          rd.live && st.shop_env !== 'live' && h('div.sell-foot', h('button.btn' + (paid ? '' : '.solid'), { type: 'button', 'data-sell': 'live', onclick: () => { env.value = 'live'; env.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Use real money'),
+            h('span.msg', 'PayPal accepts your keys, but the shop still uses PayPal’s play money.')),
+          !rd.live && (rd.keys?.live || 'missing') !== 'unreachable' && subSection('Connect your PayPal account', keySteps('live', LIVE_KEYS)),
+          base > 0 && subSection('What PayPal keeps', h('p.msg', `${PP_FEE_SAYS}. On your prices:`),
+            h('table.sell-fee', h('tr', h('th', 'A buyer pays'), h('th', 'PayPal keeps'), h('th', 'You keep')),
+              [['One track', base], ...rels.filter(p => state(p).whole).sort((x, y) => x.price - y.price).slice(0, 2).map(p => [p.title, p.price])].map(([t, c]) =>
+                h('tr', h('td', `${t} · ${eurNb(c)}`), h('td', eurNb(c - kept(c))), h('td.k', eurNb(kept(c))))))),
+          h('details.sell-more', { open: st.shop_env !== 'live' && rd.sandbox ? '' : null }, h('summary', 'Practise with PayPal’s play money first'),
+            h('p.msg', 'PayPal has a sandbox: pretend buyers with pretend money. It needs a second pair of keys and the same steps again. The test order already shows you the buyer’s side, and “Only me” tries a real payment safely, so most people can skip this.'),
+            checkList(keyRow('sandbox', SB_KEYS)),
+            h('label.f', h('span', 'Money in use'), env),
+            !rd.sandbox && (rd.keys?.sandbox || 'missing') !== 'unreachable' && subSection('Connect play money', keySteps('sandbox', SB_KEYS)))),
+        () => { const card = (k, moon, t, d, who, money) => h(`button.sell-card${st.shop === k ? '.on' : ''}${k !== 'off' && (!paid || (k === 'on' && !rd.legal)) ? '.wait' : ''}`, { type: 'button', 'aria-pressed': String(st.shop === k), 'data-shop-set': k,
+            onclick: () => { if (st.shop === k) return; mode.value = k; mode.dispatchEvent(new Event('change', { bubbles: true })); } },
+            h('span.sell-art', admIc(moon)), h('b', t), h('span.sell-ld', d), h('span.sell-facts', [['Buy buttons', who], ['Money', money]].map(([l, v]) => h('span.sell-fact', h('span.t-cap', l), h('i'), h('span', v)))));
+          const real = st.shop_env === 'live';
+          return section('Open', { about: 'Who sees the buy buttons. One choice; opening for everyone asks first.' },
+            h('div.sell-cards', card('off', 'moon0', 'Closed', 'Nobody sees a price or a buy button.', 'Nobody', 'None'),
+              card('admin', 'moonme', 'Only me', real ? 'Buy something yourself, with real money, to see it all work.' : 'Buy something yourself with PayPal’s play money.', 'You, signed in', real ? 'Real, yours' : 'Play money'),
+              card('on', 'moon4', 'Open', 'Everyone can buy what is for sale.', 'Everyone', real ? 'Real' : 'Play money')),
+            h('div.measure-m',
+              st.shop !== 'off' && !paid && h('p.msg.err', { 'data-shop': 'nokeys' }, `Nobody can pay yet: PayPal is not connected for ${payNow}.`),
+              h('p.t-cap.sell-needs', 'Open for everyone needs'),
+              checkBox([checkRow(paid, 'PayPal is connected', 'PayPal is not connected', stepLink(2, 'Connect PayPal')),
+                checkRow(rd.legal, 'The legal page is filled in', 'The legal page is empty', ['Fill it in under ', h('a', { href: '/admin/legal' }, 'Your page → Legal page'), '.']),
+                checkRow(rd.mail, 'Receipts are emailed to buyers (through Resend)', 'No receipt emails yet: buyers get their download link only on the page they land on', mailHow())]),
+              st.shop === 'admin' && real && h('p.msg', 'Mark your own purchase as “Test purchase” under Sales: it then stays out of your figures. You can refund it to yourself in PayPal.'),
+              h('label.f', h('span', 'Price buttons in the lists on your home page'), homeBuy))); },
+      ];
+      const sum = [base ? `One track ${eurNb(base)}, you keep about ${eurNb(kept(base))}` : 'No price for a single track yet', tried ? 'A test order was made' : 'See what a buyer gets, without PayPal',
+        rd.live ? 'PayPal accepts your keys' : 'Your own PayPal account, two keys', { off: 'Closed', admin: 'Only me', on: 'Open for everyone' }[st.shop] || 'Closed'];
+      return [h('p.msg.sell-lead', 'Four steps from a price to an open shop. The site ticks them off itself.'), path, steps[at](),
+        done[at] && next >= 0 && h('div.sell-foot.sell-next', h('button.btn.solid', { type: 'button', 'data-sell': 'next', onclick: () => stepTo(next) }, `Next: ${STEPS[next][0]}`)),
+        h('div.sell-fold', STEPS.map(([t], i) => i !== at && h('button', { type: 'button', 'data-fold': String(i), onclick: () => stepTo(i) }, h('span.sell-tick', done[i] ? I('check') : admIc('moon0')), h('b', t), h('span', sum[i])))),
+        section('Receipt and tips', { form: true, about: 'Changes save by themselves when you leave the field.' },
+          h('label.f', h('span', 'Tax line on the receipt and at checkout'), tax),
+          h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
+          h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is open.'))];
+    };
+    if (tab === 'shop') sellHost.append(...sellPage().filter(Boolean));
+    add(tab === 'shop' ? sellHost
       : tab === 'pass' ? [section('Superfan pass', { fan: true, form: true, about: 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal.' },
       h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
       fanKeep,
