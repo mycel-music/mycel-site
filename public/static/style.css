@@ -807,15 +807,17 @@ div.fs-steps { padding: var(--sp-4); }
 .list small { display: block; color: var(--mut); font: var(--fs-cap) var(--mono); overflow-wrap: anywhere; }
 .list .dd { width: auto; min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); }
 .list img { border-radius: var(--r-xs); }
-/* below a date field (dateField in app.js): which day is meant, or that it can't be read */
-.date-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); color: var(--acc); font-size: var(--fs-small); }
+/* below a date field (dateField in app.js): which day is meant, or that it can't be read. The same look asks a question
+   about another field: .f-ask (placeFlds(): what an old mix's label is) */
+.date-note, .f-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); color: var(--acc); font-size: var(--fs-small); }
 .sec .date-note { margin-top: var(--sp-2); }   /* here the field has no label with its own space */
 .date-note[hidden] { display: none; }
 /* Admin → Merch: the item's picture, as it will look (square), with the site's button and a line on what is chosen */
 .merch-pic { display: flex; gap: var(--sp-4); align-items: center; }
 .merch-prev { flex: none; width: 64px; height: 64px; border-radius: var(--r-xs); background: var(--sunk); }
 .merch-pic small { display: block; margin-top: var(--sp-2); font-size: var(--fs-small); overflow-wrap: anywhere; }
-.date-note b { font-weight: var(--fw-semi); color: var(--fg); white-space: nowrap; }
+.date-note b, .f-ask b { font-weight: var(--fw-semi); color: var(--fg); white-space: nowrap; }
+.f-ask b { white-space: normal; overflow-wrap: anywhere; }   /* a name of any length; the buttons wrap below it */
 /* the storage meter (r2Meter in app.js): Admin → Settings and the upload popup */
 .r2-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
 .r2-t { font: var(--fs-meta) var(--mono); color: var(--mut); font-variant-numeric: tabular-nums; }

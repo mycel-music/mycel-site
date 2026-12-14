@@ -23,6 +23,7 @@
  */
 import TEMPLATE from '../templates/index.html';
 import { lookOf, lookCss, themeColors, sectionsOf, checkSetting } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
+import { PLACE_FIELDS, countryCode, placeOf } from '../public/static/places.js';   // where a mix was recorded: one file for the Worker and the page
 import SEED from '../seed.json';
 import UPDATES from '../updates.json';
 import { EmailMessage } from 'cloudflare:email';
@@ -65,7 +66,7 @@ const creditOn = env => env.FOOTER_CREDIT === 'editable';
 const withCredit = (env, settings) => { if (creditOn(env)) settings.credit_editable = true; else for (const k of CREDIT_KEYS) delete settings[k]; return settings; };
 const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals', 'first_steps', 'adm_menu'];   // saved with the others, sent to the owner's browser only
 const COOKIE = 'site_s';   // the session cookie
-const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit'];
+const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit', ...PLACE_FIELDS];
 const T_FIELDS = ['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'notes', 'lyrics', 'links', 'stage'];
 
 const SCHEMA = [
@@ -336,6 +337,17 @@ const MIGRATIONS = [
   async env => {
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS sound(track_id TEXT NOT NULL, model TEXT NOT NULL, vec BLOB NOT NULL, windows INT, silent INT, made REAL, PRIMARY KEY(track_id, model))').run();
   },
+  /* 11: where a mix was recorded (static/places.js): the party or night, the venue, its city and country, apart from
+     `label`, which is a record label again. Before, Add music called `label` "Recorded at, or label" for a mix, so a
+     mix that has one may hold a venue or a party there: place_ask marks those, and the mix's editor asks once which it
+     is. Nothing is moved here; the site cannot know. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(playlists)').all()).results.map(r => r.name);
+    const add = [...PLACE_FIELDS.map(n => [n, 'TEXT']), ['place_ask', 'INT']].filter(([n]) => !have.includes(n));
+    if (add.length) await env.DB.batch(add.map(([n, t]) => env.DB.prepare(`ALTER TABLE playlists ADD COLUMN ${n} ${t}`)));
+    await env.DB.prepare(`UPDATE playlists SET place_ask=1 WHERE kind='mix' AND TRIM(COALESCE(label, '')) != ''
+      AND TRIM(COALESCE(event, '')) = '' AND TRIM(COALESCE(venue, '')) = ''`).run();
+  },
 ];
 let ready = null;
 function init(env) {
@@ -386,9 +398,13 @@ async function uniqueSlug(c, base, skipId) {
    page lists it under Mixes), or a playlist. A mix is its file's album, as a release is. */
 const PL_KINDS = ['release', 'mix', 'playlist'], isRel = r => r.kind === 'release' || r.kind === 'mix';
 const PL_COLS = ['id', 'slug', 'title', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'cover', 'visibility', 'download', 'soon', 'credit'];
+/* the place of a mix (event, venue, venue_city, venue_country): always sent, empty for any other kind (a mix that became
+   a release keeps them in the database, unshown). label_unsure: a mix from before these fields whose `label` may be a
+   venue or a party; nobody has said yet (migration 11) */
+const placeBrief = p => ({ ...Object.fromEntries(PLACE_FIELDS.map(k => [k, p.kind === 'mix' ? p[k] || '' : ''])), ...(p.kind === 'mix' && p.place_ask ? { label_unsure: true } : {}) });
 const PL_AGG = `SELECT p.*, COUNT(t.id) AS n, SUM(CASE WHEN t.mp3_size > 0 THEN 1 ELSE 0 END) AS np, COALESCE(SUM(t.duration), 0) AS d FROM playlists p
   LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id LEFT JOIN tracks t ON t.id = pt.track_id`;
-const plBrief = p => ({ ...Object.fromEntries(PL_COLS.map(k => [k, p[k]])), links: JSON.parse(p.links || '[]'), count: p.n || 0, playable: p.np || 0, duration: p.d || 0 });
+const plBrief = p => ({ ...Object.fromEntries(PL_COLS.map(k => [k, p[k]])), ...placeBrief(p), links: JSON.parse(p.links || '[]'), count: p.n || 0, playable: p.np || 0, duration: p.d || 0 });
 /* A teaser: an unreleased release shown publicly without its music. Visitors without a share link get only this —
    no tracks (so no audio ids), no internal notes; the blurb stands in for the notes. */
 const lockedOf = p => ({ ...teaserOf(p), locked: 1 });
@@ -2306,10 +2322,15 @@ async function admPlaylist(c, pid) {
   const b = await c.body();
   const p = await c.first('SELECT * FROM playlists WHERE id=?', pid);
   if (!p) throw new Err(404, 'not found');
-  const upd = {};
+  const upd = {}, mix = (PL_KINDS.includes(b.kind) ? b.kind : p.kind) === 'mix';
   for (const k of P_FIELDS) {
     if (!(k in b)) continue;
     let v = b[k];
+    if (PLACE_FIELDS.includes(k)) {   // only a mix has a place
+      if (!mix) continue;
+      v = k === 'venue_country' ? countryCode(v) : String(v ?? '').trim();
+      if (v === null) throw new Err(400, 'Choose the country from the list.');
+    }
     if (k === 'links') v = cleanLinks(v);
     else if (k === 'slug') v = await uniqueSlug(c, String(v), pid);
     else if ((k === 'visibility' && !['private', 'unlisted', 'teaser', 'fan', 'public'].includes(v)) || (k === 'download' && !['off', 'promo', 'free'].includes(v)) ||
@@ -2317,6 +2338,8 @@ async function admPlaylist(c, pid) {
     upd[k] = String(v).slice(0, 20000);
   }
   if ('title' in upd && !('slug' in upd) && /^new-(release|playlist)(-\d+)?$/.test(p.slug)) upd.slug = await uniqueSlug(c, upd.title, pid);
+  /* the old mix's question (migration 11) is answered by place_ask: 0, or by writing its label, party or venue yourself */
+  if (p.place_ask && (b.place_ask === 0 || ['label', 'event', 'venue'].some(k => k in upd))) upd.place_ask = 0;
   if (Object.keys(upd).length) {
     upd.updated = now();
     await c.run(`UPDATE playlists SET ${Object.keys(upd).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(upd), pid);
@@ -3039,13 +3062,19 @@ function band(s, base) {
 /* a written tracklist (mixes and sets): one line per track, leading numbers dropped */
 const tlLines = t => String(t || '').split('\n').map(l => l.replace(/^\s*\d+[.)]?\s+/, '').trim()).filter(Boolean);
 const tlHtml = t => tlLines(t).length ? `<ol>${tlLines(t).map(l => `<li>${esc(l)}</li>`).join('')}</ol>` : '';
+/* a mix's place (static/places.js) is a Place where it was made; its label is a record label, unless it is a mix from
+   before the place had fields of its own and nobody has said yet what the text is (place_ask) */
+const ldLabel = p => p.label && !(p.kind === 'mix' && p.place_ask) ? { '@type': 'Organization', name: p.label } : undefined;
+const ldPlace = p => p.kind !== 'mix' || !(p.venue || p.venue_city || p.venue_country) ? undefined : { '@type': 'Place', name: p.venue || undefined,
+  address: p.venue_city || p.venue_country ? { '@type': 'PostalAddress', addressLocality: p.venue_city || undefined, addressCountry: p.venue_country || undefined } : undefined };
+const factsHtml = p => [placeOf(p), p.label].filter(Boolean).map(x => ' · ' + esc(x)).join('');
 async function crawlerView(c, s, base, p) {
   const fmtDate = d => d ? d.split('-').reverse().join('.') : '';
   if (p && p.visibility === 'teaser') {   // coming soon: metadata and blurb, never the tracklist
     const ld = { '@context': 'https://schema.org', '@type': 'MusicAlbum', name: p.title, url: `${base}/p/${encodeURIComponent(p.slug)}`,
       byArtist: { '@type': 'MusicGroup', name: p.artist || s.artist, '@id': base + '/#band' }, image: p.cover ? `${base}/media/c/${p.cover}.jpg` : undefined,
-      recordLabel: p.label ? { '@type': 'Organization', name: p.label } : undefined };
-    const html = `<div class="ssr wrap"><h1>${esc(p.title)}</h1><p>${esc(p.artist || s.artist)}${p.label ? ' · ' + esc(p.label) : ''}${p.soon ? ' · ' + esc(p.soon) : ''}</p>` +
+      recordLabel: ldLabel(p), locationCreated: ldPlace(p) };
+    const html = `<div class="ssr wrap"><h1>${esc(p.title)}</h1><p>${esc(p.artist || s.artist)}${factsHtml(p)}${p.soon ? ' · ' + esc(p.soon) : ''}</p>` +
       (p.blurb ? `<p>${esc(p.blurb)}</p>` : '') + tlHtml(p.tracklist) + `<p><a href="/">${esc(s.artist)}</a></p></div>`;
     return { ld: ldScript(ld), html };
   }
@@ -3055,16 +3084,16 @@ async function crawlerView(c, s, base, p) {
     const ld = { '@context': 'https://schema.org', '@type': 'MusicAlbum', name: p.title, url: `${base}/p/${encodeURIComponent(p.slug)}`,
       byArtist: !p.artist || p.artist === s.artist ? { '@type': 'MusicGroup', name: s.artist, '@id': base + '/#band' } : { '@type': 'MusicGroup', name: p.artist }, datePublished: p.date || undefined,
       image: p.cover ? `${base}/media/c/${p.cover}.jpg` : undefined, numTracks: tracks.length || undefined,
-      recordLabel: p.label ? { '@type': 'Organization', name: p.label } : undefined,
+      recordLabel: ldLabel(p), locationCreated: ldPlace(p),
       track: tracks.map((t, i) => ({ '@type': 'MusicRecording', position: i + 1, name: t.title, duration: t.duration ? iso(t.duration) : undefined })) };
-    const html = `<div class="ssr wrap"><h1>${esc(p.title)}</h1><p>${esc(p.artist || s.artist)}${p.label ? ' · ' + esc(p.label) : ''}${p.catno ? ' · ' + esc(p.catno) : ''}${p.date ? ' · ' + fmtDate(p.date) : ''}</p>` +
+    const html = `<div class="ssr wrap"><h1>${esc(p.title)}</h1><p>${esc(p.artist || s.artist)}${factsHtml(p)}${p.catno ? ' · ' + esc(p.catno) : ''}${p.date ? ' · ' + fmtDate(p.date) : ''}</p>` +
       (p.notes ? `<p>${esc(p.notes)}</p>` : '') + tlHtml(p.tracklist) + (tracks.length ? `<ol>${tracks.map(t => `<li>${esc(t.title)}</li>`).join('')}</ol>` : '') +
       `<p><a href="/">${esc(s.artist)}</a></p></div>`;
     return { ld: ldScript(ld), html };
   }
   const today = new Date().toISOString().slice(0, 10);
   const [rels, shows] = await c.batch([
-    c.st("SELECT slug, title, artist, label, date, soon, visibility FROM playlists WHERE visibility IN ('public', 'teaser') ORDER BY COALESCE(NULLIF(date,''),'0') DESC"),
+    c.st("SELECT slug, title, artist, label, date, soon, visibility, kind, event, venue, venue_city, venue_country FROM playlists WHERE visibility IN ('public', 'teaser') ORDER BY COALESCE(NULLIF(date,''),'0') DESC"),
     c.st('SELECT date, venue, city, url, note FROM shows WHERE date >= ? ORDER BY date LIMIT 10', today)]);
   const events = shows.map(g => ({ '@type': 'MusicEvent', name: `${s.artist} at ${g.venue}`, startDate: g.date,
     eventStatus: 'https://schema.org/EventScheduled', eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
@@ -3074,7 +3103,7 @@ async function crawlerView(c, s, base, p) {
     { '@type': 'WebSite', '@id': base + '/#site', name: s.artist, url: base + '/' }, ...events] };
   /* the same sections in the same order as the page people see (Admin → Look); a hidden one is left out here too */
   const parts = { live: (shows.length ? `<h2>Live</h2><ul>${shows.map(g => `<li>${fmtDate(g.date)} — ${esc(g.city)} — ${g.url ? `<a href="${esc(g.url)}">${esc(g.venue)}</a>` : esc(g.venue)}</li>`).join('')}</ul>` : ''),
-    music: (rels.length ? `<h2>Releases</h2><ul>${rels.map(r => `<li><a href="/p/${encodeURIComponent(r.slug)}">${esc(r.title)}</a>${r.label ? ' — ' + esc(r.label) : ''}${r.visibility === 'teaser' ? ' (' + esc(r.soon || 'coming soon') + ')' : r.date ? ' (' + r.date.slice(0, 4) + ')' : ''}</li>`).join('')}</ul>` : ''),
+    music: (rels.length ? `<h2>Releases</h2><ul>${rels.map(r => `<li><a href="/p/${encodeURIComponent(r.slug)}">${esc(r.title)}</a>${r.label || placeOf(r) ? ' — ' + esc([placeOf(r), r.label].filter(Boolean).join(' · ')) : ''}${r.visibility === 'teaser' ? ' (' + esc(r.soon || 'coming soon') + ')' : r.date ? ' (' + r.date.slice(0, 4) + ')' : ''}</li>`).join('')}</ul>` : ''),
     bio: (s.bio ? `<p>${esc(s.bio)}</p>` : '') + (s.contact ? `<h2>Booking</h2><p>${esc(s.contact_name || '')} <a href="mailto:${esc(s.contact)}">${esc(s.contact)}</a></p>` : '') };
   const html = `<div class="ssr wrap"><h1>${esc(s.artist)}</h1>${s.tagline ? `<p>${esc(s.tagline)}</p>` : ''}` + sectionsOf(s).map(k => parts[k] || '').join('') + '</div>';
   return { ld: ldScript(ld), html };
@@ -3098,7 +3127,7 @@ async function shell(c) {
     if (p && p.visibility !== 'private' && (p.visibility !== 'teaser' || teaser)) {
       title = `${p.title} — ${p.artist || s.artist}`;
       desc = p.visibility === 'fan' ? clip(p.blurb, 160) || `For superfans of ${s.artist}.` : teaser ? clip([p.soon, p.blurb].filter(Boolean).join(' — '), 160) || `New music from ${s.artist}, coming soon.`
-        : clip(p.notes, 160) || [p.kind === 'album' ? 'Album' : '', p.label, p.catno, p.date].filter(Boolean).join(' · ') || desc;
+        : clip(p.notes, 160) || [p.kind === 'album' ? 'Album' : '', placeOf(p), p.label, p.catno, p.date].filter(Boolean).join(' · ') || desc;
       type = 'music.album';
       if (p.cover) { img = `${base}/media/c/${p.cover}_s.jpg`; imgWH = [480, 480]; }   // the 480 px cover: WhatsApp drops images over ~600 KB
       extra = `<meta property="music:musician" content="${base}/">` + (/^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? `<meta property="music:release_date" content="${p.date}">` : '');

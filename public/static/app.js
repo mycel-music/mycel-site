@@ -523,7 +523,9 @@ function spy() {
 addEventListener('scroll', () => requestAnimationFrame(spy), { passive: true });
 addEventListener('scroll', () => { const w = document.querySelector('.back-w'); if (w) w.classList.toggle('float', w.getBoundingClientRect().bottom < 0); }, { passive: true });
 
-async function loadSite() { S.site = await api('site'); store.carry(S.site.settings.artist); shell(); }
+async function loadSite() { [S.site, S.places] = await Promise.all([api('site'), S.places || import('/static/places.js')]); store.carry(S.site.settings.artist); shell(); }
+/* where a mix was recorded, as one line: "Night · Club, City, Country" (static/places.js, which the Worker uses too) */
+const placeLine = p => S.places?.placeOf(p) || '';
 
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // route() puts you back where you were
 /* each step inside the site is counted, so the back button knows whether Back stays on this site */
@@ -838,7 +840,7 @@ function mixRow(p) {
   } },
     h('img.th', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
     h('span.tt', h('b', p.title, p.visibility !== 'public' && h('span.tag' + (fan ? '.hot' : ''), fan ? 'Superfan' : p.visibility === 'teaser' ? p.soon || 'coming soon' : p.visibility), p.artist && p.artist !== ART() && h('span.tag', p.artist)),
-      h('i', [p.duration && !p.locked ? fmtTime(p.duration) : '', p.label].filter(Boolean).join(' · '))),
+      h('i', [p.duration && !p.locked ? fmtTime(p.duration) : '', placeLine(p), p.label].filter(Boolean).join(' · '))),
     h('span.d', fmtDate(p.date)),
     h('span.ops', buyPill(p), h('a.ic', { href: url, title: 'Open this mix, with its tracklist' }, I('into'))));
   radio().then(l => { const t = l.find(x => x.slug === p.slug)?.tracks[0]; if (t) { row.dataset.tid = t.id; syncRows(); } }).catch(() => {});
@@ -858,7 +860,7 @@ function cardLink(p) {
   return h('a.card' + (soon ? '.soon' : ''), { href: '/p/' + p.slug },
     h('img.cv', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),
     h('h3', p.title, p.visibility !== 'public' && !soon && h('span.tag' + (fan ? '.hot' : ''), fan ? 'Superfan' : p.visibility)),
-    h('div.meta', soon ? [p.label, p.catno].filter(Boolean).join(' · ') : [p.label, p.catno, (p.date || '').slice(0, 4), !p.label && !p.catno && p.count ? p.count + ' tracks' : ''].filter(Boolean).join(' · '),
+    h('div.meta', soon ? [placeLine(p), p.label, p.catno].filter(Boolean).join(' · ') : [placeLine(p), p.label, p.catno, (p.date || '').slice(0, 4), !placeLine(p) && !p.label && !p.catno && p.count ? p.count + ' tracks' : ''].filter(Boolean).join(' · '),
       soon && h('span.tag.soon-t', p.soon || 'coming soon')));
 }
 const showRow = (s, past) => h('div.show' + (past ? '.past' : ''), h('span.dt', fmtDate(s.date)),
@@ -980,7 +982,7 @@ async function viewHome() {
     /* Picked for you: what it is and Play sit next to the cover; a short look at the tracks below (one track too, so you
        see what you would play); a long release shows its first few. */
     const url = '/p/' + p.slug, first = p.tracks.find(t => t.status === 'ready'), FEAT_N = 6;
-    const facts = [p.artist || st.artist, p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
+    const facts = [p.artist || st.artist, placeLine(p), p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
     /* A compilation or split lists every track in its written tracklist, but only the artist's are on the site: show the
        whole tracklist in order, the tracks that are here playable in their place, the rest greyed out. */
     const written = !chaptersOf(p) && String(p.tracklist || '').split('\n').map(l => l.replace(/^\s*\d+[.)]?\s+/, '').trim()).filter(Boolean);
@@ -1202,7 +1204,7 @@ function viewWhy() {
 
 /* ------------------------------------------------------------ playlist page */
 
-const metaLine = p => [p.kind === 'release' ? 'Release' : p.kind === 'mix' ? 'Mix' : 'Playlist', p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
+const metaLine = p => [p.kind === 'release' ? 'Release' : p.kind === 'mix' ? 'Mix' : 'Playlist', placeLine(p), p.label, p.catno, fmtDate(p.date)].filter(Boolean).join(' · ');
 /* The private link for a release: the one in the address if that release's page is open, else the one remembered. The
    player also asks for releases that are not on the page; they must not take over the link in the address. */
 const onPage = slug => { try { return decodeURIComponent(location.pathname).replace(/\/$/, '') === '/p/' + slug; } catch { return false; } };
@@ -1468,6 +1470,22 @@ function fld(label, obj, key, save, o = {}) {
   return Object.assign(h('label.f', h('span', label), el), { note });   // note: for a date, put below the row it is in
 }
 
+/* the country of a mix's place: the site's own list (select()), names from the browser, found by name or code */
+const countryOpts = () => [['', 'None'], ...S.places.COUNTRIES.map(c => ({ value: c, label: S.places.countryName(c), sub: c })).sort((a, b) => a.label.localeCompare(b.label))];
+/* A mix's place in its editor: the party or night, where it was recorded, its city and country. A mix from before these
+   fields (label_unsure) asks once what the text in its Label is: one click puts it into its own field, or leaves it as
+   the label. Nothing is moved without that click. save: the editor's; the Label field saves through the one returned. */
+function placeFlds(p, save) {
+  const ask = p.label_unsure && p.label ? h('div.f-ask', { role: 'group', 'aria-label': 'What the label is' },
+    h('span', 'Mixes used to keep where they were recorded in Label. Is ', h('b', `“${p.label}”`), ' the venue, the party or a record label?'),
+    ...[['venue', 'It’s the venue', 'Moved to Recorded at'], ['event', 'It’s the party', 'Moved to Party or night'], ['', 'It’s a label', 'Kept as the label']].map(([k, t, done]) =>
+      h('button.btn.sm', { type: 'button', onclick: async () => {
+        try { await save(k ? { [k]: p.label, label: '', place_ask: 0 } : { place_ask: 0 }); toast(done); await loadSite(); route(); } catch (e) { toast(e.message); } } }, t))) : null;
+  const saveAsk = async (body, key) => { const r = await save(body, key); if (['label', 'event', 'venue'].includes(key)) ask?.remove(); return r; };   // writing one yourself answers it too
+  return { ask, save: saveAsk, rows: [h('div.two', fld('Party or night', p, 'event', saveAsk), fld('Recorded at', p, 'venue', saveAsk, { ph: 'Club or place' })),
+    h('div.two', fld('City', p, 'venue_city', save), fld('Country', p, 'venue_country', save, { opts: countryOpts() }))] };
+}
+
 async function fetchPl(slug) { return api('p/' + encodeURIComponent(slug) + '?' + qsOf(slug)); }
 
 async function viewPlaylist(slug) {
@@ -1562,7 +1580,7 @@ async function viewPlaylist(slug) {
     /* The editor follows the release page: cover and facts on the left, then who can see it in the same box as
        “Who sees this”; texts, the share links and the rarer fields on the right, under the tracks. What is only
        needed sometimes is folded: the teaser (open while it is a teaser), the tracklist (open once it has one), more. */
-    const word = KIND_WORD(p);
+    const word = KIND_WORD(p), place = p.kind === 'mix' && placeFlds(p, save);
     const date = fld('Release date — sorts the list', p, 'date', save, { date: true, ph: DATE_PH });
     /* from the check before you offer (here, or from Shop): to the field that needs filling in */
     var edJump = it => {
@@ -1585,7 +1603,7 @@ async function viewPlaylist(slug) {
       h('div.more.ed-facts',
         fld('Title', p, 'title', save),
         h('div.two', fld('Type', p, 'kind', save, { opts: [['release', 'Release'], ['mix', 'Mix or live set'], ['playlist', 'Playlist']] }), fld('Artist', p, 'artist', save)),
-        h('div.two', fld('Label', p, 'label', save), fld('Cat. no.', p, 'catno', save)), date, date.note),
+        place && place.rows, h('div.two', fld('Label', p, 'label', place ? place.save : save), fld('Cat. no.', p, 'catno', save)), place && place.ask, date, date.note),
       h('div.access.ex-panel.ed-access', h('span.access-h', I('lock'), 'Who sees this'), vis,
         fld('Downloads', p, 'download', save, { opts: [['off', 'Off'], ['promo', 'Promo pool (feedback gate)'], ['free', 'Free for everyone']],
           check: v => v === 'off' || (p.download || 'off') !== 'off' || offerCheck(offerIssues(p, p.tracks), p.title, edJump) })),
@@ -2361,7 +2379,7 @@ function openSearch() {
   const draw = async () => {
     const raw = inp.value.trim(), q = plain(raw).split(/\s+/).filter(Boolean), my = ++n;
     if (!q.length) return out.replaceChildren(h('p.mut', 'Type to search.'));
-    const rel = s.playlists.filter(p => hit(q, p.title, p.artist, p.kind, (p.date || '').slice(0, 4))).slice(0, 8)
+    const rel = s.playlists.filter(p => hit(q, p.title, p.artist, p.kind, placeLine(p), (p.date || '').slice(0, 4))).slice(0, 8)
       .map(p => row(coverOf(p, true), p.title, [p.artist, p.kind, (p.date || '').slice(0, 4)].filter(Boolean).join(' · '), () => goTo('/p/' + p.slug)));
     const media = (s.media || []).filter(m => hit(q, m.title, m.by, m.provider)).slice(0, 8)
       .map(m => row(m.thumb, m.title, [m.by, m.kind === 'press' ? 'press' : PROVIDER[m.provider]].filter(Boolean).join(' · '),
@@ -4698,7 +4716,7 @@ const upSaves = (U, fn) => U.saves = U.saves.then(fn).catch(e => toast(`Not save
 const upPl = U => U.plP ||= (async () => {
   U.pl = await api('admin/playlist', { title: U.title.trim() || (U.kind === 'loose' ? 'New tracks' : 'New release'), kind: upPlKind(U.kind) });
   const more = {};
-  for (const k of ['artist', 'date', 'label', 'catno', 'notes', 'tracklist']) if (U[k] && U[k] !== U.pl[k]) more[k] = U[k];
+  for (const k of ['artist', 'date', 'label', 'catno', 'notes', 'tracklist', ...S.places.PLACE_FIELDS]) if (U[k] && U[k] !== U.pl[k]) more[k] = U[k];
   if (Object.keys(more).length) Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, more));
   return U.pl;
 })().catch(e => { U.plP = null; throw e; });
@@ -4980,7 +4998,7 @@ function upPaneFiles(U) {
 function upPaneDetails(U) {
   const mix = U.kind === 'mix', loose = U.kind === 'loose', el = U.el, saved = {};
   const fld = (label, key, o = {}) => {
-    const inp = h(o.area ? 'textarea' : 'input', { placeholder: o.ph || '' }); if (o.area) inp.rows = o.rows || 3; else inp.type = 'text';
+    const inp = o.opts ? select(o.opts) : h(o.area ? 'textarea' : 'input', { placeholder: o.ph || '' }); if (o.area) inp.rows = o.rows || 3; else if (!o.opts) inp.type = 'text';
     inp.value = U[key]; let t = 0;
     const save = () => {
       clearTimeout(t);
@@ -5020,8 +5038,12 @@ function upPaneDetails(U) {
   if (el.trks) sortable(el.trks, keys => { U.files = keys.map(k => U.files.find(f => f.key === k)).filter(Boolean); U.sorted = true; upOrder(U); upDraw(); }, '.up-trk');
   return h('div.up-pane', h('h3.up-h', 'Details'),
     h('p.up-sub', 'Filled in from your files. Change anything now; the upload carries on behind this.'),
-    h('div.two', fld(loose ? 'Playlist name' : 'Title', 'title'), fld('Artist', 'artist')),
-    !loose && h('div.three', date, fld(mix ? 'Recorded at, or label' : 'Label', 'label'), fld('Catalogue number', 'catno', { ph: 'optional' })), date && date.note,
+    /* a mix has nine fields in one grid: three rows of three on a computer, pairs on a phone (title and artist, the party
+       and the place, city and country, date and label, then the catalogue number), so its place costs one row */
+    mix ? [h('div.three', fld('Title', 'title'), fld('Artist', 'artist'), fld('Party or night', 'event'), fld('Recorded at', 'venue', { ph: 'Club or place' }),
+      fld('City', 'venue_city'), fld('Country', 'venue_country', { opts: countryOpts() }), date, fld('Label', 'label', { ph: 'optional' }), fld('Catalogue number', 'catno', { ph: 'optional' })), date.note]
+    : [h('div.two', fld(loose ? 'Playlist name' : 'Title', 'title'), fld('Artist', 'artist')),
+      !loose && h('div.three', date, fld('Label', 'label'), fld('Catalogue number', 'catno', { ph: 'optional' })), date && date.note],
     !loose && h('div.up-coverrow', h('img.up-cv', { src: U.cover || art(U.title || 'cover'), alt: 'Cover', width: 72, height: 72 }),
       h('div', el.cvBtn = h('button.btn.sm', { type: 'button', disabled: !U.pl || U.cvBusy, onclick: () => upCoverPick(U) }, 'Change cover'),
         el.cvMsg = h('small.msg', U.cvText || (U.cover ? 'Found in your files.' : U.pl ? 'No picture found in your files.' : 'Add your files first.')))),
@@ -5296,7 +5318,7 @@ function upOpen(files, into) {
   if (UP && into && UP.pl?.id !== into.id) { if (UP.min) upRestore(); return toast('Another upload is still open. Finish or close it first, then add music here.'); }
   if (UP) { if (UP.min) upRestore(); if (files?.length) upAdd(files); return; }
   const U = UP = { kind: 'release', chosen: false, guessed: false, files: [], step: files?.length ? 2 : 1, finished: false, min: false, adding: 0, n: 0, gen: 0, keep: S.site.settings.keep_originals === 'on',
-    vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', pl: null, cover: null, dateBad: null, el: {}, myc: null, q: null, test: null, used: null, sizes: null, costOk: (x => x === true ? 0 : typeof x === 'number' ? x : null)(store.get('r2-ok', null)), costTenths: 0, costNew: false, costLater: false, asking: false, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0, shown: 0, speed: 0, raf: 0 };
+    vis: 'private', dl: false, title: '', artist: ART(), date: '', label: '', catno: '', notes: '', tracklist: '', event: '', venue: '', venue_city: '', venue_country: '', pl: null, cover: null, dateBad: null, el: {}, myc: null, q: null, test: null, used: null, sizes: null, costOk: (x => x === true ? 0 : typeof x === 'number' ? x : null)(store.get('r2-ok', null)), costTenths: 0, costNew: false, costLater: false, asking: false, saves: Promise.resolve(), marks: [[Date.now(), 0]], p: 0, shown: 0, speed: 0, raf: 0 };
   /* the self-test, before anyone picks a file: this browser must make exactly the right bytes. Both FLAC and
      MP3 must pass (ok), or it can't upload. (A site's own build of LAME counts if it works: ok says so, own doesn't decide.) */
   U.ready = upLoad().then(async E => { U.E = E; U.test = await E.selfTest();
