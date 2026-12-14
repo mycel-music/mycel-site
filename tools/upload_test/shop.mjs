@@ -27,5 +27,17 @@ const mix = o => rel({ kind: 'mix', ...o });
 { const t = tr({}); check(forSale(t, rel({ kind: 'playlist' })) && !forSale(t, mix({})), 'the same track: on sale in a playlist, not in a mix'); }
 { const t = tr({}); check(offerOf(mix({ visibility: 'fan', price: 900 }), [t], S) === null, 'superfan: never sold'); }
 
+/* what an order delivers (orderTracks): the tracks it bought, whatever was unticked or moved since */
+{ const src2 = rules + cut('const plTracks', 'const ppKeys') + cut('const orderItems', 'async function apiOrder') + '; return { orderTracks };';
+  const run = async (o, p, onRelease, others = []) => { const c = { first: async () => p, all: async (q, ...ids) => q.includes('playlist_tracks') ? onRelease : others.filter(t => ids.includes(t.id)) };
+    return (await new Function('SITE', src2)(site).orderTracks(c, o)).tracks.map(t => t.id); };
+  const a = tr({ id: 'a' }), b = tr({ id: 'b' }), bOff = { ...b, sale: 0 }, r = rel({ price: 500 });
+  check((await run({ kind: 'release', items: '["a","b"]' }, r, [a, bOff])).join() === 'a,b', 'order: a track unticked after the sale is still delivered');
+  check((await run({ kind: 'release', items: '["a","b"]' }, r, [a], [b])).join() === 'a,b', 'order: a track taken off the release since is still delivered');
+  check((await run({ kind: 'release', items: '["a"]' }, r, [a, b])).join() === 'a', 'order: a track added to the release since is not part of it');
+  check((await run({ kind: 'release', items: '["a"]' }, mix({}), [a])).join() === 'a', 'order: a mix whose price was removed since is still delivered');
+  check((await run({ kind: 'release', items: null }, r, [a, bOff])).join() === 'a', 'order from before the list was kept: the old rule, what is for sale today');
+  check((await run({ kind: 'track', track_id: 'b', items: '["b"]' }, r, [a, bOff])).join() === 'b', 'order of one track: that track'); }
+
 console.log(`${n - bad} of ${n} pass`);
 process.exit(bad ? 1 : 0);

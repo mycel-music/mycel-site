@@ -13,7 +13,9 @@ const dir = mkdtempSync(join(tmpdir(), 'mycel-homebuy-')), shots = process.env.S
 if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
-const site = await startSite(dir);
+/* two made-up sandbox keys: buy buttons only show when the money in use has its keys. PayPal never accepts these, which
+   is what the admin's "can't open yet" needs; no live keys, so real money has none. */
+const site = await startSite(dir, { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret' } });
 const sql = q => { const r = spawnSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', site.state, '-c', 'wrangler.example.jsonc', '--command', q], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr || r.stdout); };
 try {
   const pl = (id, title, kind, price, date) => `('${id}','${id}','${title}','${kind}','public','off','[]',${price},'${date}',1,1)`;
@@ -30,6 +32,11 @@ try {
   await set({ shop_home_buy: 'on' });
   const by = Object.fromEntries((await pub()).map(p => [p.id, p.buy]));
   check(by.whole?.whole === 600 && by.single?.from === 250 && !by.none && !by.mixoff && by.mixon?.whole === 700, 'on: a release sold whole, the cheapest track of one sold singly, nothing for one not for sale, a mix only with its own price', JSON.stringify(by));
+  { const seen = async () => { const d = await (await fetch(site.front + '/api/site')).json(), r = await (await fetch(site.front + '/api/p/whole')).json(); return [d.playlists.some(p => 'buy' in p), !!r.shop, d.settings.shop]; };
+    await set({ shop_env: 'live' });
+    check((await seen()).join() === 'false,false,off', 'open, but the money in use has no keys: no prices, no buy buttons, and visitors are told the shop is off', (await seen()).join());
+    await set({ shop_env: 'sandbox' });
+    check((await seen()).join() === 'true,true,on', 'with its keys, they are back', (await seen()).join()); }
   await set({ shop: 'off' });
   check((await pub()).every(p => !('buy' in p)), 'on, but the shop is closed: no prices');
   await set({ shop: 'on' });
@@ -54,7 +61,18 @@ try {
       await page.keyboard.press('Escape');
       /* Admin → Shop, the line over the price list: it must say that a release sold whole sells its tracks too (a pilot read the old line as "no single tracks are sold") */
       await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+      await set({ shop: 'admin' });
       await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.shop-list .rel');
+      { /* PayPal does not accept the made-up keys (or cannot be reached): the shop says so and will not open for everyone */
+        const sel = page.locator('label.f', { has: page.locator('span', { hasText: /^Shop$/ }) }).locator('.dd');   // the site's own menu, a button with a list
+        check(await page.locator('[data-shop="nokeys"]').isVisible(), `${engine} ${sz}: while PayPal is not connected, the Shop page says that nobody can pay yet`);
+        await sel.evaluate(b => b.click()); await page.locator('[role=option]', { hasText: 'for everyone' }).evaluate(b => b.click()); await page.waitForSelector('#modal h2');
+        const dlg = await page.locator('#modal').innerText();
+        check(/can’t open for everyone yet/.test(dlg) && /Set-up → Payments/.test(dlg), `${engine} ${sz}: opening for everyone is refused, with the way to Payments`, dlg.slice(0, 160));
+        await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+        const now = (await (await fetch(site.front + '/api/site')).json()).settings.shop;
+        check(now !== 'on' && /^Only me/.test(await sel.innerText()), `${engine} ${sz}: and the shop stays as it was`, now + ' ' + await sel.innerText()); }
+      await set({ shop: 'on' });
       const line = await page.evaluate(() => [...document.querySelectorAll('p.msg')].map(x => x.innerText).find(x => /not for sale|sold whole/.test(x) && !/Prices are for MP3/.test(x)) || '');
       check(line === '2 releases sold whole, each track by track too · 1 sold track by track only · 2 not for sale, one of them a mix or live set', `${engine} ${sz}: the line over the price list says what is sold whole, what track by track, and that a mix is among those not for sale`, line);
       if (shots) await page.locator('.shop-list').evaluate(e => e.parentElement.scrollIntoView()), await page.screenshot({ path: join(shots, `${engine}-${sz}-prices.png`) });

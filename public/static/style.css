@@ -810,6 +810,7 @@ div.fs-steps { padding: var(--sp-4); }
 /* below a date field (dateField in app.js): which day is meant, or that it can't be read. The same look asks a question
    about another field: .f-ask (placeFlds(): what an old mix's label is) */
 .date-note, .f-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); color: var(--acc); font-size: var(--fs-small); }
+.f-ask { color: var(--mut); }   /* a question, not a fault: the quiet colour */
 .sec .date-note { margin-top: var(--sp-2); }   /* here the field has no label with its own space */
 .date-note[hidden] { display: none; }
 /* Admin → Merch: the item's picture, as it will look (square), with the site's button and a line on what is chosen */

@@ -3730,9 +3730,13 @@ async function viewAdmin(tab, quiet) {
     const tipN = inp('empty = never ask'); tipN.inputMode = 'numeric'; tipN.value = st.tip_after || '';
     /* selling to everyone and real money never start by one tap in a menu: both ask first */
     const warn = live => !live || (rd.live && rd.legal) ? '' : ' The live PayPal keys or the Impressum are missing, so buyers would hit an error.';
-    autoSave(mode, st, 'shop', { after: redraw('shop'), check: async x => x !== 'on' || x === st.shop || await sure('Open the shop for everyone?',
-      (st.shop_env === 'live' ? 'Visitors can buy with real money.' : 'It is in test mode: visitors see the buy buttons, but no real money is taken.') + warn(st.shop_env === 'live'), 'Open the shop') });
-    autoSave(env, st, 'shop_env', { after: redraw('shop_env'), check: async x => x === st.shop_env || (x === 'live'
+    /* the shop never opens for everyone while nobody could pay: PayPal must accept the keys of the money in use */
+    const moneyName = m => m === 'live' ? 'real money' : 'test money';
+    const noKeys = async (m, title) => { if (await ask({ title, lead: `PayPal is not connected for ${moneyName(m)} yet${(rd.keys || {})[m] && rd.keys[m] !== 'missing' ? ' (' + (rd.keys[m] === 'unreachable' ? 'it could not be reached just now' : 'it does not accept the keys') + ')' : ''}, so nobody could pay and no buy buttons would show. The steps are in Set-up → Payments.`,
+      buttons: [{ label: 'Open Payments', value: true, solid: true }], cancel: 'Not now' })) go('/admin/payments'); return false; };
+    autoSave(mode, st, 'shop', { after: redraw('shop'), check: async x => x !== 'on' || x === st.shop || (!rd[st.shop_env === 'live' ? 'live' : 'sandbox'] ? noKeys(st.shop_env === 'live' ? 'live' : 'sandbox', 'The shop can’t open for everyone yet') : await sure('Open the shop for everyone?',
+      (st.shop_env === 'live' ? 'Visitors can buy with real money.' : 'It is in test mode: visitors see the buy buttons, but no real money is taken.') + warn(st.shop_env === 'live'), 'Open the shop')) });
+    autoSave(env, st, 'shop_env', { after: redraw('shop_env'), check: async x => x === st.shop_env || (st.shop === 'on' && !rd[x === 'live' ? 'live' : 'sandbox'] ? noKeys(x, `The open shop can’t switch to ${moneyName(x)} yet`) : x === 'live'
       ? await sure('Take real money?', (st.shop === 'on' ? 'The shop is open to everyone, so real payments start at once.' : 'Real payments start as soon as the shop is on. While it is on for you only, your own purchases cost real money.') + warn(true), 'Take real money')
       : st.shop !== 'on' || await sure('Back to test money?', 'The shop stays open, but nobody can buy with real money.', 'Use test money')) });
     const cents = (el, empty) => ({ get: () => String(toCents(el.value) || ''), check: () => !el.value.trim() || toCents(el.value) > 0 || 'Please type a price, e.g. 1,50.', say: x => x ? `Saved: ${eur(+x)}` : `Saved: ${empty}` });
@@ -3877,6 +3881,9 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
           h('a.btn.sm', { href: '/order/' + o.token }, 'Open'),
           o.status === 'paid' && h('button.btn.sm', { title: 'Send the receipt and link again', onclick: act(o, 'resend') }, 'Resend'),
           o.status === 'paid' && !['tip', 'pass'].includes(o.kind) && h('button.btn.sm', { title: '30 more days and fresh download counts, then mail the link', onclick: act(o, 'renew') }, 'Renew'),
+          o.status === 'new' && o.paypal_id && ['live', 'sandbox'].includes(o.env) && h('button.btn.sm', { title: 'Ask PayPal whether the buyer approved this payment, and finish it if so', onclick: async e => { const b = e.currentTarget; b.disabled = true;
+            try { const r = await api('admin/order/' + o.id, { action: 'check', capture: true }); toast(r.settle?.ok ? 'The buyer had approved: the payment is finished and the download sent' : r.paypal === 'APPROVED' ? 'Approved at PayPal, but it could not be finished: ' + (r.settle?.why || 'no reason given') : 'Not approved at PayPal, so nothing was paid'); if (r.settle?.ok) again(); }
+            catch (x) { toast(x.message); } b.disabled = false; } }, 'Check with PayPal'),
           o.status === 'pending' && h('button.btn.sm', { onclick: act(o, 'paid', 'Mark as paid and send the download?') }, 'Mark paid'),
           o.env === 'live' && o.status === 'paid' && h('button.btn.sm', { title: o.own ? 'Count it as a real sale again' : 'Your own purchase to try the shop: real money, but left out of the sales figures and the dashboard. It stays in this list.',
             onclick: async () => { try { await api('admin/order/' + o.id, { action: 'own', own: !o.own }); o.own = o.own ? 0 : 1; toast(o.own ? 'Marked as your test purchase' : 'Counted as a real sale again'); drawSales(); } catch (e) { toast(e.message); } } }, o.own ? 'Real sale' : 'Test purchase'),
@@ -3885,6 +3892,12 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
           : h('p.msg', flt === 'paid' ? 'No paid orders here yet.' : 'Nothing in this view.'));
     };
     drawSales();
+    /* a buyer who approved at PayPal and never came back: nothing was taken and nobody knew. When Sales opens, the site
+       asks PayPal about checkouts left open for ten minutes or more and finishes the approved ones (at most five a visit). */
+    if (tab === 'sales' && !S.salesAsked) { S.salesAsked = true;
+      const open = sh.orders.filter(o => o.status === 'new' && o.paypal_id && ['live', 'sandbox'].includes(o.env) && Date.now() / 1000 - o.created > 600).slice(0, 5);
+      (async () => { let done = 0; for (const o of open) { try { if ((await api('admin/order/' + o.id, { action: 'check', capture: true })).settle?.ok) done++; } catch {} }
+        if (done) { toast(`${done} payment${done === 1 ? '' : 's'} approved at PayPal ${done === 1 ? 'was' : 'were'} never finished. Finished now, download sent.`); again(); } })(); }
     const payNow = st.shop_env === 'live' ? 'real money' : 'test money';
     add(tab === 'shop' ? [section('Shop', { form: true, about: 'Changes save by themselves: menus at once, text and prices when you leave the field. Opening the shop asks first.' },
       h('label.f', h('span', 'Shop'), mode),
@@ -3892,6 +3905,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       h('label.f', h('span', 'Price buttons in the lists on your home page'), homeBuy),
       h('div.two', h('label.f', h('span', 'Ask for a tip after this many plays'), tipN), h('label.f', h('span', 'The ask'), h('button.btn', { type: 'button', onclick: showTip }, 'Preview it'))),
       h('p.msg', 'The tip ask is a small card in the corner, shown once and then not again for 30 days. It only appears while the shop is on.'),
+      st.shop !== 'off' && !rd[st.shop_env === 'live' ? 'live' : 'sandbox'] && h('p.msg.err', { 'data-shop': 'nokeys' }, `Nobody can pay yet: PayPal is not connected for ${payNow}.`),
       admSee(`Payments run with ${payNow}. PayPal, and what is still missing for it, is in `, 'payments')),
       section('Prices', { about: `Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? ' (' + eur(base) + ')' : ' — none set, so it is not sold singly'}. A mix or live set is not for sale until you tick it or give it a price. To take a track out of sale, open its release here and untick it.` },
       h('div.shop-bar', find, show),

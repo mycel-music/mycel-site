@@ -348,6 +348,13 @@ const MIGRATIONS = [
     await env.DB.prepare(`UPDATE playlists SET place_ask=1 WHERE kind='mix' AND TRIM(COALESCE(label, '')) != ''
       AND TRIM(COALESCE(event, '')) = '' AND TRIM(COALESCE(venue, '')) = ''`).run();
   },
+  /* 12: an order remembers the tracks it bought (items: a JSON list of track ids). Before, a whole-release order
+     delivered whatever was ticked for sale on the day of the download, so unticking a track took it from people who
+     had paid. Orders from before have none and keep the old rule. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
+    if (!have.includes('items')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN items TEXT').run();
+  },
 ];
 let ready = null;
 function init(env) {
@@ -625,6 +632,7 @@ async function apiSite(c) {
     c.st("SELECT * FROM media ORDER BY COALESCE(NULLIF(date,''),'0') DESC, id DESC")]);
   const s = await c.settings();
   const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.filter(k => admin || !OWNER_SETTINGS.includes(k)).map(k => [k, s[k]])));
+  if (!admin && settings.shop === 'on' && !await shopReady(c)) settings.shop = 'off';   // open, but the money in use has no keys: a visitor is offered nothing that would fail (tip ask, pass, buy texts)
   settings.socials = JSON.parse(settings.socials || '[]');
   const mb = await c.member(), fan = await c.fan(), team = mb && mb.role !== FAN_ROLE;
   if (!admin && s.mod_superfan === 'off') for (let i = pls.length - 1; i >= 0; i--) if (pls[i].visibility === 'fan') pls.splice(i, 1);
@@ -640,7 +648,7 @@ async function apiSite(c) {
   /* price buttons in the home page's lists, only when the artist switched them on (Admin → Shop): what each public
      release or mix costs whole, or what its cheapest track costs */
   const buy = new Map();
-  if (s.shop_home_buy === 'on' && await shopOpen(c)) {
+  if (s.shop_home_buy === 'on' && await shopReady(c)) {
     const ts = await c.all('SELECT pt.playlist_id, t.id, t.title, t.artist, t.sale, t.price, t.mp3_size, t.lossless, t.flac_size FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id ORDER BY pt.pos');
     for (const p of pls) { if (p.visibility !== 'public') continue;
       const o = offerOf(p, ts.filter(t => t.playlist_id === p.id), s);
@@ -712,7 +720,7 @@ async function apiPlaylist(c, slug) {
   d.tracks = tracks.map(t => ({ ...trackJson(t, admin), appears: appears.filter(a => a.track_id === t.id).map(({ slug, title }) => ({ slug, title })) }));
   d.can_download = !!await dlVia(c, p);
   d.viewer = admin ? 'admin' : p._member ? 'member' : p._share ? 'link' : p._fan ? 'fan' : 'visitor';   // who is looking, for the "only for you" marks
-  if ((p.visibility === 'public' || admin || p._fan) && await shopOpen(c)) d.shop = offerOf(p, tracks, await c.settings());
+  if ((p.visibility === 'public' || admin || p._fan) && await shopReady(c)) d.shop = offerOf(p, tracks, await c.settings());
   const s = await c.settings();
   d.donation = s.donation_url ? { url: s.donation_url, note: s.donation_note } : null;
   if (admin || (p._share && (p._share.stems || p._share.role === 'mastering')) || (p._member && p._member.rights.stems)) d.stems = p.stems || '';
@@ -1594,6 +1602,10 @@ const FMT_NAME = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3' };
 const euro = cents => (cents / 100).toFixed(2).replace('.', ',') + ' €';
 const orderNo = o => `${new Date(o.created * 1000).getUTCFullYear()}-${String(o.id).padStart(4, '0')}`;
 async function shopOpen(c) { const s = await c.settings(); return s.shop === 'on' || (s.shop === 'admin' && await c.admin()); }
+/* may a buy button show? The shop is open for this visitor AND the money in use has its two keys. Without them every
+   purchase would end in "Payments are not set up yet", so nothing is offered. Whether PayPal accepts the keys is asked
+   in the admin (ppCheck), not on every page a visitor opens. */
+async function shopReady(c) { const s = await c.settings(); return await shopOpen(c) && ppKeys(c.env, s.shop_env === 'live' ? 'live' : 'sandbox').every(Boolean); }
 function offerOf(p, tracks, s) {
   if (p.visibility === 'fan') return null;   // superfan playlists are unreleased music: streaming only, never sold (26 Nov)
   const base = +s.shop_track_price || 0, items = {};
@@ -1637,7 +1649,7 @@ async function paypal(c, mode, path, body, reqId) {
   const tr = await fetch(base + '/v1/oauth2/token', { method: 'POST', body: 'grant_type=client_credentials',
     headers: { authorization: 'Basic ' + btoa(id + ':' + secret), 'content-type': 'application/x-www-form-urlencoded' } });
   const tok = (await tr.json().catch(() => ({}))).access_token;
-  if (!tok) { console.error('paypal token', tr.status); throw new Err(502, tr.status === 401 && await c.admin() ? 'PayPal rejects the shop’s keys — see Admin → Shop.' : 'PayPal did not answer — please try again.'); }
+  if (!tok) { console.error('paypal token', tr.status); throw new Err(502, tr.status === 401 && await c.admin() ? 'PayPal rejects the shop’s keys — see Admin → Set-up → Payments.' : 'PayPal did not answer — please try again.'); }
   const r = await fetch(base + path, { method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,
     headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json', 'paypal-request-id': reqId } });
   const d = await r.json().catch(() => ({}));
@@ -1649,17 +1661,18 @@ async function paypal(c, mode, path, body, reqId) {
 async function shopItem(c, b) {
   const p = await c.first('SELECT * FROM playlists WHERE slug=?', String(b.slug || ''));
   if (!p || (p.visibility !== 'public' && !await c.admin() && !(p.visibility === 'fan' && await c.fan()))) throw new Err(404, 'Nothing here.');
-  const offer = offerOf(p, await plTracks(c, p.id), await c.settings());
+  const all = await plTracks(c, p.id), offer = offerOf(p, all, await c.settings());
   const tier = b.tier === 'lossless' ? 'lossless' : 'mp3';
   const o = b.track ? offer?.tracks[b.track] : offer?.whole;
   if (!o || !o[tier]) throw new Err(400, 'This is not for sale.');
   const t = b.track ? await c.first('SELECT title, artist FROM tracks WHERE id=?', b.track) : null;
   const artist = (t && t.artist) || p.artist || (await c.settings()).artist;
   return { p, kind: b.track ? 'track' : 'release', track: b.track || null, tier, cents: o[tier],
+    items: b.track ? [b.track] : all.filter(x => forSale(x, p)).map(x => x.id),   // what this order buys, kept with it (orderTracks)
     title: b.track ? `${artist} – ${t.title}` : `${artist} – ${p.title}` };
 }
-const newOrder = (c, it, mode, status) => c.first(`INSERT INTO orders(token, status, env, kind, playlist_id, track_id, title, tier, cents, currency, dl, waiver, created)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`, rid(18), status, mode, it.kind, it.p.id, it.track, it.title, it.tier, it.cents, 'EUR', '{}', now(), now());
+const newOrder = (c, it, mode, status) => c.first(`INSERT INTO orders(token, status, env, kind, playlist_id, track_id, title, tier, cents, currency, dl, waiver, created, items)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`, rid(18), status, mode, it.kind, it.p.id, it.track, it.title, it.tier, it.cents, 'EUR', '{}', now(), now(), it.items ? JSON.stringify(it.items) : null);
 
 /* "pay more if you like": the buyer may name a price, never below ours */
 function namedPrice(v, min) {
@@ -1876,10 +1889,20 @@ async function orderOf(c, token, paidOnly = true) {
   if (paidOnly && o.expires && o.expires < now()) throw new Err(410, 'This download link has expired. Write to us and we send a new one.');
   return o;
 }
+/* the ids an order bought, or null for an order from before they were kept (migration 12) */
+const orderItems = o => { try { const v = JSON.parse(o.items || 'null'); return Array.isArray(v) && v.length ? v.map(String) : null; } catch { return null; } };
+/* what an order delivers: the tracks it bought, in the release's order, even when one was unticked or taken off the
+   release since (it stays the buyer's as long as the file exists). An order without a list keeps the old rule: for a
+   release, what is for sale on it today. */
 async function orderTracks(c, o) {
   const p = await c.first('SELECT * FROM playlists WHERE id=?', o.playlist_id);
-  const all = p ? await plTracks(c, p.id) : [];
-  const tracks = o.kind === 'track' ? (all.find(t => t.id === o.track_id) ? all.filter(t => t.id === o.track_id) : await c.all('SELECT * FROM tracks WHERE id=?', o.track_id))
+  const all = p ? await plTracks(c, p.id) : [], ids = orderItems(o);
+  let tracks;
+  if (ids) {
+    const gone = ids.filter(id => !all.some(t => t.id === id));
+    const rest = gone.length ? await c.all(`SELECT * FROM tracks WHERE id IN (${gone.map(() => '?').join(',')})`, ...gone) : [];
+    tracks = [...all.filter(t => ids.includes(t.id)), ...gone.map(id => rest.find(t => t.id === id)).filter(Boolean)];
+  } else tracks = o.kind === 'track' ? (all.find(t => t.id === o.track_id) ? all.filter(t => t.id === o.track_id) : await c.all('SELECT * FROM tracks WHERE id=?', o.track_id))
     : all.filter(t => forSale(t, p));
   return { p: p || { title: o.title, artist: '' }, tracks: tracks.filter(t => t.mp3_size > 0), pos: Object.fromEntries(all.map((t, i) => [t.id, i + 1])) };
 }
