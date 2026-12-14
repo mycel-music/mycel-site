@@ -2,6 +2,18 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-15.1",
+      "date": "2026-12-15",
+      "lines": [
+        "Money → Shop is now “Sell your music”: one page with four steps, Prices, Try it, PayPal and Open. The site ticks each step off by itself.",
+        "Payments is no longer a page of its own: connecting PayPal is the third step. The old address still opens it.",
+        "Try it: one button makes a test order without PayPal and shows you the download page a buyer gets.",
+        "Open: three choices, Closed, Only me and Open, with a list of what opening for everyone needs. “Only me” and “Open” wait until PayPal is connected, and “Open” also until your legal page is filled in. A shop that is open already stays open.",
+        "Prices: under the price of one track, what is left of it after PayPal’s fee, and a warning when the fee takes a quarter or more.",
+        "New choice in Prices: lossless can cost the same as MP3. It stays 1,00 € more until you change it."
+      ]
+    },
+    {
       "version": "2026-12-14.6",
       "date": "2026-12-14",
       "lines": [
