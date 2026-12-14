@@ -226,6 +226,10 @@ in every change.
   gain for the whole track, at most `MAX_GAIN`), so a quiet and a loud master of the same music get the same numbers. Phones and tablets skip it (memory is unmeasured there). After a change to any of it, run
   `PLAYWRIGHT=<folder of playwright-core> SOUND_MODEL=<folder with the model> node tools/upload_test/sound.mjs`, and the
   upload engine's tests above.
+- **A mix's tracklist** is edited as rows (`mixTracklist()` in `app.js`, `.mtl-` styles) but saved as the same lines of
+  text `chaptersOf()` reads, so nothing is converted and "Text" shows the same list. Pasting goes through `tlPaste()`.
+  Times come from the site's own player. Rows need the mix to be one file. After a change run
+  `tools/upload_test/tracklist.mjs`. Not covered: a real export file from DJ software (the table form is assumed).
 - **The story video** (`static/story.js`, `storyVideo()` in `app.js`, the `.story-` styles; a track's Details → Story
   video…): a part of a track as an upright video, made in the browser from the site's own MP3. The artist gets it for
   every track, a visitor only on a public release (`canStory()`), from the stream their player gets anyway. `story.js` knows

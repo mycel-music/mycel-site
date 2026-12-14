@@ -58,7 +58,8 @@
         "A new private link plays the music and does not allow downloads unless you tick “can download”. Links you already made stay as they are.",
         "Set-up → Address is now called Domain, and First steps says where to connect a domain you already have.",
         "Turning on automatic updates starts with what to press, in three steps.",
-        "A track’s details have a new button, “Story video…”: it makes an upright video of a part of the track for stories, Reels, Shorts and TikTok, with the cover, the title, the waveform filling as the music plays and your site’s address. Visitors get it too, on your public releases only; nothing private or for superfans. On a long mix a close-up of the waveform sets the start to the second, and it starts where you are listening. The video is made on the device and leaves through its share sheet. A first version, to try."
+        "A track’s details have a new button, “Story video…”: it makes an upright video of a part of the track for stories, Reels, Shorts and TikTok, with the cover, the title, the waveform filling as the music plays and your site’s address. Visitors get it too, on your public releases only; nothing private or for superfans. On a long mix a close-up of the waveform sets the start to the second, and it starts where you are listening. The video is made on the device and leaves through its share sheet. A first version, to try.",
+        "A mix’s tracklist is no longer one text field to type in a fixed form: its editor shows one row per track. Paste a whole list at once, also a table copied from DJ software, and set each track’s time by ear: play the mix and press “Starts here”, or “Set the times while listening” for one tap per track. “Text” still shows the same list as lines."
       ]
     },
     {

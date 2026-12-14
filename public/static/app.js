@@ -1612,10 +1612,7 @@ async function viewPlaylist(slug) {
           try { const r = await api('admin/playlist/' + p.id + '/duplicate', {}); await loadSite(); toast('Copy made — it is private'); go('/p/' + r.slug); } catch (e) { toast(e.message); } } }, `Duplicate ${word}`),
         h('button.btn.sm.danger', { onclick: () => delPlaylist(p) }, `Delete ${word}…`)));
     /* a mix or live set: its tracklist is the first thing under the file, open, not a folded row further down */
-    const mixTl = p.kind === 'mix' && h('div.panel.ed-box', { 'data-ed': 'mixtl' }, h('h4', 'Tracklist and chapters'),
-      fld('One track per line', p, 'tracklist', save, { area: true, rows: 6, ph: '00:00 Artist – Title\n06:40 Artist – Title [Label]' }),
-      h('p.msg', 'Start a line with its time, like 06:40, and it becomes a chapter your listeners can jump to.'),
-      p.tracks.length !== 1 && h('p.msg', p.tracks.length ? 'Chapters show when a mix is one file. This one has more, so the lines show as a plain tracklist.' : 'Chapters show once the mix’s file is here. Until then the lines show as a plain tracklist.'));
+    const mixTl = p.kind === 'mix' && mixTracklist(p, save);
     var extra = [mixTl, h('div.actions.mt-4', h('button.btn.solid', { type: 'button', onclick: () => upInto(p.slug) }, I('plus'), 'Add music'), h('button.btn', { onclick: addTracks }, I('plus'), 'Add from library…')),
       h('p.msg', `Add music uploads files from this device straight into this ${word}, after its tracks. Add from library takes tracks that are already on your site.`), syncHint(),
       h('div.panel.ed-box', h('h4', 'Notes and links'),
@@ -1777,6 +1774,121 @@ function tracklistEl(p) {
   const own = new RegExp(`^(?:${namesOf(S.site.settings).map(escRx).join('|') || '(?!)'})\\b`, 'i');
   return ls.length ? h('div.tl', h('h4', 'Tracklist'), h('ol', ls.map(l => h('li' + (own.test(l) ? '.own' : ''), l)))) : null;
 }
+/* A mix's tracklist in its editor (mixTracklist()): one row per track with the time it starts at, instead of a text
+   field typed in a fixed form. The list is still saved as the lines chaptersOf() reads ("06:40 Artist – Title"), so
+   nothing is converted and "Text" shows the very same list. A whole list is pasted in one go (tlPaste(): numbering goes,
+   times in front stay, a table copied from DJ software gives "Artist – Title" from its artist and title columns).
+   Times are set by ear: "Starts here" puts the player's time on a row, and "Set the times while listening" asks for one
+   tap per track as the mix plays. Rows need the mix to be one file; without that it is the text field. */
+const tlTime = s => { s = Math.max(0, Math.floor(s)); const m = Math.floor(s / 60), two = n => String(n).padStart(2, '0'); return (m >= 60 ? Math.floor(m / 60) + ':' + two(m % 60) : two(m)) + ':' + two(s % 60); };
+const tlRows = text => String(text || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = CH_RE.exec(l); return m ? { at: secOf(m[1]), text: m[2].trim() } : { at: null, text: l }; });
+const tlText = rows => rows.filter(r => r.text).map(r => (r.at != null ? tlTime(r.at) + ' ' : '') + r.text).join('\n');
+function tlPaste(text) {
+  const lines = String(text).split('\n').map(l => l.replace(/\r$/, '')).filter(l => l.trim());
+  if (lines.length && lines[0].includes('\t')) {
+    const head = lines[0].split('\t').map(c => c.trim().toLowerCase()), ti = head.findIndex(c => /title|name/.test(c)), ai = head.findIndex(c => /artist/.test(c));
+    if (ti >= 0) return lines.slice(1).map(l => { const c = l.split('\t'); return { at: null, text: [c[ai]?.trim(), c[ti]?.trim()].filter(Boolean).join(' – ') }; }).filter(r => r.text);
+  }
+  return lines.map(l => { const m = CH_RE.exec(l); return { at: m ? secOf(m[1]) : null, text: (m ? m[2] : l).replace(/^\s*\d+\s*[.)]\s+/, '').replace(/\s+-\s+/, ' – ').trim() }; }).filter(r => r.text);
+}
+function mixTracklist(p, save) {
+  const el = h('div.panel.ed-box.mtl', { 'data-ed': 'mixtl' }), t = p.tracks.length === 1 && p.tracks[0], dur = t ? Math.floor(t.duration || 0) : 0;
+  let mode = t ? 'rows' : 'text', rows = tlRows(p.tracklist), last = null, seen = false;
+  const mine = () => t && cur()?.id === t.id, now = () => mine() ? Math.floor(P.E.time) : null;
+  const put = async quiet => { const v = tlText(rows); try { await (S.pending = save({ tracklist: v })); p.tracklist = v; if (!quiet) toast('Saved'); } catch (e) { toast(e.message); } };
+  /* undo for a step that changed many rows: the page may have been drawn again since, then this panel is no longer on it */
+  const back = text => async () => { try { await save({ tracklist: text }); p.tracklist = text; } catch (e) { return toast(e.message); } if (el.isConnected) { rows = tlRows(text); last = null; draw(); } else route(); };
+  const late = i => { const r = rows[i]; if (r.at == null) return false; if (dur && r.at >= dur) return true; for (let k = i - 1; k >= 0; k--) if (rows[k].at != null) return rows[k].at > r.at; return false; };
+  const open = () => rows.findIndex(r => r.at == null && !r.skip && r.text);
+  const timed = () => rows.filter(r => r.at != null && r.text).length, all = () => rows.filter(r => r.text).length;
+
+  /* the mix itself, to set times by: the site's own player, so the bar at the bottom and this strip show the same */
+  const start = at => mine() ? (P.E.seek(at), P.E.paused && P.E.play()) : playAt(p, t, at);
+  const goB = h('button.mtl-go', { type: 'button', onclick: () => mine() ? (P.E.paused ? P.E.play() : P.E.pause()) : playAt(p, t, 0) }), clock = h('span.mtl-now.mono');
+  const sl = range({ min: 0, max: Math.max(1, dur), value: 0, label: 'Where in the mix', onchange: v => start(Math.min(v, Math.max(0, dur - 1))) });
+  const hop = d => h('button.btn.sm', { type: 'button', onclick: () => start(Math.max(0, Math.min(dur - 1, (now() || 0) + d))) }, d < 0 ? '−10 s' : '+10 s');
+  const strip = h('div.mtl-pl', goB, clock, sl, h('span.mtl-hop', hop(-10), hop(10)));
+  let held = false; sl.addEventListener('pointerdown', () => { held = true; }); for (const e of ['pointerup', 'pointercancel', 'change']) sl.addEventListener(e, () => { held = false; });
+  const paint = () => {
+    const at = now() || 0, want = mine() && !P.E.paused ? 'pause' : 'play';
+    if (goB.dataset.icon !== want) { goB.dataset.icon = want; goB.replaceChildren(I(want)); goB.setAttribute('aria-label', want === 'pause' ? 'Pause' : 'Play the mix'); }
+    clock.replaceChildren(fmtTime(at), h('small', ' / ' + fmtTime(dur)));
+    if (!held) { sl.value = at; sl.style.setProperty('--v', String(Math.round(at / Math.max(1, dur) * 100))); }
+    let c = -1; rows.forEach((r, i) => { if (r.at != null && r.at <= at) c = i; }); rows.forEach((r, i) => r.el?.classList.toggle('cur', mine() && i === c));
+  };
+  const EVS = ['timeupdate', 'play', 'pause', 'seeked', 'loadstart'];
+  const tick = () => { if (el.isConnected) seen = true; else if (seen) return EVS.forEach(e => A.removeEventListener(e, tick)); paint(); };
+  if (t) EVS.forEach(e => A.addEventListener(e, tick));
+
+  const say = h('p.msg.mtl-say');
+  const mark = () => { const bad = rows.some((r, i) => (r.el?.classList.toggle('late', late(i)), late(i)));
+    say.classList.toggle('err', bad);
+    say.textContent = bad ? 'A time in red is earlier than the track before it, or after the end of the mix.' : !all() ? 'No tracks yet. Paste a list, or add them one by one.' : `${timed()} of ${all()} have a time. A track with a time becomes a chapter your listeners can jump to.`; };
+  const rowEl = (r, i) => {
+    const show = () => r.at != null ? tlTime(r.at) : '';
+    const at = h('input.mtl-at', { type: 'text', value: show(), placeholder: '–:––', autocomplete: 'off', 'aria-label': `Start time of track ${i + 1}` });
+    at.onchange = () => { const v = at.value.trim().replace(/[.,]/g, ':');
+      if (!v) r.at = null; else if (/^(?:\d{1,2}:)?\d{1,3}:\d{2}$/.test(v)) r.at = secOf(v); else if (/^\d{1,3}$/.test(v)) r.at = +v * 60;   // a number alone is minutes
+      else { at.value = show(); return toast('Write a time like 06:40, or 1:06:40.'); }
+      at.value = show(); mark(); if (r.text) put(); };
+    const tx = h('input.mtl-tx', { type: 'text', value: r.text, placeholder: 'Artist – Title', 'aria-label': `Track ${i + 1}` });
+    tx.onchange = () => { r.text = tx.value.trim(); mark(); put(); };
+    const st = h('button.btn.sm.mtl-st', { type: 'button', title: 'This track starts where the mix is playing now', onclick: () => { const n = now();
+      if (n == null) return toast('Play the mix first: the row takes the time you are hearing.');
+      r.at = n; delete r.skip; at.value = show(); mark(); if (r.text) put(); } }, 'Starts here');
+    const x = h('button.ic.mtl-x', { type: 'button', 'aria-label': `Remove track ${i + 1}`, onclick: () => { const old = tlText(rows); rows.splice(rows.indexOf(r), 1); draw();
+      if (r.text) put(true).then(() => toast('Track removed', { label: 'Undo', run: back(old) })); } }, I('close'));
+    return r.el = h('div.mtl-row', h('span.mtl-n.mono', String(i + 1).padStart(2, '0')), at, tx, st, x);
+  };
+
+  function paste() {
+    const box = h('textarea', { rows: 8, placeholder: 'Artist – Title', 'aria-label': 'The list' }), found = h('p.msg', { role: 'status' });
+    const take = async keep => { const got = tlPaste(box.value), old = tlText(rows); if (!got.length) return;
+      rows = keep ? [...rows.filter(r => r.text), ...got] : got; last = null; await put(true); closeModal(); if (el.isConnected) draw();
+      toast(`${got.length} track${got.length === 1 ? '' : 's'} ${keep ? 'added' : 'in the list'}`, old ? { label: 'Undo', run: back(old) } : undefined); };
+    const add = all() ? h('button.btn', { type: 'button', onclick: () => take(true) }, 'Add to the end') : null, use = h('button.btn.solid', { type: 'button', onclick: () => take(false) }, all() ? 'Use this list instead' : 'Use this list');
+    const read = () => { const got = tlPaste(box.value), n = got.filter(r => r.at != null).length;
+      found.textContent = got.length ? `${got.length} track${got.length === 1 ? '' : 's'} found, ${n ? n + ' with a time' : 'none with a time yet'}. First: ${got[0].text}` : 'Nothing to read yet.';
+      use.disabled = !got.length; if (add) add.disabled = !got.length; };
+    box.oninput = read; read();
+    openModal(h('h2', 'Paste a list'), h('p.lead', 'One track per line is enough. A table copied from DJ software works too, if it has columns for the title and the artist. Times in front of a line are kept.'),
+      box, found, h('div.actions', h('button.btn', { type: 'button', onclick: closeModal }, 'Cancel'), add, use));
+    $('#modal .sheet').classList.add('sheet-dlg'); box.focus();
+  }
+
+  const seg = t && h('div.seg', { role: 'group', 'aria-label': 'How to edit the tracklist' }, [['rows', 'Rows'], ['text', 'Text']].map(([v, l]) =>
+    h('button', { type: 'button', 'data-mode': v, onclick: async () => { if (mode === 'text') { await Promise.resolve(S.pending).catch(() => {}); rows = tlRows(p.tracklist); } mode = v; draw(); } }, l)));
+  const head = title => h('div.mtl-head', h('h4', title));
+  function draw() {
+    for (const r of rows) delete r.el;
+    if (seg) for (const b of seg.children) b.classList.toggle('on', b.dataset.mode === (mode === 'text' ? 'text' : 'rows'));
+    if (mode === 'text') { const top = head('Tracklist and chapters'); if (seg) top.append(seg);
+      return el.replaceChildren(...[top, fld('One track per line', p, 'tracklist', save, { area: true, rows: 8, ph: '00:00 Artist – Title\n06:40 Artist – Title [Label]' }),
+        h('p.msg', 'Start a line with its time, like 06:40, and it becomes a chapter your listeners can jump to.'),
+        !t && h('p.msg', p.tracks.length ? 'Chapters show when a mix is one file. This one has more, so the lines show as a plain tracklist.' : 'Chapters show once the mix’s file is here. Until then the lines show as a plain tracklist.')].filter(Boolean)); }
+    if (mode === 'pass') {
+      const n = open(), r = rows[n], undo = h('button.btn', { type: 'button', disabled: !last, onclick: () => { const at = last.at; last.at = null; last = null; start(Math.max(0, at - 5)); draw(); put(true); } }, 'Undo the last one');
+      const top = head('Set the times while listening'); top.append(h('button.btn.sm', { type: 'button', onclick: () => { mode = 'rows'; draw(); } }, 'Back to the rows'));
+      el.replaceChildren(top, strip, ...(r ? [
+        h('div.mtl-next', h('span.t-cap', `Track ${n + 1} of ${rows.length} has no time yet`), h('b', r.text)),
+        h('button.btn.solid.mtl-big', { type: 'button', onclick: () => { const playing = mine(); r.at = playing ? now() : 0; last = r; if (!playing) playAt(p, t, 0); else if (P.E.paused) P.E.play(); draw(); put(true); } }, 'It starts now'),
+        h('div.mtl-btns', h('button.btn', { type: 'button', onclick: () => start(Math.max(0, (now() || 0) - 10)) }, 'Back 10 s'), h('button.btn', { type: 'button', onclick: () => { r.skip = true; draw(); } }, 'Leave this one without a time'), undo)]
+      : [h('div.mtl-next', h('span.t-cap', 'Finished'), h('b', timed() === all() ? `All ${all()} tracks have a time.` : `${timed()} of ${all()} tracks have a time. The others stay in the list without one.`)),
+        h('div.mtl-btns', h('button.btn.solid', { type: 'button', onclick: () => { mode = 'rows'; draw(); } }, 'Back to the rows'), undo,
+          h('button.btn', { type: 'button', disabled: !timed(), onclick: () => { const old = tlText(rows); for (const x of rows) { x.at = null; delete x.skip; } last = null; draw(); put(true).then(() => toast('All times taken off', { label: 'Undo', run: back(old) })); } }, 'Take all times off'))]),
+        h('ul.mtl-done', rows.filter(x => x.text).map(x => h('li' + (x.at != null ? '.has' : x === r ? '.is' : ''), h('span.mtl-tk', x.at != null && I('check')), h('span.mono', x.at != null ? tlTime(x.at) : x.skip ? 'no time' : '–:––'), h('span', x.text)))));
+      return paint();
+    }
+    const top = head('Tracklist and chapters'); top.append(h('button.btn.sm', { type: 'button', onclick: paste }, 'Paste a list…'), seg);
+    el.replaceChildren(top, strip, h('div.mtl-rows', rows.map(rowEl)), h('div.mtl-foot', say,
+      h('button.btn.sm', { type: 'button', onclick: () => { rows.push({ at: null, text: '' }); draw(); rows[rows.length - 1].el.querySelector('.mtl-tx').focus(); } }, I('plus'), 'Add a track'),
+      h('button.btn.sm.solid', { type: 'button', disabled: !all(), onclick: () => { for (const r of rows) delete r.skip; last = null; mode = 'pass'; draw(); } }, 'Set the times while listening')));
+    mark(); paint();
+  }
+  draw();
+  return el;
+}
+
 /* "Who can hear this?" on a release (Edit): the same store as Admin → Team, from the release's side. One group per
    role with its people under it, so nobody stands there twice: tick the whole role, or only one person in it. A role
    that gets everything unreleased is ticked and fixed. A public release needs none of this. */
