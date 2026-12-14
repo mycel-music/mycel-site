@@ -195,7 +195,8 @@ in every change.
 - **Where a mix was recorded** (`static/places.js`, one file for the worker and the page, like `look.js`): `event`, `venue`,
   `venue_city` and `venue_country` (an ISO 3166-1 code; names from `Intl.DisplayNames`) are used only while the kind is `mix`,
   and `label` is a record label for every kind (for a mix: a series or podcast it came out in). Add music never fills a mix's
-  label or catalogue number from its file's tags (`UP_MIX_EMPTY`). A mix from before these fields asks once in its editor what its label is
+  label or catalogue number from its file's tags (`UP_MIX_EMPTY`). Turned into a release, it gets them from the tags
+  where the fields are still empty (`U.tagged`, `upKind()`). A mix from before these fields asks once in its editor what its label is
   (`place_ask`, migration 11; `placeFlds()` in `app.js`): nothing is moved without that click, and the site never guesses.
   After a change there, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/venue.mjs`.
 - **Copying** goes through `copyText(text, what, button)`: the toast names what was copied and the button reads “Copied” for

@@ -129,6 +129,18 @@ try {
       await page.waitForFunction(() => UP.finished, null, { timeout: 120000 }); await page.evaluate(() => UP.saves);
       const turned = await site.api('GET', '/api/p/' + await page.evaluate(() => UP.pl.slug));
       check((await labCat()).join('|') === '|' && turned.kind === 'mix' && !turned.label && !turned.catno, `${at}: turned into a mix, what the tags put there goes again, on the site too`, JSON.stringify([await labCat(), turned.kind, turned.label, turned.catno]));
+      /* and back: a mix that becomes a release gets what its tags say, where the fields are still empty */
+      const toRelease = async () => { await press(page.locator('.up-step').first()); await press(pane('.up-opt').filter({ hasText: 'A release' }));
+        if ((await page.evaluate(() => UP.step)) !== 3) await press(page.getByRole('button', { name: 'Next: Details' }));
+        await page.waitForFunction(() => UP.finished, null, { timeout: 120000 }); await page.evaluate(() => UP.saves);
+        return site.api('GET', '/api/p/' + await page.evaluate(() => UP.pl.slug)); };
+      const back = await toRelease();
+      check((await labCat()).join('|') === 'Tagged Records|TAG001' && back.kind === 'release' && back.label === 'Tagged Records' && back.catno === 'TAG001', `${at}: turned back into a release, the tags’ label and catalogue number return, on the site too`, JSON.stringify([await labCat(), back.kind, back.label, back.catno]));
+      await page.evaluate(() => UP && upClose());
+      await startUp('A mix or live set', tagged('c'));
+      { const i = field(D, 'Label').locator('input'); await i.fill('Typed Series'); await i.blur(); }
+      const first = await toRelease();
+      check((await labCat()).join('|') === 'Typed Series|TAG001' && first.kind === 'release' && first.label === 'Typed Series' && first.catno === 'TAG001', `${at}: started as a mix, then a release: the empty catalogue number comes from the tags, the typed label stays`, JSON.stringify([await labCat(), first.kind, first.label, first.catno]));
       await page.evaluate(() => UP && upClose());
 
       /* Add music: a mix with its place */
