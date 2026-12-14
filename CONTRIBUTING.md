@@ -184,6 +184,8 @@ in every change.
   track) and the popup's "Listen and download". It never blocks: "Offer it anyway". Each line jumps to its field
   (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
   `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
+- **What the artist keeps** (`kept()` and `PP_FEE` in `app.js`): wherever an artist sets a price, the page says what is left
+  of it after PayPal's fee. A new price field gets that line too, and a new payment provider its own figures.
 - **What is for sale** (`autoSale()`, `forSale()`, `offerOf()` in the worker): after a change, run `node tools/upload_test/shop.mjs`.
   It also covers what an order delivers (`orderTracks()`: the track ids kept in the order's `items`). A buy button is
   offered through `shopReady()`, never `shopOpen()` alone: the shop is open for this visitor and the money in use has

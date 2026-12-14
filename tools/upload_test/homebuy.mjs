@@ -75,7 +75,10 @@ try {
       await set({ shop: 'on' });
       const line = await page.evaluate(() => [...document.querySelectorAll('p.msg')].map(x => x.innerText).find(x => /not for sale|sold whole/.test(x) && !/Prices are for MP3/.test(x)) || '');
       check(line === '2 releases sold whole, each track by track too · 1 sold track by track only · 2 not for sale, one of them a mix or live set', `${engine} ${sz}: the line over the price list says what is sold whole, what track by track, and that a mix is among those not for sale`, line);
-      if (shots) await page.locator('.shop-list').evaluate(e => e.parentElement.scrollIntoView()), await page.screenshot({ path: join(shots, `${engine}-${sz}-prices.png`) });
+      /* and under it what the lowest prices in use leave after PayPal's fee (2,99 % + 0,39 €): of a 0,99 € track 42 % goes, and no price field said so */
+      const keep = (await page.locator('[data-keep="prices"]').innerText().catch(() => '')).replace(/\u00a0/g, ' ');
+      check(/^After PayPal’s fee you keep about 1,07 € of 1,50 € · 2,04 € of 2,50 € · 5,43 € of 6,00 €\./.test(keep) && /2,99\s% \+ 0,39 €/.test(keep), `${engine} ${sz}: under it, what is left of the lowest prices after PayPal’s fee, and the fee itself`, keep);
+      if (shots) await page.locator('.shop-list').locator('xpath=..').screenshot({ path: join(shots, `${engine}-${sz}-prices.png`) });   // the Prices card itself: a picture of the window showed the card above it
       await page.goto(site.front + '/'); await page.waitForTimeout(800);
       const txt = await page.evaluate(() => document.body.innerText);
       check(!/\b(undefined|NaN|null|false)\b/.test(txt) && !errs.length, `${engine} ${sz}: no stray words, no errors`, errs.join());

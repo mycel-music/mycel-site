@@ -2648,7 +2648,7 @@ function showTip() {
   own.onkeydown = e => { if (e.key === 'Enter') ownGo.click(); };
   const el = h('div', { id: 'tip', role: 'status' }, h('button.x', { 'aria-label': 'Close', onclick: close }, '×'),
     h('b', 'Enjoying the music?'),
-    h('p', 'Nothing sits between you and the artist here — no streaming service takes a cut. If you want to support me directly, buy me a drink.'),
+    h('p', 'No streaming service takes a cut here. If you want to support me directly, buy me a drink: it comes to me through PayPal, minus its fee.'),
     h('div.tip-btns', [300, 500, 1000].map(c => h('button.btn.sm', { onclick: give(c) }, eur(c).replace(',00', ''))), h('button.btn.sm.quiet', { onclick: close }, 'Not now')),
     h('div.tip-own', own, ownGo),
     S.site.settings.shop_env !== 'live' && h('small', 'Test mode: no real money is taken.'), msg);
@@ -2657,6 +2657,14 @@ function showTip() {
 
 /* ---------------------------------------------------------------- shop: buy dialog and the buyer's download page */
 const eur = c => (c / 100).toFixed(2).replace('.', ',') + ' €';
+/* what the artist keeps of a payment: PayPal's standard fee for a seller in the EEA paid in euros, as its fee page had it
+   on 14 Dec 2026 (2,99 % + 0,39 €, rounded to the cent). Said as "about": a buyer outside the EEA costs more, and an
+   account on PayPal's rate for small payments less. The fixed part takes 42 % of a 0,99 € track, and no price field
+   said so. */
+const PP_FEE = { pct: 2.99, fix: 39 };
+const kept = c => Math.max(0, c - Math.round(c * PP_FEE.pct / 100 + PP_FEE.fix));
+const eurNb = c => eur(c).replace(' ', '\u00a0');   // an amount in running text never breaks before its €
+const PP_FEE_SAYS = `PayPal takes ${String(PP_FEE.pct).replace('.', ',')}\u00a0% + ${eurNb(PP_FEE.fix)} of every payment`;
 const toCents = v => { const n = Math.round(parseFloat(String(v).replace(',', '.')) * 100); return n > 0 ? n : ''; };
 /* "name your price": starts at our price, written with a comma like every other price; cents() is null while what is typed is below it */
 function priceField(min) {
@@ -3743,6 +3751,8 @@ async function viewAdmin(tab, quiet) {
     const cents = (el, empty) => ({ get: () => String(toCents(el.value) || ''), check: () => !el.value.trim() || toCents(el.value) > 0 || 'Please type a price, e.g. 1,50.', say: x => x ? `Saved: ${eur(+x)}` : `Saved: ${empty}` });
     autoSave(def, st, 'shop_track_price', { ...cents(def, 'no default price'), after: redraw('shop_track_price') });
     autoSave(fanP, st, 'fan_price', cents(fanP, 'the pass is not on sale'));
+    const fanKeep = h('p.msg', { 'data-keep': 'pass' }), fanKeepSay = () => { const c = toCents(fanP.value); fanKeep.hidden = !c; fanKeep.textContent = c ? `After PayPal’s fee you keep about ${eurNb(kept(c))} of ${eurNb(c)}. ${PP_FEE_SAYS}.` : ''; };
+    fanP.addEventListener('input', fanKeepSay); fanKeepSay();
     autoSave(tax, st, 'shop_tax_note', { get: () => tax.value.trim() }); autoSave(fanT, st, 'fan_text', { get: () => fanT.value.trim() });
     autoSave(tipN, st, 'tip_after', { get: () => String(Math.max(0, parseInt(tipN.value) || 0) || ''), check: () => /^\s*\d*\s*$/.test(tipN.value) || 'Please type a number, or leave it empty.' });
     const price = (v, ph, save) => { const el = h('input.price', { type: 'text', inputMode: 'decimal', placeholder: ph, value: v ? (v / 100).toFixed(2) : '', onchange: () => save(el.value.trim()) }); return el; };
@@ -3799,7 +3809,11 @@ async function viewAdmin(tab, quiet) {
     const rels = sh.playlists.filter(p => p.tracks.length);
     const find = h('input', { type: 'search', placeholder: 'Find a release or track', value: S.shopFind || '' });
     const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], ['public', 'Public only']], S.shopShow, 'Show releases');
-    const listEl = h('div.shop-list'), countEl = h('p.msg');
+    const listEl = h('div.shop-list'), countEl = h('p.msg'), keepEl = h('p.msg', { 'data-keep': 'prices' });
+    /* under it, what is left of the prices in use after PayPal's fee: the three lowest, where the fee weighs most */
+    const keepLine = () => { const ps = [...new Set(rels.flatMap(p => [state(p).whole && p.price, ...state(p).single.map(t => t.price || base)]).filter(c => c > 0))].sort((a, b) => a - b).slice(0, 3);
+      keepEl.hidden = !ps.length;
+      keepEl.textContent = ps.length ? `After PayPal’s fee you keep about ${ps.map(c => `${eurNb(kept(c))} of ${eurNb(c)}`).join(' · ')}. ${PP_FEE_SAYS}, so the lowest prices lose the most.` : ''; };
     const count = () => { const n = rels.filter(p => state(p).whole).length, m = rels.filter(p => !state(p).whole && state(p).single.length).length;
       /* in words nobody can read two ways: "0 with single tracks only" was read as "no single tracks are sold" (a pilot, 14 Dec 2026) */
       const both = rels.filter(p => state(p).whole && state(p).single.length).length, off = rels.filter(p => !state(p).whole && !state(p).single.length), mixes = off.filter(p => p.kind === 'mix').length;
@@ -3807,12 +3821,12 @@ async function viewAdmin(tab, quiet) {
         `${n} release${n === 1 ? '' : 's'} sold whole` + (!both ? '' : both < n ? `, ${both} of them track by track too` : n === 1 ? ', and track by track too' : ', each track by track too'),
         m && `${m} sold track by track only`,
         off.length && `${off.length} not for sale` + (!mixes ? '' : mixes === off.length ? (mixes === 1 ? ', a mix or live set' : ', all mixes or live sets') : mixes === 1 ? ', one of them a mix or live set' : `, ${mixes} of them mixes or live sets`),
-      ].filter(Boolean).join(' · '); };
+      ].filter(Boolean).join(' · '); keepLine(); };
     const fill = () => { const q = (S.shopFind = find.value.trim()).toLowerCase(), f = S.shopShow = show.value;
       const hit = rels.filter(p => { const st2 = state(p), sale = st2.whole || st2.single.length;
         return (f === 'all' || (f === 'sale' && sale) || (f === 'none' && !sale) || (f === 'public' && p.visibility === 'public'))
           && (!q || p.title.toLowerCase().includes(q) || p.tracks.some(t => t.title.toLowerCase().includes(q))); });
-      listEl.replaceChildren(countEl, ...(hit.length ? hit.map(relNode) : [h('p.msg', 'Nothing matches.')])); count(); };
+      listEl.replaceChildren(countEl, keepEl, ...(hit.length ? hit.map(relNode) : [h('p.msg', 'Nothing matches.')])); count(); };
     find.oninput = fill; show.onchange = fill; fill();
 const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes')) return; try { await api('admin/playlist/' + p.id, { visibility: v }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } };
     const fanNow = sh.playlists.filter(p => p.visibility === 'fan'), fanCan = sh.playlists.filter(p => p.visibility !== 'fan' && p.tracks.length);
@@ -3923,6 +3937,7 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
       admSee('Whether the shop is open, and the prices, are in ', 'shop'))
       : tab === 'pass' ? [section('Superfan pass', { fan: true, form: true, about: 'One payment for 12 months of access to every playlist set to “Superfan” (Who can see it, in the playlist editor). No renewal.' },
       h('div.two', h('label.f', h('span', 'Price for 12 months, €'), fanP), h('label.f', h('span', 'The deal'), h('button.btn', { type: 'button', onclick: () => openFan() }, 'Preview the popup'))),
+      fanKeep,
       h('label.f', h('span', 'Text in the popup (empty = the standard text)'), fanT),
       admSee('Who has a pass, and giving one for free, is in ', 'superfans')),
       fanPl]
