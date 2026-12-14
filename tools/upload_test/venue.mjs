@@ -206,6 +206,21 @@ try {
         const shown = keepsLabel ? await field(E, 'Label').locator('input').inputValue() : await field(E, field_ === 'venue' ? 'Recorded at' : 'Party or night').locator('input').inputValue();
         check(shown === 'Fruiting Body Club' && !await page.locator('.f-ask').count(), `${at}: the editor shows it in its place and asks no more`);
       }
+      /* "Club, City" in one text: the venue answer says so and puts each in its own field; the party answer takes it whole */
+      for (const [answer, want] of [['It’s the venue and city', { venue: 'Fruiting Body Club', venue_city: 'Lichenburg', event: null }], ['It’s the party', { event: 'Fruiting Body Club, Lichenburg', venue: null, venue_city: null }]]) {
+        const old = oldRow('Old Pair ' + k + answer.length, 'mix', 'Fruiting Body Club, Lichenburg', { place_ask: 1 });
+        await page.evaluate(async s => { await loadSite(); S.edit = true; go('/p/' + s); }, old.slug);
+        await page.waitForSelector('.f-ask');
+        const words = await page.locator('.f-ask button').allInnerTexts();
+        check(words.join('|') === 'It’s the venue and city|It’s the party|It’s a label', `${at}: “Club, City” in the label: the venue answer names the city too`, words.join('|'));
+        if (/city/.test(answer)) { await page.locator('.f-ask').scrollIntoViewIfNeeded(); await shot('old-mix-club-city'); }
+        await press(page.locator('.f-ask button', { hasText: answer }));
+        await page.waitForFunction(() => !document.querySelector('.f-ask'), null, { timeout: 8000 }).catch(() => {});
+        const row = site.sql(`SELECT label, event, venue, venue_city, place_ask FROM playlists WHERE id=${q(old.id)}`)[0];
+        check(row.label === '' && row.place_ask === 0 && Object.entries(want).every(([f, v]) => (row[f] || null) === v), `${at}: “${answer}” on “Club, City”: ${JSON.stringify(want)}`, JSON.stringify(row));
+      }
+      { const vc = await page.evaluate(() => [' Moss Room , Lichenburg ', 'Club, Hall 2, Lichenburg', 'Series, 2015', 'No comma', ', City', 'Club,'].map(x => JSON.stringify(S.places.venueCity(x))).join(' '));
+        check(vc === '{"venue":"Moss Room","venue_city":"Lichenburg"} {"venue":"Club, Hall 2","venue_city":"Lichenburg"} null null null null', `${at}: the split is at the last comma, and not made when a part is empty or the last holds a digit`, vc); }
 
       /* the home page, signed out */
       const vctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 2, hasTouch: sz === 'phone' });

@@ -27,6 +27,12 @@ export const countryName = c => {
   try { names ||= new Intl.DisplayNames(['en'], { type: 'region' }); return names.of(c) || c; } catch { return c; }
 };
 
+/* "Club, City" as it was often typed into one field: the text before the last comma and the text after it. null when
+   there is no comma with something on both sides, or the last part holds a digit (a catalogue number, a year). Only
+   offered as a choice (the old mix's question in app.js), never applied by itself. */
+export const venueCity = s => { const t = String(s ?? '').trim(), i = t.lastIndexOf(','), v = t.slice(0, i).trim(), c = t.slice(i + 1).trim();
+  return i > 0 && v && c && !/\d/.test(c) ? { venue: v, venue_city: c } : null; };
+
 /* the place of a mix as one line: "Night · Club, City, Country"; '' for anything that is not a mix */
 export const placeOf = p => !p || p.kind !== 'mix' ? '' :
   [p.event, [p.venue, p.venue_city, countryName(p.venue_country)].filter(Boolean).join(', ')].filter(Boolean).join(' · ');

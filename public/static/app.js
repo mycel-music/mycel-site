@@ -1476,11 +1476,12 @@ const countryOpts = () => [['', 'None'], ...S.places.COUNTRIES.map(c => ({ value
    fields (label_unsure) asks once what the text in its Label is: one click puts it into its own field, or leaves it as
    the label. Nothing is moved without that click. save: the editor's; the Label field saves through the one returned. */
 function placeFlds(p, save) {
+  const vc = !p.venue_city && S.places.venueCity(p.label);   // "Club, City" in one text: the venue answer puts each in its field
   const ask = p.label_unsure && p.label ? h('div.f-ask', { role: 'group', 'aria-label': 'What the label is' },
     h('span', 'Mixes used to keep where they were recorded in Label. Is ', h('b', `“${p.label}”`), ' the venue, the party or a record label?'),
-    ...[['venue', 'It’s the venue', 'Moved to Recorded at'], ['event', 'It’s the party', 'Moved to Party or night'], ['', 'It’s a label', 'Kept as the label']].map(([k, t, done]) =>
+    ...[['venue', vc ? 'It’s the venue and city' : 'It’s the venue', vc ? 'Moved to Recorded at and City' : 'Moved to Recorded at'], ['event', 'It’s the party', 'Moved to Party or night'], ['', 'It’s a label', 'Kept as the label']].map(([k, t, done]) =>
       h('button.btn.sm', { type: 'button', onclick: async () => {
-        try { await save(k ? { [k]: p.label, label: '', place_ask: 0 } : { place_ask: 0 }); toast(done); await loadSite(); route(); } catch (e) { toast(e.message); } } }, t))) : null;
+        try { await save(k ? { ...(k === 'venue' && vc ? vc : { [k]: p.label }), label: '', place_ask: 0 } : { place_ask: 0 }); toast(done); await loadSite(); route(); } catch (e) { toast(e.message); } } }, t))) : null;
   const saveAsk = async (body, key) => { const r = await save(body, key); if (['label', 'event', 'venue'].includes(key)) ask?.remove(); return r; };   // writing one yourself answers it too
   return { ask, save: saveAsk, rows: [h('div.two', fld('Party or night', p, 'event', saveAsk), fld('Recorded at', p, 'venue', saveAsk, { ph: 'Club or place' })),
     h('div.two', fld('City', p, 'venue_city', save), fld('Country', p, 'venue_country', save, { opts: countryOpts() }))] };
