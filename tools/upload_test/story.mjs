@@ -144,6 +144,40 @@ try {
       }
       await ctx.close();
     }
+    /* a mix: one long file. A visitor finds the button on its page too, and a part far into a 20-minute file starts
+       where it should (the pitch changes at 1000 s) */
+    if (engine === 'webkit') {
+      const at = 'webkit, a mix', file = join(dir, 'mix.wav');
+      const r = spawnSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-f', 'lavfi', '-i', 'aevalsrc=if(lt(t\\,1000)\\,0.2*sin(2*PI*440*t)\\,0.6*sin(2*PI*880*t)):s=44100:d=1200', '-c:a', 'pcm_s16le', file]); if (r.status) throw new Error(String(r.stderr));
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true });
+      await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+      const page = await ctx.newPage();
+      await page.goto(site.front + '/admin/releases'); await page.waitForSelector('.sec');
+      await page.evaluate(() => document.body.append(Object.assign(document.createElement('input'), { type: 'file', id: 'test-file', hidden: true })));
+      await page.setInputFiles('#test-file', file);
+      const up = await page.evaluate(async () => { const E = await upLoad(), j = new E.Queue({ atOnce: 1 }).add(document.getElementById('test-file').files[0], { known: 'new', folder: 'Story mix' }); await j.finished; return { id: j.result?.id, error: j.error?.message }; });
+      await ctx.close();
+      if (!up.id) check(false, `${at}: the upload`, JSON.stringify(up));
+      else {
+        const pl = (await (await fetch(site.front + '/api/site', { headers: { cookie: 'site_s=' + site.session } })).json()).playlists.find(p => p.title === 'Story mix');
+        await site.api('POST', '/api/admin/playlist/' + pl.id, { kind: 'mix', visibility: 'public' });
+        const anon = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true }), v = await anon.newPage();
+        const tap = async sel => { const l = v.locator(sel).first(); await l.waitFor(); await press(l, 4000); };
+        await v.goto(site.front + '/p/' + pl.slug); await tap(`.row[data-tid="${up.id}"] button[title="Details"]`);
+        await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
+        const kind = await v.evaluate(s => S.site.playlists.find(p => p.slug === s)?.kind, pl.slug), words = await v.locator('.story').innerText();
+        check(kind === 'mix' && (await v.locator('.story .seg button').allInnerTexts()).join('|') === '15 s|30 s|60 s' && /16:40 to 17:10 of 20:00/.test(words), `${at}: a visitor opens it on a public mix, at the loudest part`, kind + ' ' + words);
+        if (shots) await v.screenshot({ path: join(shots, 'webkit-mix-story-choose.png') });
+        const cut = await v.evaluate(async id => {
+          const M = await import('/static/story.js'), b = await M.storyAudio('/media/s/' + id, { start: 998, len: 5, duration: 1200 }), d = b.getChannelData(0), win = 480;
+          const cross = i => { let c = 0; for (let j = i + 1; j < i + win; j++) if ((d[j - 1] < 0) !== (d[j] < 0)) c++; return c; };
+          let turn = -1; for (let i = 0; i + win < d.length; i += 48) if (cross(i) > 13) { turn = (i + win / 2) / b.sampleRate; break; }
+          return { turn, secs: b.duration };
+        }, up.id);
+        check(Math.abs(cut.turn - 2) < 0.08 && Math.abs(cut.secs - 5) < 0.01, `${at}: a part 1000 s into the file starts where it was asked for`, JSON.stringify(cut));
+        await anon.close();
+      }
+    }
     await browser.close();
   }
 } finally { await site.stop(); if (!shots) rmSync(dir, { recursive: true, force: true }); }
