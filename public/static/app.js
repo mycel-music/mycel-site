@@ -2905,10 +2905,16 @@ async function storyVideo(t, p) {
     return peaks.length ? at / peaks.length * dur : 0;
   };
   let len = lens.includes(30) ? 30 : lens[lens.length - 1], start = 0, ctl = null, a = null, url = null, shut = false;
+  /* A long file gets a close-up under the whole waveform: three times the part wide, the part in its middle, dragged to
+     set the start to the second. On the whole waveform of a mix a pixel is many seconds. The close-up is drawn from the
+     site's peaks at once and from the sound itself (two values a second, kept in `fine`) as soon as that is read. */
+  const zoom = dur > 300, FINE = 2, fine = zoom ? new Float32Array(dur * FINE + FINE).fill(-1) : null;
+  let fineTop = .05, fineCtl = null, fineT = 0;
 
   const cv = h('canvas.story-cv', { width: M.STORY.w, height: M.STORY.h, role: 'img', 'aria-label': 'How the video looks' }), g = cv.getContext('2d');
   const shot = h('div.story-shot', cv), side = h('div.story-side'), foot = h('div.dlg-btns');
   const pick = h('canvas.story-pick', { tabIndex: 0, role: 'slider', 'aria-label': 'Where the part starts', 'aria-valuemin': 0 });
+  const zoomCv = zoom && h('canvas.story-zoom', { 'aria-label': 'Close-up of the part: drag it to set the start to the second' });
   const say = h('p.story-say.mono'), heard = h('button.btn', { type: 'button' }, I('play'), 'Listen');
   const look = at => { scene.start = start; scene.len = len; M.storyDraw(g, scene, at); };
   function drawPick() {
@@ -2926,11 +2932,46 @@ async function storyVideo(t, p) {
   function setStart(sec, quiet) {
     start = Math.max(0, Math.min(dur - len, Math.round(sec)));
     const n = peaks.length, part = peaks.slice(Math.floor(start / dur * n), Math.max(Math.floor(start / dur * n) + 1, Math.ceil((start + len) / dur * n)));
-    scene.bars = M.storyBars(part, M.STORY_BARS);
+    const close = zoom ? Array.from(fine.subarray(start * FINE, (start + len) * FINE)) : null;
+    scene.bars = M.storyBars(close && close.every(x => x >= 0) ? close : part, M.STORY_BARS);
     say.textContent = `${fmtTime(start)} to ${fmtTime(start + len)} of ${fmtTime(dur)}`;
     pick.setAttribute('aria-valuemax', dur - len); pick.setAttribute('aria-valuenow', start); pick.setAttribute('aria-valuetext', say.textContent);
-    drawPick(); look(.5);
+    drawPick(); drawZoom(); look(.5);
     if (a && !quiet) hear();
+    if (zoom) { clearTimeout(fineT); fineT = setTimeout(readFine, 350); }
+  }
+  function drawZoom() {
+    if (!zoom) return;
+    const dpr = window.devicePixelRatio || 1, w = zoomCv.clientWidth, hgt = zoomCv.clientHeight; if (!w) return;
+    zoomCv.width = Math.round(w * dpr); zoomCv.height = Math.round(hgt * dpr);
+    const c = zoomCv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, hgt);
+    const pps = w / (3 * len), t0 = start - len, x0 = w / 3, x1 = w * 2 / 3;
+    c.fillStyle = v('--sunk'); c.fillRect(x0, 0, x1 - x0, hgt);
+    for (let x = 0; x < w; x += 3) {
+      const at = t0 + (x + 1) / pps; if (at < 0 || at >= dur) continue;
+      const f = fine[Math.floor(at * FINE)], val = f >= 0 ? f / fineTop : peaks.length ? peaks[Math.min(peaks.length - 1, Math.floor(at / dur * peaks.length))] / 100 : 0;
+      const bh = Math.max(2, Math.min(1, val) * (hgt - 18));
+      c.fillStyle = x + 2 > x0 && x < x1 ? scene.waveOn : scene.wave; c.fillRect(x, (hgt - 6 - bh) / 2, 2, bh);
+    }
+    c.fillStyle = scene.mut;   // a small mark every ten seconds, a longer one at each minute
+    for (let s10 = Math.max(0, Math.ceil(t0 / 10) * 10); s10 <= Math.min(dur, t0 + 3 * len); s10 += 10) c.fillRect(Math.round((s10 - t0) * pps), hgt - (s10 % 60 ? 3 : 6), 1, s10 % 60 ? 3 : 6);
+    c.fillStyle = scene.fg; c.fillRect(x0, 0, x1 - x0, 1); c.fillRect(x0, hgt - 7, x1 - x0, 1);
+  }
+  /* the sound of what the close-up shows, read once the part has rested for a moment; only what is not known yet */
+  async function readFine() {
+    if (shut || ctl || url) return;
+    const lo = Math.max(0, start - len), hi = Math.min(dur, start + 2 * len);
+    let from = -1, to = -1;
+    for (let i = lo * FINE; i < hi * FINE; i++) if (fine[i] < 0) { if (from < 0) from = i; to = i; }
+    if (from < 0 || (to - from) / FINE < 1) return;
+    fineCtl?.abort(); const mine = fineCtl = new AbortController(), t0 = Math.floor(from / FINE);
+    try {
+      const pk = await M.storyPeaks(src, { start: t0, len: Math.ceil((to + 1) / FINE) - t0, duration: t.duration }, FINE, mine.signal);
+      if (shut || mine.signal.aborted) return;
+      fine.set(pk.subarray(0, Math.min(pk.length, fine.length - t0 * FINE)), t0 * FINE);
+      for (const x of pk) if (x > fineTop) fineTop = x;
+      if (!ctl && !url) setStart(start, true);
+    } catch {}   // without it the close-up keeps the site's coarser peaks
   }
   /* listening to the part before making it: the preview fills as the video will */
   const hush = () => { if (a) { a.pause(); a.removeAttribute('src'); a = null; } heard.replaceChildren(I('play'), 'Listen'); if (!ctl && !url) look(.5); };
@@ -2954,6 +2995,13 @@ async function storyVideo(t, p) {
     pick.addEventListener('pointerup', up); pick.addEventListener('pointercancel', up);
     pick.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[e.key]; if (d) { e.preventDefault(); setStart(start + d * (e.shiftKey ? 10 : 1)); } });
   }
+  if (zoom) {
+    let from = null;
+    zoomCv.addEventListener('pointerdown', e => { from = { x: e.clientX, start }; try { zoomCv.setPointerCapture(e.pointerId); } catch {} });
+    zoomCv.addEventListener('pointermove', e => { if (from) setStart(from.start - (e.clientX - from.x) / (zoomCv.clientWidth / (3 * len)), true); });
+    const up = () => { if (from) { from = null; if (a) hear(); } };
+    zoomCv.addEventListener('pointerup', up); zoomCv.addEventListener('pointercancel', up);
+  }
   const lenSeg = h('div.seg', { role: 'group', 'aria-label': 'How long the video is' }, lens.map(l => h('button', { type: 'button', 'data-len': l, onclick: () => { len = l; choose(); setStart(start); } }, l === dur ? `All of it, ${l} s` : `${l} s`)));
   const lensOn = () => lenSeg.querySelectorAll('button').forEach(b => { const on = +b.dataset.len === len; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
 
@@ -2962,11 +3010,13 @@ async function storyVideo(t, p) {
   function choose() {
     if (url) { URL.revokeObjectURL(url); url = null; shot.replaceChildren(cv); }
     lensOn();
-    side.replaceChildren(h('h5', 'Which part?'), pick, say, h('div.story-row', lenSeg, heard),
+    pick.classList.toggle('mini', zoom);
+    side.replaceChildren(...[h('h5', 'Which part?'), pick, zoom && zoomCv, say, h('div.story-row', lenSeg, heard),
+      zoom && h('p.msg', 'Above, the whole track: tap where the part should be. Below, a close-up: drag it to set the start to the second.'),
       way ? h('p.msg', way === 'record' ? 'This browser records the video while the part plays, so making it takes as long as the part is.' : 'The waveform in the video is drawn from the sound itself, so it is finer than this preview.')
-        : h('p.msg.err', 'This browser can’t make videos. Open your site on your phone, or in a current Safari or Chrome.'));
+        : h('p.msg.err', 'This browser can’t make videos. Open your site on your phone, or in a current Safari or Chrome.')].filter(Boolean));
     foot.replaceChildren(closeB('Cancel'), h('button.btn.solid', { type: 'button', disabled: !way, onclick: make }, 'Make the video'));
-    requestAnimationFrame(drawPick);
+    requestAnimationFrame(() => { drawPick(); drawZoom(); });
   }
   async function make() {
     hush();
@@ -3003,8 +3053,10 @@ async function storyVideo(t, p) {
     h('p.dlg-lead', `A part of “${t.title}” as an upright video for stories, Reels, Shorts and TikTok: the cover, the title and the waveform, which fills as the music plays. It is made on this device.`),
     h('div.story-main', shot, side), foot));
   $('#modal .sheet').classList.add('sheet-dlg');
-  S.askDone = () => { shut = true; ctl?.abort(); hush(); if (url) URL.revokeObjectURL(url); };   // closing it any way stops what runs
-  choose(); setStart(loudest(len));
+  S.askDone = () => { shut = true; ctl?.abort(); fineCtl?.abort(); clearTimeout(fineT); hush(); if (url) URL.revokeObjectURL(url); };   // closing it any way stops what runs
+  /* it starts where the listener is, if this track is the one playing; else at the loudest stretch */
+  const now = cur()?.id === t.id && P.E === P.native ? P.E.time : 0;
+  choose(); setStart(now > 1 ? now : loudest(len));
 }
 
 /* "Who is it for?": suggests the people you already made links for (and your team). Picking one says who they are

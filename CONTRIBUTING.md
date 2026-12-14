@@ -231,7 +231,8 @@ in every change.
   every track, a visitor only on a public release (`canStory()`), from the stream their player gets anyway. `story.js` knows
   nothing about the page. It reads only the part it needs, cut where an MP3 frame starts (Safari decodes nothing else),
   encodes with WebCodecs and writes the file with `static/vendor/mp4-muxer.mjs`; a browser without WebCodecs records the
-  canvas instead. A website cannot post into another app: the video leaves through the share sheet or is saved. After a
+  canvas instead. A file over five minutes gets a close-up to choose on, drawn from the sound (`storyPeaks()`, read at
+  8 kHz and only for what the close-up shows). A website cannot post into another app: the video leaves through the share sheet or is saved. After a
   change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/story.mjs`, which looks at the finished
   file with ffprobe. Not covered by it: the recording way, and the share sheet on a real phone.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)

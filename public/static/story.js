@@ -7,6 +7,7 @@
 
    storyWays()                         → 'codecs' | 'record' | null   how this browser can make the video
    storyAudio(url, { start, len, duration })  → AudioBuffer           that part of the MP3, at 48 kHz
+   storyPeaks(url, { start, len, duration }, per, signal)  → Float32Array   how loud that part is, per values a second
    storyBars(buffer | peaks, n)        → [0…1]                        the bars of the waveform
    storyDraw(g, scene, at)             draws one picture; at = 0…1, how far the part has played
    storyMake(canvas, scene, pcm, { way, on, signal })  → Blob (video/mp4)
@@ -37,23 +38,27 @@ export async function storyWays() { return await videoCodec() ? 'codecs' : recor
 /* The part of the MP3 that is needed, not the whole file (a two-hour mix has 280 MB). The site's MP3s have a constant
    bit rate, so a time is a place in the file once the tag in front is skipped. A little more is read before and after,
    because a decoder needs a moment to find its footing, and cut away again. */
-export async function storyAudio(url, { start, len, duration }) {
-  const head = await fetch(url, { headers: { range: 'bytes=0-9' } });
+async function read(url, { start, len, duration }, rate, signal) {
+  const head = await fetch(url, { headers: { range: 'bytes=0-9' }, signal });
   if (!head.ok) throw new Error('The audio could not be read.');
   const total = +(/\/(\d+)$/.exec(head.headers.get('content-range') || '') || [])[1] || 0, b = new Uint8Array(await head.arrayBuffer());
   if (!total || !duration) throw new Error('The audio could not be read.');
   const tag = b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33 ? 10 + (b[5] & 16 ? 10 : 0) + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | b[9] & 127) : 0;
   const per = (total - tag) / duration;
   const from = tag + Math.floor(Math.max(0, start - 1) * per), to = Math.min(total, tag + Math.ceil((start + len + 1) * per)) - 1;
-  const res = await fetch(url, { headers: { range: `bytes=${from}-${to}` } });
+  const res = await fetch(url, { headers: { range: `bytes=${from}-${to}` }, signal });
   if (!res.ok) throw new Error('The audio could not be read.');
-  const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext, ctx = new AC(2, STORY.rate, STORY.rate);
+  const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext, ctx = new AC(2, rate, rate);
   /* Safari decodes a piece only if it begins with a whole frame: the first place where a frame starts and the next
      one follows where the first says it ends */
   const d = new Uint8Array(await res.arrayBuffer()), at = frameStart(d);
   if (at < 0) throw new Error('The audio could not be read.');
   const all = await new Promise((ok, no) => { const p = ctx.decodeAudioData(d.slice(at).buffer, ok, () => no(new Error('The audio could not be read.'))); if (p?.then) p.then(ok, () => no(new Error('The audio could not be read.'))); });
-  const skip = Math.max(0, Math.round((start - (from + at - tag) / per) * STORY.rate)), n = Math.min(Math.round(len * STORY.rate), all.length - skip);
+  const skip = Math.max(0, Math.round((start - (from + at - tag) / per) * rate));
+  return { ctx, all, skip, n: Math.max(0, Math.min(Math.round(len * rate), all.length - skip)) };
+}
+export async function storyAudio(url, part) {
+  const { ctx, all, skip, n } = await read(url, part, STORY.rate);
   if (n < STORY.rate) throw new Error('This part is too short to make a video of.');
   const out = ctx.createBuffer(2, n, STORY.rate), fin = Math.round(.1 * STORY.rate), fout = Math.round(.6 * STORY.rate);
   for (let c = 0; c < 2; c++) {
@@ -61,6 +66,15 @@ export async function storyAudio(url, { start, len, duration }) {
     for (let i = 0; i < fin; i++) d[i] *= i / fin;                    // no click at the start,
     for (let i = 0; i < fout; i++) d[n - 1 - i] *= i / fout;          // and the end fades out
   }
+  return out;
+}
+/* The close-up of a long file: how loud a stretch is, `per` values a second (0…1), from the sound itself. The site
+   keeps 600 to 1000 peaks a track, which in a two-hour mix is one every seven seconds or more. Decoded at 8 kHz: for
+   loudness that is enough, and three minutes then need 12 MB of memory, not 70. */
+export async function storyPeaks(url, part, per = 2, signal) {
+  const rate = 8000, { all, skip, n } = await read(url, part, rate, signal), win = rate / per, out = new Float32Array(Math.floor(n / win));
+  const l = all.getChannelData(0), r = all.getChannelData(all.numberOfChannels > 1 ? 1 : 0);
+  for (let i = 0; i < out.length; i++) { let m = 0; for (let j = skip + i * win, e = j + win; j < e; j += 2) { const v = Math.max(Math.abs(l[j]), Math.abs(r[j])); if (v > m) m = v; } out[i] = m; }
   return out;
 }
 

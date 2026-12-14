@@ -127,6 +127,7 @@ try {
         await v.goto(site.front + '/p/' + slug); await tap(`.row[data-tid="${up.id}"] button[title="Details"]`);
         await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
         const lens = await v.locator('.story .seg button').allInnerTexts();
+        check(await v.locator('canvas.story-zoom').count() === 0, `${at}, a visitor: a short track has no close-up`);
         check(lens.join('|') === '15 s|30 s|All of it, 40 s', `${at}, a visitor: on a public release the dialog opens, and a 40 s track can be taken whole`, lens.join('|'));
         if (shots) await v.screenshot({ path: join(shots, `${engine}-visitor-story-choose.png`) });
         if (cut.way) {
@@ -167,7 +168,22 @@ try {
         await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
         const kind = await v.evaluate(s => S.site.playlists.find(p => p.slug === s)?.kind, pl.slug), words = await v.locator('.story').innerText();
         check(kind === 'mix' && (await v.locator('.story .seg button').allInnerTexts()).join('|') === '15 s|30 s|60 s' && /16:40 to 17:10 of 20:00/.test(words), `${at}: a visitor opens it on a public mix, at the loudest part`, kind + ' ' + words);
+        // the close-up: a long file has one, drawn from the sound once that is read, and dragging it moves the part by the second
+        const fineRead = v.waitForResponse(r => r.url().includes('/media/s/') && r.status() === 206 && +r.headers()['content-length'] > 1e6, { timeout: 15000 }).then(() => true, () => false);
+        check(await v.locator('canvas.story-zoom').isVisible() && await v.locator('.story-pick.mini').count() === 1, `${at}: a long file shows a close-up under the whole waveform`);
+        check(await fineRead, `${at}: the sound of the close-up is read from the site`);
+        await v.waitForTimeout(1500);
         if (shots) await v.screenshot({ path: join(shots, 'webkit-mix-story-choose.png') });
+        await v.evaluate(() => { const c = document.querySelector('.story-zoom'), r = c.getBoundingClientRect(), ev = (t, x) => c.dispatchEvent(new PointerEvent(t, { clientX: x, clientY: r.top + 20, pointerId: 1, bubbles: true }));
+          ev('pointerdown', r.left + r.width * .8); ev('pointermove', r.left + r.width * .6); ev('pointermove', r.left + r.width * .8 - r.width / 3 - r.width / 90 * 7); ev('pointerup', 0); });
+        check(/17:17 to 17:47 of 20:00/.test(await v.locator('.story-say').innerText()), `${at}: dragging the close-up a third and seven seconds to the left moves the part 37 s on`, await v.locator('.story-say').innerText());
+        // opened while the mix plays: the part starts where the listener is
+        await v.keyboard.press('Escape'); await v.waitForTimeout(200);
+        await tap(`.row[data-tid="${up.id}"]`);
+        await v.waitForFunction(() => P.E.time > .3, null, { timeout: 15000 }).catch(() => {});
+        await v.evaluate(() => P.E.seek(300)); await v.waitForFunction(() => P.E.time >= 300, null, { timeout: 15000 }).catch(() => {});
+        await tap(`.row[data-tid="${up.id}"] button[title="Details"]`); await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick');
+        check(/^5:0\d to 5:3\d of 20:00/.test(await v.locator('.story-say').innerText()), `${at}: opened while it plays, the part starts where the listener is`, await v.locator('.story-say').innerText());
         const cut = await v.evaluate(async id => {
           const M = await import('/static/story.js'), b = await M.storyAudio('/media/s/' + id, { start: 998, len: 5, duration: 1200 }), d = b.getChannelData(0), win = 480;
           const cross = i => { let c = 0; for (let j = i + 1; j < i + win; j++) if ((d[j - 1] < 0) !== (d[j] < 0)) c++; return c; };
