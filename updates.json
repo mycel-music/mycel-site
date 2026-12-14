@@ -2,6 +2,17 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-14.1",
+      "date": "2026-12-14",
+      "lines": [
+        "The default track price no longer puts a mix or a live set on sale. A mix or live set is sold only when you tick it or give it a price of its own. Set-up → Prices says so, and where to untick a single track.",
+        "A track’s details have a new button, Replace audio: it puts a new master in the track’s place. The track keeps its title, its plays and its place in every release, and the dialog says what a buyer gets.",
+        "Email and phone alerts are now set up in one place, Set-up → Email & alerts, as numbered steps. Payments and Newsletter point there.",
+        "New option, off until you switch it on: price buttons under the releases on your home page.",
+        "Two visitors who leave a note without a name are no longer taken for one person, so each one’s first note alerts you. More notes from the same person within half an hour come without another alert, and Email & alerts says so."
+      ]
+    },
+    {
       "version": "2026-12-11.6",
       "date": "2026-12-11",
       "lines": [
