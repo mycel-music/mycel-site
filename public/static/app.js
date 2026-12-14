@@ -3778,7 +3778,13 @@ async function viewAdmin(tab, quiet) {
     const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], ['public', 'Public only']], S.shopShow, 'Show releases');
     const listEl = h('div.shop-list'), countEl = h('p.msg');
     const count = () => { const n = rels.filter(p => state(p).whole).length, m = rels.filter(p => !state(p).whole && state(p).single.length).length;
-      countEl.textContent = `${n} release${n === 1 ? '' : 's'} sold whole · ${m} with single tracks only · ${rels.length - n - m} not for sale`; };
+      /* in words nobody can read two ways: "0 with single tracks only" was read as "no single tracks are sold" (a pilot, 14 Dec 2026) */
+      const both = rels.filter(p => state(p).whole && state(p).single.length).length, off = rels.filter(p => !state(p).whole && !state(p).single.length), mixes = off.filter(p => p.kind === 'mix').length;
+      countEl.textContent = [
+        `${n} release${n === 1 ? '' : 's'} sold whole` + (!both ? '' : both < n ? `, ${both} of them track by track too` : n === 1 ? ', and track by track too' : ', each track by track too'),
+        m && `${m} sold track by track only`,
+        off.length && `${off.length} not for sale` + (!mixes ? '' : mixes === off.length ? (mixes === 1 ? ', a mix or live set' : ', all mixes or live sets') : mixes === 1 ? ', one of them a mix or live set' : `, ${mixes} of them mixes or live sets`),
+      ].filter(Boolean).join(' · '); };
     const fill = () => { const q = (S.shopFind = find.value.trim()).toLowerCase(), f = S.shopShow = show.value;
       const hit = rels.filter(p => { const st2 = state(p), sale = st2.whole || st2.single.length;
         return (f === 'all' || (f === 'sale' && sale) || (f === 'none' && !sale) || (f === 'public' && p.visibility === 'public'))

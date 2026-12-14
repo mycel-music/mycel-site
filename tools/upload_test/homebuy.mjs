@@ -51,6 +51,14 @@ try {
       if (shots) await page.locator('#releases').screenshot({ path: join(shots, `${engine}-${sz}-home.png`) });
       await page.locator('#releases .card-buy').first().evaluate(b => b.click());   // a click from the page: Playwright's own is caught by <html> in WebKit here await page.waitForTimeout(900);
       check(/Night Garden/.test(await page.locator('.dlg.buy').innerText().catch(() => '')) && new URL(page.url()).pathname === '/', `${engine} ${sz}: the button opens the Buy window and stays on the home page`);
+      await page.keyboard.press('Escape');
+      /* Admin → Shop, the line over the price list: it must say that a release sold whole sells its tracks too (a pilot read the old line as "no single tracks are sold") */
+      await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+      await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.shop-list .rel');
+      const line = await page.evaluate(() => [...document.querySelectorAll('p.msg')].map(x => x.innerText).find(x => /not for sale|sold whole/.test(x) && !/Prices are for MP3/.test(x)) || '');
+      check(line === '2 releases sold whole, each track by track too · 1 sold track by track only · 2 not for sale, one of them a mix or live set', `${engine} ${sz}: the line over the price list says what is sold whole, what track by track, and that a mix is among those not for sale`, line);
+      if (shots) await page.locator('.shop-list').evaluate(e => e.parentElement.scrollIntoView()), await page.screenshot({ path: join(shots, `${engine}-${sz}-prices.png`) });
+      await page.goto(site.front + '/'); await page.waitForTimeout(800);
       const txt = await page.evaluate(() => document.body.innerText);
       check(!/\b(undefined|NaN|null|false)\b/.test(txt) && !errs.length, `${engine} ${sz}: no stray words, no errors`, errs.join());
       await ctx.close();
