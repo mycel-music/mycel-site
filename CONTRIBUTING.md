@@ -185,6 +185,9 @@ in every change.
   (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
   `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
 - **What is for sale** (`autoSale()`, `forSale()`, `offerOf()` in the worker): after a change, run `node tools/upload_test/shop.mjs`.
+  It also covers what an order delivers (`orderTracks()`: the track ids kept in the order's `items`). A buy button is
+  offered through `shopReady()`, never `shopOpen()` alone: the shop is open for this visitor and the money in use has
+  its keys (`tools/upload_test/homebuy.mjs`).
   The price buttons in the home page's lists are an option that starts off (`shop_home_buy`, `buyPill()` in `app.js`); after a
   change to them or to `card()`, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs`.
 - **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload

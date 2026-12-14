@@ -2,6 +2,18 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-14.3",
+      "date": "2026-12-14",
+      "lines": [
+        "A mix or live set now says where it was recorded: Party or night, Recorded at, City and Country have fields of their own, and Label means a record label again.",
+        "A mix from before that has something in Label asks once, in its editor, whether that is the venue, the party or a label. One click puts it in the right field; nothing moves by itself.",
+        "Shop: a buyer keeps every track they paid for, also when you untick a track or take it off the release later.",
+        "Shop: buy buttons and prices show only once PayPal is connected for the money in use, and the shop opens for everyone only when PayPal accepts your keys.",
+        "Sales: when a buyer approved a payment at PayPal and never came back, the site now finishes it and sends the download when you open Sales. Each open checkout also has “Check with PayPal”.",
+        "Shop: the line over your price list says in plain words what is sold whole, what track by track, and what is not for sale."
+      ]
+    },
+    {
       "version": "2026-12-14.2",
       "date": "2026-12-14",
       "lines": [
