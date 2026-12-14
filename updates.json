@@ -2,6 +2,14 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-14.4",
+      "date": "2026-12-14",
+      "lines": [
+        "Add music: a mix or live set starts with an empty Label and catalogue number. They are no longer filled in from the file’s tags; write a label in yourself when the mix came out in a series or podcast.",
+        "Add music: when you change the type from a mix to a release, the label and catalogue number from the file’s tags are filled in where those fields are still empty. What you typed stays."
+      ]
+    },
+    {
       "version": "2026-12-14.3",
       "date": "2026-12-14",
       "lines": [
