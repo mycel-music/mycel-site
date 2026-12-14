@@ -33,7 +33,7 @@ try {
     apache: 'limitations under the License', libflac: 'POSSIBILITY OF SUCH DAMAGE', libogg: 'OF THIS SOFTWARE, EVEN IF ADVISED', libflacjs: 'OTHER DEALINGS IN THE',
     'emscripten-licence': 'University of Illinois', musl: 'Valentin Ochs', 'compiler-rt': 'LLVM Exceptions to the Apache 2.0 License', 'musl-files': 'Stephen L. Moshier',
     md5: 'Josh Coalson: made some changes to integrate with libFLAC.', dlmalloc: 'released to the public domain',
-    onnxruntime: 'Copyright (c) Microsoft Corporation', jinja: 'OTHER DEALINGS IN THE' };
+    onnxruntime: 'Copyright (c) Microsoft Corporation', jinja: 'OTHER DEALINGS IN THE', 'mp4-muxer': 'Copyright (c) 2023 Vanilagy' };
   const blocks = Object.fromEntries([...html.matchAll(/<details class="tp" id="([^"]+)">[^]*?<pre class="tp-text">([^]*?)<\/pre><\/details>/g)].map(m => [m[1], m[2]]));
   for (const [id, words] of Object.entries(texts)) check(blocks[id]?.includes(words), `text: ${id}`, blocks[id] ? `without “${words}”` : 'not on the page');
   check(Object.keys(blocks).length === Object.keys(texts).length, 'no text this test does not know', Object.keys(blocks).join(' '));
@@ -42,6 +42,7 @@ try {
   check(html.includes('Transformers.js 4.3.2') && html.includes('ONNX Runtime Web') && html.includes('href="#apache"'), 'the sound fingerprint’s libraries are named');
   for (const f of ['transformers.min.js', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) check((await get('/static/vendor/' + f)).ok && html.includes(`<code>${f}</code>`), `${f} is on the site and in the notices`);
   check(read('public/static/vendor/transformers.min.js').includes('"4.3.2"'), 'transformers.min.js is the version the notices name');
+  check(html.includes('mp4-muxer 5.2.2') && (await get('/static/vendor/mp4-muxer.mjs')).ok, 'the story video’s library is named and on the site');
   const tpn = await get('/static/vendor/onnxruntime-ThirdPartyNotices.txt');
   check(tpn.ok && tpn.body.length > 1e5 && html.includes('href="/static/vendor/onnxruntime-ThirdPartyNotices.txt"'), 'ONNX Runtime’s third-party notices can be downloaded from this site');
   check(readdirSync(join(root, 'public/static/vendor')).every(f => f === 'encoder-source.tar.gz' || html.includes(f)), 'every file in static/vendor/ is named in the notices');

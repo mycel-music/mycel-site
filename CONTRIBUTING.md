@@ -226,6 +226,13 @@ in every change.
   gain for the whole track, at most `MAX_GAIN`), so a quiet and a loud master of the same music get the same numbers. Phones and tablets skip it (memory is unmeasured there). After a change to any of it, run
   `PLAYWRIGHT=<folder of playwright-core> SOUND_MODEL=<folder with the model> node tools/upload_test/sound.mjs`, and the
   upload engine's tests above.
+- **The story video** (`static/story.js`, `storyVideo()` in `app.js`, the `.story-` styles; a track's Details → Story
+  video…): a part of a track as an upright video, made in the artist's browser from the site's own MP3. `story.js` knows
+  nothing about the page. It reads only the part it needs, cut where an MP3 frame starts (Safari decodes nothing else),
+  encodes with WebCodecs and writes the file with `static/vendor/mp4-muxer.mjs`; a browser without WebCodecs records the
+  canvas instead. A website cannot post into another app: the video leaves through the share sheet or is saved. After a
+  change, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/story.mjs`, which looks at the finished
+  file with ffprobe. Not covered by it: the recording way, and the share sheet on a real phone.
 - **The third-party notices** (`public/third-party.html`) and the source download (`static/vendor/encoder-source.tar.gz`)
   always go with `static/vendor/`: never send those files without them. After a change to any of them, run
   `node tools/upload_test/notices.mjs`. The instructions and build script in the download are in `tools/source_kit/`;

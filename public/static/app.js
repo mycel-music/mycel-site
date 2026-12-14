@@ -2809,7 +2809,8 @@ function openTrack(t, p) {
     p.member?.rights.share && h('div.actions', h('button.btn', { onclick: () => shareTrack(t, p) }, 'Share this track…')));
   const done = () => { S.dirty = true; closeModal(); };
   openModal(h('h2', t.title), h('div.mono.mut', `${t.name || ''} · ${fmtSize(t.size || 0)}`),
-    !p.teaser && h('div.actions', h('button.btn.solid', { onclick: () => shareTrack(t, p) }, 'Share this track…')),
+    !p.teaser && h('div.actions', h('button.btn.solid', { onclick: () => shareTrack(t, p) }, 'Share this track…'),
+      (t.status || 'ready') === 'ready' && h('button.btn', { title: 'A part of this track as an upright video for a phone story', onclick: () => storyVideo(t, p) }, 'Story video…')),
     h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
     fld('Title', t, 'title', save), h('div.two', fld('Artist (if different)', t, 'artist', save), fld('Remixer — written as the remixer tag', t, 'remixer', save)),
     fld('Badge — e.g. Self-mastered, Pre-mix, Final master (empty = none)', t, 'stage', save),
@@ -2867,6 +2868,138 @@ async function replaceRun(t, file) {
     else if (job.state === 'failed') end(job.error?.message || 'Something went wrong. The track keeps its old audio.');
     else toast(`Stopped. “${t.title}” keeps its old audio.`);
   } catch (e) { if (!stopped) end(e.message); }
+}
+
+/* Story video: a part of a track as an upright video for a phone story, made in this browser (static/story.js). The
+   artist picks the part on the track's waveform and how long it is; the video shows the cover, the title, the waveform
+   of that part filling as it plays, and the site's address. It leaves through the device's share sheet, or is saved:
+   a website cannot post into another app by itself. */
+const STORY_LENS = [15, 30, 60];
+async function storyVideo(t, p) {
+  const dur = Math.floor(t.duration || 0);
+  if (dur < 5) return toast('This track is too short for a story video.');
+  let M, way, peaks;
+  try {
+    M = await import('/static/story.js'); way = await M.storyWays();
+    peaks = t.peaks?.length ? t.peaks : (await api('radio?peaks=' + encodeURIComponent(t.id)).catch(() => ({}))).peaks || [];
+  } catch { return toast('The video maker could not be loaded. Check the connection and try again.'); }
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+  const home = p?.cover ? p : (t.appears || []).map(a => S.site.playlists.find(x => x.slug === a.slug)).find(x => x?.cover);
+  const img = new Image(); img.src = cover(t.cover) || cover(home?.cover) || art(p?.title || t.title || t.id).replace('%3Csvg%20', '%3Csvg%20width%3D%22840%22%20height%3D%22840%22%20');   // the drawn picture gets a size, or a canvas takes it as empty
+  await img.decode().catch(() => {});
+  const scene = { cover: img, title: t.title || '', artist: t.artist || p?.artist || S.site.settings.artist || '', host: location.host, start: 0, len: 0, bars: [],
+    bg: v('--bg'), fg: v('--fg'), mut: v('--mut'), wave: v('--wave'), waveOn: v('--wave-on'), head: v('--f-head') || 'sans-serif', mono: v('--mono') || 'monospace' };
+  await document.fonts.load(`500 64px ${scene.head}`).catch(() => {});
+
+  const lens = STORY_LENS.filter(l => l <= dur), src = '/media/s/' + t.id;
+  if (!lens.length) lens.push(dur);
+  /* where it starts unasked: the loudest stretch of that length, which in most tracks is the part people know */
+  const loudest = L => {
+    const w = Math.max(1, Math.round(L / dur * peaks.length)); let sum = 0, top = -1, at = 0;
+    for (let i = 0; i < peaks.length; i++) { sum += peaks[i]; if (i >= w) sum -= peaks[i - w]; if (i >= w - 1 && sum > top) { top = sum; at = i - w + 1; } }
+    return peaks.length ? at / peaks.length * dur : 0;
+  };
+  let len = lens.includes(30) ? 30 : lens[lens.length - 1], start = 0, ctl = null, a = null, url = null, shut = false;
+
+  const cv = h('canvas.story-cv', { width: M.STORY.w, height: M.STORY.h, role: 'img', 'aria-label': 'How the video looks' }), g = cv.getContext('2d');
+  const shot = h('div.story-shot', cv), side = h('div.story-side'), foot = h('div.dlg-btns');
+  const pick = h('canvas.story-pick', { tabIndex: 0, role: 'slider', 'aria-label': 'Where the part starts', 'aria-valuemin': 0 });
+  const say = h('p.story-say.mono'), heard = h('button.btn', { type: 'button' }, I('play'), 'Listen');
+  const look = at => { scene.start = start; scene.len = len; M.storyDraw(g, scene, at); };
+  function drawPick() {
+    const dpr = window.devicePixelRatio || 1, w = pick.clientWidth, hgt = pick.clientHeight; if (!w) return;
+    pick.width = Math.round(w * dpr); pick.height = Math.round(hgt * dpr);
+    const c = pick.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, hgt);
+    const x0 = start / dur * w, x1 = (start + len) / dur * w, n = Math.floor(w / 3);
+    c.fillStyle = v('--sunk'); c.fillRect(x0, 0, Math.max(3, x1 - x0), hgt);
+    for (let i = 0; i < n; i++) {
+      const bh = peaks.length ? Math.max(2, peaks[Math.floor(i / n * peaks.length)] / 100 * (hgt - 12)) : 2, x = i * 3;
+      c.fillStyle = x + 2 > x0 && x < Math.max(x0 + 3, x1) ? scene.waveOn : scene.wave; c.fillRect(x, (hgt - bh) / 2, 2, bh);
+    }
+    c.fillStyle = scene.fg; c.fillRect(x0, 0, Math.max(3, x1 - x0), 1); c.fillRect(x0, hgt - 1, Math.max(3, x1 - x0), 1);
+  }
+  function setStart(sec, quiet) {
+    start = Math.max(0, Math.min(dur - len, Math.round(sec)));
+    const n = peaks.length, part = peaks.slice(Math.floor(start / dur * n), Math.max(Math.floor(start / dur * n) + 1, Math.ceil((start + len) / dur * n)));
+    scene.bars = M.storyBars(part, M.STORY_BARS);
+    say.textContent = `${fmtTime(start)} to ${fmtTime(start + len)} of ${fmtTime(dur)}`;
+    pick.setAttribute('aria-valuemax', dur - len); pick.setAttribute('aria-valuenow', start); pick.setAttribute('aria-valuetext', say.textContent);
+    drawPick(); look(.5);
+    if (a && !quiet) hear();
+  }
+  /* listening to the part before making it: the preview fills as the video will */
+  const hush = () => { if (a) { a.pause(); a.removeAttribute('src'); a = null; } heard.replaceChildren(I('play'), 'Listen'); if (!ctl && !url) look(.5); };
+  function hear() {
+    if (a) a.pause();
+    P.E.pause();
+    const me = a = new Audio(src), from = start;
+    me.addEventListener('loadedmetadata', () => { me.currentTime = from; }, { once: true });
+    me.play().catch(() => { if (a === me) hush(); });
+    heard.replaceChildren(I('pause'), 'Stop');
+    const tick = () => { if (a !== me) return; const at = (me.currentTime - from) / len; if (at >= 1 || me.ended) return hush(); look(Math.max(0, at)); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  heard.onclick = () => a ? hush() : hear();
+  {
+    let drag = false;
+    const to = (e, quiet) => { const r = pick.getBoundingClientRect(); setStart((e.clientX - r.left) / r.width * dur - len / 2, quiet); };
+    pick.addEventListener('pointerdown', e => { drag = true; pick.setPointerCapture(e.pointerId); to(e, true); });
+    pick.addEventListener('pointermove', e => drag && to(e, true));
+    const up = () => { if (drag) { drag = false; if (a) hear(); } };
+    pick.addEventListener('pointerup', up); pick.addEventListener('pointercancel', up);
+    pick.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[e.key]; if (d) { e.preventDefault(); setStart(start + d * (e.shiftKey ? 10 : 1)); } });
+  }
+  const lenSeg = h('div.seg', { role: 'group', 'aria-label': 'How long the video is' }, lens.map(l => h('button', { type: 'button', 'data-len': l, onclick: () => { len = l; choose(); setStart(start); } }, `${l} s`)));
+  const lensOn = () => lenSeg.querySelectorAll('button').forEach(b => { const on = +b.dataset.len === len; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+
+  const name = (t.title || 'track').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + ' story.mp4';
+  const closeB = label => h('button.btn', { type: 'button', onclick: () => closeModal() }, label);
+  function choose() {
+    if (url) { URL.revokeObjectURL(url); url = null; shot.replaceChildren(cv); }
+    lensOn();
+    side.replaceChildren(h('h5', 'Which part?'), pick, say, h('div.story-row', lenSeg, heard),
+      way ? h('p.msg', way === 'record' ? 'This browser records the video while the part plays, so making it takes as long as the part is.' : 'The waveform in the video is drawn from the sound itself, so it is finer than this preview.')
+        : h('p.msg.err', 'This browser can’t make videos. Open your site on your phone, or in a current Safari or Chrome.'));
+    foot.replaceChildren(closeB('Cancel'), h('button.btn.solid', { type: 'button', disabled: !way, onclick: make }, 'Make the video'));
+    requestAnimationFrame(drawPick);
+  }
+  async function make() {
+    hush();
+    const status = h('p.dlg-lead', { role: 'status' }, 'Reading the audio…'), bar = h('i'), mine = ctl = new AbortController();
+    side.replaceChildren(h('h5', `${fmtTime(start)} to ${fmtTime(start + len)}`), status, h('div.bar.story-bar', bar), h('p.msg', 'Keep this page open and in front until it is finished.'));
+    foot.replaceChildren(h('button.btn', { type: 'button', onclick: () => mine.abort() }, 'Stop'));
+    try {
+      const pcm = await M.storyAudio(src, { start, len, duration: t.duration });
+      if (mine.signal.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
+      scene.bars = M.storyBars(pcm, M.STORY_BARS);
+      status.textContent = way === 'record' ? 'Recording the video…' : 'Making the video…';
+      const blob = await M.storyMake(cv, scene, pcm, { way, signal: mine.signal, on: f => upV(bar, f * 100) });
+      if (shut) return;
+      ctl = null; done(blob, pcm.duration);
+    } catch (e) {
+      if (shut) return;
+      ctl = null; choose(); setStart(start);
+      if (e.name !== 'AbortError') toast(e.message && /[.!?]$/.test(e.message) ? e.message : 'The video could not be made on this device. Try a shorter part, or another browser.');
+    }
+  }
+  function done(blob, secs) {
+    url = URL.createObjectURL(blob);
+    const file = new File([blob], name, { type: 'video/mp4' }), can = !!navigator.canShare?.({ files: [file] });
+    shot.replaceChildren(h('video.story-cv', { src: url, controls: true, loop: true, playsInline: true, 'aria-label': 'The finished video' }));
+    side.replaceChildren(h('h5', 'Your video is ready'),
+      h('div.kv', [['Length', `${Math.round(secs)} s`], ['Size', fmtSize(blob.size)], ['Shape', '1080 × 1920']].map(([k, x]) => h('div', h('span', k), x))),
+      h('p.msg', can ? 'Share opens this device’s share sheet. On a phone, choose Instagram there, then Story.' : 'This browser can’t hand a video to other apps. Save it, then add it to your story from your photos or files.'),
+      h('p.msg', 'It exists only on this device, and only until you close this window.'));
+    foot.replaceChildren(h('button.btn', { type: 'button', onclick: () => { choose(); setStart(start); } }, 'Another part'),
+      h('a.btn' + (can ? '' : '.solid'), { href: url, download: name }, I('down'), 'Save video'),
+      can && h('button.btn.solid', { type: 'button', onclick: async () => { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing did not work here. Save the video instead.'); } } }, I('share'), 'Share…'));
+  }
+  openModal(h('div.dlg.story', h('h2', 'Story video'),
+    h('p.dlg-lead', `A part of “${t.title}” as an upright video for a phone story: the cover, the title and the waveform, which fills as the music plays. It is made on this device.`),
+    h('div.story-main', shot, side), foot));
+  $('#modal .sheet').classList.add('sheet-dlg');
+  S.askDone = () => { shut = true; ctl?.abort(); hush(); if (url) URL.revokeObjectURL(url); };   // closing it any way stops what runs
+  choose(); setStart(loudest(len));
 }
 
 /* "Who is it for?": suggests the people you already made links for (and your team). Picking one says who they are
