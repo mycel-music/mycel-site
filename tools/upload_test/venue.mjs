@@ -110,15 +110,30 @@ try {
         for (let t; (t = w.nextNode());) if (/\b(undefined|NaN|null|false)\b/.test(t.data) && !t.parentElement.closest('script, textarea')) hits.push(t.data.trim().slice(0, 40)); return hits; });
       await page.goto(site.front + '/admin/releases'); await page.waitForSelector('.sec');
 
+      /* files that name a label and a catalogue number in their tags: a mix starts without them */
+      const tagged = n => tone(join(dir, `set ${tag} ${n}.flac`), 8 + wavs.push(1) / 10, 44100, 'flac', '-metadata', 'LABEL=Tagged Records', '-metadata', 'CATALOGNUMBER=TAG001');
+      const pane = s => page.locator('.up-pane:not([hidden])').locator(s), D = '.up-pane:not([hidden])';
+      const startUp = async (type, file) => {
+        await press(page.getByRole('button', { name: 'Add music' }).first());
+        await press(pane('.up-opt').filter({ hasText: type }));
+        const [fc] = await Promise.all([page.waitForEvent('filechooser'), press(page.locator('.up-pick'))]); await fc.setFiles(file);
+        await page.waitForFunction(() => UP.files.length === 1 && UP.pl);
+        await press(page.getByRole('button', { name: 'Next: Details' }));
+      };
+      const labCat = () => Promise.all(['Label', 'Catalogue number'].map(f => field(D, f).locator('input').inputValue()));
+      await startUp('A release', tagged('a'));
+      check((await labCat()).join('|') === 'Tagged Records|TAG001', `${at}: a release takes its label and catalogue number from the file’s tags`, (await labCat()).join('|'));
+      await press(page.locator('.up-step').first()); await press(pane('.up-opt').filter({ hasText: 'A mix or live set' }));
+      if ((await page.evaluate(() => UP.step)) !== 3) await press(page.getByRole('button', { name: 'Next: Details' }));
+      await page.waitForSelector(`${D} label.f:has-text("Recorded at")`);
+      await page.waitForFunction(() => UP.finished, null, { timeout: 120000 }); await page.evaluate(() => UP.saves);
+      const turned = await site.api('GET', '/api/p/' + await page.evaluate(() => UP.pl.slug));
+      check((await labCat()).join('|') === '|' && turned.kind === 'mix' && !turned.label && !turned.catno, `${at}: turned into a mix, what the tags put there goes again, on the site too`, JSON.stringify([await labCat(), turned.kind, turned.label, turned.catno]));
+      await page.evaluate(() => UP && upClose());
+
       /* Add music: a mix with its place */
-      const file = tone(join(dir, `set ${tag}.wav`), 8 + wavs.push(1) / 10, 44100, 'pcm_s16le');
-      await press(page.getByRole('button', { name: 'Add music' }).first());
-      const pane = s => page.locator('.up-pane:not([hidden])').locator(s);
-      await press(pane('.up-opt').filter({ hasText: 'A mix or live set' }));
-      const [fc] = await Promise.all([page.waitForEvent('filechooser'), press(page.locator('.up-pick'))]); await fc.setFiles(file);
-      await page.waitForFunction(() => UP.files.length === 1 && UP.pl);
-      await press(page.getByRole('button', { name: 'Next: Details' }));
-      const D = '.up-pane:not([hidden])';
+      await startUp('A mix or live set', tagged('b'));
+      check((await labCat()).join('|') === '|', `${at}: a mix starts with an empty label and catalogue number, whatever its tags say`, (await labCat()).join('|'));
       const words = await page.locator(D).textContent();
       check(/Party or night/.test(words) && /Recorded at/.test(words) && /City/.test(words) && /Country/.test(words) && await field(D, 'Label').count() === 1 && !/Recorded at, or label/.test(words), `${at}: Add music asks a mix for its party, place, city, country, and a plain Label`);
       for (const [name, v] of [['Party or night', 'Spore Social'], ['Recorded at', 'Hyphae Hall'], ['City', 'Lichenburg'], ['Label', 'Bench Records']]) { const i = field(D, name).locator('input'); await i.fill(v); await i.blur(); }

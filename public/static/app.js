@@ -4764,7 +4764,10 @@ async function upAdd(list) {
     if (!first) return;
     if (!U.chosen) { U.kind = upGuess(U.files); U.chosen = U.guessed = true; U.dropped = false; }
     if (!U.title) U.title = first.tags.album || (first.path.includes('/') ? first.path.split('/').slice(-2)[0] : '') || (U.files.length === 1 || U.kind === 'mix' ? first.title : '') || (U.kind === 'loose' ? 'New tracks' : 'New release');
-    if (!U.pl) for (const [k, v] of [['date', readDate(first.tags.date).iso], ['label', first.tags.label || first.tags.organization || first.tags.publisher], ['catno', first.tags.catalognumber || first.tags.catalog]]) if (v && !U[k]) U[k] = String(v).slice(0, 200);
+    /* from the first file's tags; a mix's label and catalogue number start empty (a series or podcast is written in by hand).
+       U.tagged: what came from tags, so it can go again if the type becomes a mix (upKind) */
+    if (!U.pl) for (const [k, v] of [['date', readDate(first.tags.date).iso], ['label', first.tags.label || first.tags.organization || first.tags.publisher], ['catno', first.tags.catalognumber || first.tags.catalog]])
+      if (v && !U[k] && !(U.kind === 'mix' && UP_MIX_EMPTY.includes(k))) U[k] = (U.tagged ||= {})[k] = String(v).slice(0, 200);
     if (pic && !U.pic) U.pic = pic.file;   // a picture among the files is the cover, if the tags have none
     upDraw();
     await upPl(U);
@@ -4963,12 +4966,14 @@ function upCard(name, value, cur, title, text, side, pick) {   // one choice amo
   return h('label.up-opt', h('input', { type: 'radio', name, value, checked: cur === value, onchange: () => pick(value) }), h('b', title), side && h('span.up-opt-n', side), h('small', text));
 }
 const upPlKind = k => k === 'loose' ? 'playlist' : k === 'mix' ? 'mix' : 'release';   // what the choice is saved as
+const UP_MIX_EMPTY = ['label', 'catno'];   // a mix starts without them, whatever its file's tags say
 function upKind(k) {
   const U = UP;
   if (U.chosen && U.kind === k) return upStep(2);
-  const was = upPlKind(U.kind), now = upPlKind(k);
+  const was = upPlKind(U.kind), now = upPlKind(k), clear = {};
+  if (now === 'mix') for (const f of UP_MIX_EMPTY) if (U.tagged?.[f] && U[f] === U.tagged[f]) U[f] = clear[f] = '';   // only what the tags put there, not what was typed
   U.kind = k; U.chosen = true; U.guessed = false; U.step = 2;
-  if (U.pl && was !== now) upSaves(U, async () => { Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, { kind: now })); });
+  if (U.pl && (was !== now || Object.keys(clear).length)) upSaves(U, async () => { Object.assign(U.pl, await api('admin/playlist/' + U.pl.id, { kind: now, ...clear })); });
   upDraw();
 }
 function upPick(folder) {   // the browser's own file window
