@@ -2,6 +2,17 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-14.2",
+      "date": "2026-12-14",
+      "lines": [
+        "After an upload you can open the release on your phone: “Open it on your phone” shows a code to scan with the phone’s camera. It opens through a private link called “My phone”, which plays the music and does not download it.",
+        "Every Copy button now says “Copied”, and a short note names what was copied.",
+        "A new private link plays the music and does not allow downloads unless you tick “can download”. Links you already made stay as they are.",
+        "Set-up → Address is now called Domain, and First steps says where to connect a domain you already have.",
+        "Turning on automatic updates starts with what to press, in three steps."
+      ]
+    },
+    {
       "version": "2026-12-14.1",
       "date": "2026-12-14",
       "lines": [
