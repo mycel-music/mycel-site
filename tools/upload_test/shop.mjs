@@ -15,6 +15,8 @@ const rel = o => ({ kind: 'release', visibility: 'public', artist: 'Test Artist'
 { const t = tr({}), o = offerOf(rel({}), [t], S);   // a release: the artist's own track takes the default price
   check(o && o.tracks[t.id].mp3 === 150 && o.tracks[t.id].lossless === 250 && !o.whole, 'release: own track sold at the default price'); }
 { const t = tr({}); check(offerOf(rel({}), [t], none) === null, 'release: no default price, nothing for sale'); }
+{ const t = tr({}), m = tr({ lossless: 0, flac_size: 0 }), o = offerOf(rel({ price: 500 }), [t, m], { ...S, shop_lossless: 'same' });   // one price for every format (a pilot: "I don't like having to pay extra for lossless")
+  check(o && o.tracks[t.id].lossless === 150 && o.tracks[t.id].mp3 === 150 && o.whole.lossless === 500 && o.tracks[m.id].lossless === null, 'one price for every format: lossless costs what MP3 costs, and an MP3-only track still has no lossless'); }
 { const t = tr({ sale: 0 }); check(offerOf(rel({ price: 500 }), [t], S) === null, 'release: an unticked track is not sold, and the release not whole'); }
 { const t = tr({ artist: 'Somebody Else' }); check(!forSale(t, rel({ artist: 'Various' })), 'release: another artist’s track is off by itself'); }
 

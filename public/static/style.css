@@ -2088,6 +2088,8 @@ html:has(.up-pill) #toast { bottom: calc(var(--player) + var(--sp-4) + env(safe-
 .sell-stop.done small { color: var(--ok); } .sell-stop.now small { color: var(--acc); } .sell-stop.later b { color: var(--mut); }
 .sell-stop.sel { box-shadow: inset 0 -2px 0 var(--fg); }
 .sell-path + .sec { margin-top: var(--sp-4); }
+.sell-two { display: grid; grid-template-columns: 220px minmax(0, 280px); gap: var(--sp-3); align-items: end; }
+@media (max-width: 699px) { .sell-two { grid-template-columns: 1fr; gap: 0; } }
 .sell-def { max-width: 220px; } .sell-def input { font-variant-numeric: tabular-nums; }
 .sell-keep { margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); color: var(--body); } .sell-keep b { color: var(--fg); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
 .sell-heavy { display: grid; gap: var(--sp-1); border: 1px solid var(--line); border-left: 2px solid var(--acc); border-radius: var(--r); padding: var(--sp-3); margin: 0 0 var(--sp-4); font-size: var(--fs-small); color: var(--body); }

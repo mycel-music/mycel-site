@@ -46,7 +46,7 @@ const MODULES = {
 };
 const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
-  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', tip_after: '5', fan_price: '', fan_text: '',
+  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', tip_after: '5', fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
@@ -1578,13 +1578,14 @@ async function zipResponse(c, entries, cover, filename, known) {
    Admin → Sell your music switches it: off, only you (signed in as admin), or everyone; payments go to the PayPal sandbox or the
    live account. Secrets (pasted into Cloudflare): PAYPAL_CLIENT_ID + PAYPAL_SECRET (live),
    PAYPAL_SANDBOX_CLIENT_ID + PAYPAL_SANDBOX_SECRET (test money).
-   A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more.
+   A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more, unless the artist chose one price for every format (shop_lossless 'same').
    Only tracks with the "for sale" tick are sold: preset on for the artist's own tracks and remixes (the name or an alias in
    Admin → Your page → Profile), off for other
    artists' tracks and their remixes, and off for a mix or live set (kind 'mix': mostly other people's music), which the
    default price never puts on sale: only its own tick or a price of its own does. The buyer is sent to PayPal, comes back to /shop/return, and the Worker captures
    the payment with PayPal itself before any download opens. Each order gets a personal link (/order/<token>). */
 const LOSSLESS_EXTRA = 100, ORDER_DAYS = 30, DL_MAX = 10;
+const llExtra = s => s.shop_lossless === 'same' ? 0 : LOSSLESS_EXTRA;   // one price for every format, if the artist chose so
 /* the artist's name and aliases (Admin → Your page → Profile), as one regex alternative for whole-word matches */
 const artistNames = s => [s.artist, ...String(s.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
 const namesRx = s => artistNames(s).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '(?!)';
@@ -1608,13 +1609,13 @@ async function shopOpen(c) { const s = await c.settings(); return s.shop === 'on
 async function shopReady(c) { const s = await c.settings(); return await shopOpen(c) && ppKeys(c.env, s.shop_env === 'live' ? 'live' : 'sandbox').every(Boolean); }
 function offerOf(p, tracks, s) {
   if (p.visibility === 'fan') return null;   // superfan playlists are unreleased music: streaming only, never sold (26 Nov)
-  const base = +s.shop_track_price || 0, items = {};
+  const base = +s.shop_track_price || 0, items = {}, extra = llExtra(s);
   for (const t of tracks) {
     const cents = t.price > 0 ? t.price : base;
-    if (forSale(t, p) && cents > 0) items[t.id] = { mp3: cents, lossless: hasLossless(t) ? cents + LOSSLESS_EXTRA : null };
+    if (forSale(t, p) && cents > 0) items[t.id] = { mp3: cents, lossless: hasLossless(t) ? cents + extra : null };
   }
   const whole = p.price > 0 && tracks.length && tracks.every(t => forSale(t, p))
-    ? { mp3: p.price, lossless: tracks.some(hasLossless) ? p.price + LOSSLESS_EXTRA : null, count: tracks.length } : null;
+    ? { mp3: p.price, lossless: tracks.some(hasLossless) ? p.price + extra : null, count: tracks.length } : null;
   return whole || Object.keys(items).length ? { currency: 'EUR', whole, tracks: items, test: s.shop_env !== 'live', tax: s.shop_tax_note || '' } : null;
 }
 const plTracks = (c, pid) => c.all('SELECT t.* FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', pid);
@@ -1967,10 +1968,10 @@ async function admShop(c) {
   await c.run("DELETE FROM orders WHERE status='new' AND created < ?", now() - 2 * 86400);
   const [ks, kl] = await Promise.all([ppCheck(e, 'sandbox'), ppCheck(e, 'live')]);
   const key = k => k.ok ? 'ok' : k.error === 'missing' ? 'missing' : k.error === 'unreachable' ? 'unreachable' : 'rejected' + (k.hint ? ' (' + k.hint + ')' : '');
-  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, tip_after: s.tip_after, fan_price: s.fan_price, fan_text: s.fan_text },
+  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, shop_lossless: s.shop_lossless, tip_after: s.tip_after, fan_price: s.fan_price, fan_text: s.fan_text },
     fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
     ready: { live: kl.ok, sandbox: ks.ok, keys: { live: key(kl), sandbox: key(ks) }, mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
-    extra: LOSSLESS_EXTRA,
+    extra: llExtra(s),
     playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), auto: t.sale == null, notag: noTags(t) })) })),
     orders: orders.map(o => ({ ...o, no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
 }

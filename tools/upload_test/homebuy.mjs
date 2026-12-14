@@ -102,6 +102,22 @@ try {
         const after = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => b.querySelector('small').innerText.trim().toLowerCase()));
         globalThis.tried = true;   // the site is one for every size and browser: from here on Try it is done
         check(after[1] === 'done' && after[2] === 'next' && await page.locator('.sell-stop.sel').getAttribute('data-step') === '2', `${engine} ${sz}: after it, Try it is done and the page opens at PayPal, the next step`, after.join());
+        await step(0); await page.waitForSelector('.shop-list .rel');
+        /* one price for every format (a pilot artist does not want to charge extra for lossless): a choice, off until it is picked */
+        const ll = page.locator('label.f', { has: page.locator('span', { hasText: /^Lossless costs$/ }) }).locator('.dd');
+        check(/more than MP3/.test(await ll.innerText()) && /lossless is 1,00\s€ more/.test(await page.locator('.sec-top + .msg').first().innerText()), `${engine} ${sz}: lossless costs 1,00 € more until the artist chooses otherwise`, await ll.innerText());
+        await ll.evaluate(b => b.click()); await page.locator('[role=option]', { hasText: 'The same as MP3' }).evaluate(b => b.click());
+        await page.waitForFunction(() => /Every format costs the same/.test(document.querySelector('.sec-top + .msg')?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        const cap = await page.locator('.rel-price span').first().innerText(), llc = (await page.locator('.rel-ll').allInnerTexts()).join('');
+        check(/Every format costs the same/.test(await page.locator('.sec-top + .msg').first().innerText()) && /^price €$/i.test(cap) && !/lossless/i.test(llc), `${engine} ${sz}: chosen, the Prices step says so, the price column is no longer “MP3 €”, and no second price stands beside it`, cap + ' | ' + llc);
+        await page.goto(site.front + '/'); await page.waitForTimeout(1000);
+        await page.locator('#releases .card-buy').first().evaluate(b => b.click()); await page.waitForTimeout(900);
+        const buy = (await page.locator('.dlg.buy').innerText().catch(() => '')).replace(/\u00a0/g, ' ');
+        check(/Lossless \(FLAC, WAV or AIFF\) \+ MP3 [–—] 6,00 €/.test(buy) && !/7,00/.test(buy), `${engine} ${sz}: the Buy window then offers lossless with the MP3s for the release’s one price`, buy.slice(0, 200));
+        const opts = await page.evaluate(() => { const d = document.querySelector('.dlg.buy .dd, .dlg.buy select'); d?.click?.(); return [...document.querySelectorAll('.dlg.buy [role=option], .dlg.buy option, [role=listbox] [role=option]')].map(o => o.textContent); });
+        check(!opts.some(o => /MP3 320/.test(o)), `${engine} ${sz}: and has no cheaper MP3-only choice`, opts.join(' | '));
+        await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await set({ shop_lossless: 'extra' });
+        await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.sell-path');
         await step(0); await page.waitForSelector('.shop-list .rel'); }
       const line = await page.evaluate(() => [...document.querySelectorAll('p.msg')].map(x => x.innerText).find(x => /not for sale|sold whole/.test(x) && !/Prices are for MP3/.test(x)) || '');
       check(line === '2 releases sold whole, each track by track too · 1 sold track by track only · 2 not for sale, one of them a mix or live set', `${engine} ${sz}: the line over the price list says what is sold whole, what track by track, and that a mix is among those not for sale`, line);

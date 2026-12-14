@@ -2684,7 +2684,8 @@ function openBuy(p, t) {
   const sum = () => { total.textContent = pf.cents() != null ? eur(pf.cents()) : '—'; }; pf.onchange = sum;
   const draw = first => {
     const c = item(), keep = first ? 'lossless' : tier.value;
-    tier.set([c.lossless && ['lossless', `Lossless (FLAC, WAV or AIFF) + MP3 — ${eur(c.lossless)}`], ['mp3', `MP3 320 — ${eur(c.mp3)}`]], keep === 'lossless' && c.lossless ? 'lossless' : 'mp3');
+    const one = c.lossless && c.lossless === c.mp3;   // the artist charges the same for every format: lossless comes with the MP3s, so there is nothing to choose
+    tier.set([c.lossless && ['lossless', `Lossless (FLAC, WAV or AIFF) + MP3 — ${eur(c.lossless)}`], !one && ['mp3', `MP3 320 — ${eur(c.mp3)}`]].filter(Boolean), (keep === 'lossless' || one) && c.lossless ? 'lossless' : 'mp3');
     pf.set(c[tier.value]); sum();
   };
   what.onchange = () => draw(); tier.onchange = () => { pf.set(item()[tier.value]); sum(); };
@@ -3738,6 +3739,9 @@ async function viewAdmin(tab, quiet) {
     const env = pick([['live', 'Real money'], ['sandbox', 'PayPal’s play money (sandbox)']], st.shop_env, 'Money in use');
     const homeBuy = pick([['off', 'Off — no prices in the lists'], ['on', 'On — a price under each release']], st.shop_home_buy || 'off');
     autoSave(homeBuy, st, 'shop_home_buy');
+    const same = !sh.extra, priceCap = same ? 'Price €' : 'MP3 €';
+    const llPick = pick([['extra', `${eur(100)} more than MP3`], ['same', 'The same as MP3']], st.shop_lossless || 'extra', 'Lossless costs');
+    autoSave(llPick, st, 'shop_lossless', { after: redraw('shop_lossless') });
     const def = inp('e.g. 1,50'), tax = inp('e.g. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.');
     def.value = base ? (base / 100).toFixed(2) : ''; tax.value = st.shop_tax_note || '';
     const fanP = inp('empty = not on sale'), fanT = h('textarea', { rows: 4, placeholder: fanDeal() }); fanP.inputMode = 'decimal'; fanP.value = +st.fan_price ? (st.fan_price / 100).toFixed(2) : ''; fanT.value = st.fan_text || '';
@@ -3786,14 +3790,14 @@ async function viewAdmin(tab, quiet) {
       const pin = price(p.price, '—', async v => {
         if (toCents(v) > 0 && !(p.price > 0) && !await offerOk(p, p.tracks)) { pin.value = ''; return; }
         if (await save({ kind: 'playlist', id: p.id, price: v })) { p.price = toCents(v); redo(); } });
-      pin.setAttribute('aria-label', 'Release price, MP3, in euro');
+      pin.setAttribute('aria-label', same ? 'Release price in euro' : 'Release price, MP3, in euro');
       const head = h('div.rel-head',
         h('button.rel-tog', { 'aria-expanded': String(open), title: open ? 'Hide tracks' : 'Show tracks', onclick: () => { open ? openSet.delete(p.id) : openSet.add(p.id); redo(); } },
           h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '', loading: 'lazy' }),   // without a cover, the same drawn picture as in Library
           h('span.g', h('b', p.title), h('small', [p.kind, (p.date || '').slice(0, 4), p.visibility !== 'public' && p.visibility, `${on.length}/${p.tracks.length} tracks`, issues.length ? 'check tags' : 'tags OK'].filter(Boolean).join(' · ')))),
         chip,
-        h('label.rel-price', h('span', 'MP3 €'), pin),
-        h('span.rel-ll', whole ? eur(p.price + sh.extra) : blocked ? 'not whole' : '', whole && h('small', 'lossless')));
+        h('label.rel-price', h('span', priceCap), pin),
+        h('span.rel-ll', whole && !same ? eur(p.price + sh.extra) : blocked ? 'not whole' : '', whole && !same && h('small', 'lossless')));
       const body = open && h('div.rel-body',
         blocked && h('p.msg', 'This release has a price but is not sold whole, because some tracks are not ticked. Buyers can still get the ticked tracks one by one.'),
         h('div.rel-tools',
@@ -3801,7 +3805,7 @@ async function viewAdmin(tab, quiet) {
             : h('span.rel-tags', { title: 'Every download gets fresh tags from this release’s details, and nothing is missing.' }, I('check'), 'Tags OK'),
           (whole || single[0]) && h('button.btn.sm', { title: 'A paid order without PayPal, to see the download page', onclick: () => test(p, whole ? null : single[0]) }, 'Test order'),
           h('a.btn.sm', { href: '/p/' + p.slug }, 'Open release')),
-        h('div.trk.hd', h('span'), h('span', '#'), h('span', 'Track'), h('span.r', 'MP3 €'), h('span.r', 'Lossless')),
+        h('div.trk.hd', h('span'), h('span', '#'), h('span', 'Track'), h('span.r', priceCap), h('span.r', same ? 'Formats' : 'Lossless')),
         p.tracks.map((t, i) => { const c = t.price || base;
           return h('div.trk' + (t.sale ? '' : '.off'),
             h('input', { type: 'checkbox', checked: !!t.sale, 'aria-label': 'For sale: ' + t.title, onchange: async e => {
@@ -3810,7 +3814,7 @@ async function viewAdmin(tab, quiet) {
             h('span.n', String(i + 1)),
             h('span.ti', t.title, t.artist && t.artist !== p.artist ? h('small', t.artist) : null, !t.lossless && h('small', 'MP3 only')),
             price(t.price, base ? (base / 100).toFixed(2) : '—', async v => { if (await save({ kind: 'track', id: t.id, price: v })) { t.price = toCents(v); redo(); } }),
-            h('span.r', !t.sale ? 'not sold' : !c ? '—' : t.lossless ? eur(c + sh.extra) : 'MP3 only')); }));
+            h('span.r', !t.sale ? 'not sold' : !c ? '—' : !t.lossless ? 'MP3 only' : same ? 'Lossless + MP3' : eur(c + sh.extra))); }));
       return p._el = h('div.rel' + (open ? '.open' : ''), { 'data-id': p.id }, head, body);
     };
     const rels = sh.playlists.filter(p => p.tracks.length);
@@ -3941,8 +3945,8 @@ const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes'))
           admIc(stateOf(i) === 'later' ? 'moon0' : m), h('b', t), h('small', stateOf(i) === 'done' ? [I('check'), 'Done'] : stateOf(i) === 'now' ? 'Next' : 'Later'))));
       const stepLink = (i, text) => h('button.lnk', { type: 'button', onclick: () => stepTo(i) }, text);
       const steps = [
-        () => section('Prices', { about: `Set what one track costs. Prices are for MP3; lossless is always ${eur(sh.extra)} more. A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? '' : ' — none set, so it is not sold singly'}. A mix or live set is not for sale until you tick it or give it a price.` },
-          h('div.measure-m', h('label.f.sell-def', h('span', 'One track (MP3), €'), def), keepDef),
+        () => section('Prices', { about: `Set what one track costs. ${same ? 'Every format costs the same: a buyer gets lossless and MP3 for one price.' : `Prices are for MP3; lossless is ${eur(sh.extra)} more.`} A release with a price is sold whole when every track on it is ticked. A track without its own price costs the default${base ? '' : ' — none set, so it is not sold singly'}. A mix or live set is not for sale until you tick it or give it a price.` },
+          h('div.measure-m', h('div.sell-two', h('label.f.sell-def', h('span', same ? 'One track, €' : 'One track (MP3), €'), def), h('label.f', h('span', 'Lossless costs'), llPick)), keepDef),
           h('div.shop-bar', find, show), listEl),
         () => section('Try it', { form: true, about: 'Make a test order before you touch PayPal. No money moves. You see exactly what a buyer gets.' },
           h('ul.sell-dots', h('li', 'The download page opens, as a buyer sees it after paying.'),
