@@ -2,6 +2,16 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-15.3",
+      "date": "2026-12-15",
+      "lines": [
+        "Sharing a track is one button in its row now: Share opens a small menu with Copy link, Story video… and, for you and members who may share, Private link…. What doesn’t apply to a track is left out.",
+        "Copy link copies an address that opens your release at that track and marks it. Nothing plays until the visitor presses play.",
+        "On a phone the price of a single track shows too: in a release’s rows, on a second line with Share, Details and Download, and in the featured release on your home page.",
+        "The Buy window says whether it offers the whole release or a single track."
+      ]
+    },
+    {
       "version": "2026-12-15.2",
       "date": "2026-12-15",
       "lines": [
