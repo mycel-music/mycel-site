@@ -111,7 +111,7 @@ try {
         await page.goto(site.front + '/'); await page.waitForTimeout(1000);
         await page.locator('#releases .card-buy').first().evaluate(b => b.click()); await page.waitForTimeout(900);
         const buy = (await page.locator('.dlg.buy').innerText().catch(() => '')).replace(/\u00a0/g, ' ');
-        check(/FLAC, WAV or AIFF, and the MP3s\s+6,00 €/.test(buy) && !/7,00/.test(buy), `${engine} ${sz}: the Buy window then offers lossless with the MP3s for the release’s one price`, buy.slice(0, 200));
+        check(/Lossless \+ MP3\s+FLAC, WAV or AIFF\s+6,00 €/.test(buy) && !/7,00/.test(buy), `${engine} ${sz}: the Buy window then offers lossless with the MP3s for the release’s one price`, buy.slice(0, 200));
         const opts = await page.locator('.buy-fmt').allInnerTexts();
         check(opts.length === 1 && !opts.some(o => /320/.test(o)), `${engine} ${sz}: and has no cheaper MP3-only choice`, opts.join(' | '));
         await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await set({ shop_lossless: 'extra' });

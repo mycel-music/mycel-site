@@ -2854,7 +2854,7 @@ function openBuy(p, t) {
   } });
   const sum = () => { pay.textContent = pf.cents() != null ? `Pay ${eurNb(pf.cents())} with PayPal` : 'Pay with PayPal'; }; pf.onchange = sum;
   const draw = () => {
-    const c = item(), x = p.tracks.find(y => y.id === what.value), one = c.lossless && c.lossless === c.mp3, MP3 = ['mp3', 'MP3', '320 kbit/s, plays everywhere', c.mp3], LL = ['lossless', 'Lossless + MP3', 'FLAC, WAV or AIFF, and the MP3s', c.lossless];
+    const c = item(), x = p.tracks.find(y => y.id === what.value), one = c.lossless && c.lossless === c.mp3, MP3 = ['mp3', 'MP3', '320 kbit/s, plays everywhere', c.mp3], LL = ['lossless', 'Lossless + MP3', 'FLAC, WAV or AIFF', c.lossless];
     const list = one ? [LL] : c.lossless ? [MP3, LL] : [MP3];
     if (!list.some(f => f[0] === tier)) tier = list[0][0];
     name.textContent = x ? x.title : p.title; sub.textContent = x ? `Track from ${p.title} · ${x.artist || p.artist || S.site.settings.artist}` : `${o.whole.count} track${o.whole.count === 1 ? '' : 's'} · ${p.artist || S.site.settings.artist}`;

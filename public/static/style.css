@@ -1161,15 +1161,15 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .card-w { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .card-w > .card { align-self: stretch; }
 .btn.sm.buy-t.card-buy { top: 0; margin-top: var(--sp-2); }
-.buy .f { margin-top: var(--sp-3); } .buy .consent:last-child { padding-bottom: var(--sp-4); }
+.buy .f { margin-top: var(--sp-3); } .buy .dlg-btns { margin-top: var(--sp-3); } .buy .dlg-btns + .consent { margin-top: var(--sp-3); }
 /* what is being bought, then the format as one or two cards; a card is a radio button, so the arrow keys work */
-.buy-what { display: flex; gap: var(--sp-3); align-items: center; margin: var(--sp-3) 0 var(--sp-4); } .buy-what img { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: var(--r); } .buy-what b { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.buy-what { display: flex; gap: var(--sp-3); align-items: center; margin: var(--sp-2) 0 var(--sp-3); } .buy-what img { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: var(--r); } .buy-what b { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 .buy-fmts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); margin-top: var(--sp-2); } .buy-fmts.one { grid-template-columns: 1fr; }
 .buy-fmt { position: relative; display: grid; grid-template-rows: auto 1fr auto; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
 .buy-fmt input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.buy-fmt b { font-weight: var(--fw-medium); } .buy-fmt small { color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-snug); } .buy-fmt > span { margin-top: var(--sp-2); font-size: var(--fs-lead); font-variant-numeric: tabular-nums; }
+.buy-fmt b { font-weight: var(--fw-medium); } .buy-fmt small { color: var(--mut); font-size: var(--fs-small); line-height: var(--lh-snug); } .buy-fmt > span { margin-top: var(--sp-1); font-size: var(--fs-lead); font-variant-numeric: tabular-nums; }
 .buy-fmt:has(:checked) { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg); } .buy-fmt:has(:focus-visible) { outline: 2px solid var(--acc); outline-offset: 2px; }
-.buy label.check { margin: var(--sp-4) 0 var(--sp-1); }
+.buy label.check { margin: var(--sp-3) 0 var(--sp-1); }
 .order .panel .inline { margin: var(--sp-4) 0 var(--sp-1); }
 .order-tracks { margin-top: var(--sp-4); }
 .checks { list-style: none; padding: 0; margin: var(--sp-3) 0; font-size: var(--fs-small); }
