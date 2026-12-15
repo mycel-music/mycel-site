@@ -540,6 +540,10 @@ body:has(.adm) { --max: 1240px; }
 .adm-item .tag { margin: 0; border-radius: var(--r-pill); }
 .adm-item:hover { background: var(--sunk); }
 .adm-none { margin: var(--sp-2); }
+/* over the list: show every page, or fold them into groups */
+.adm-all { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--h-ctl-s); padding: 0 var(--sp-2); border-radius: var(--r-m); text-align: left; color: var(--mut); font-size: var(--fs-small); }
+.adm-all:hover { background: var(--sunk); color: var(--fg); } .adm-all .adm-ic { width: 16px; height: 16px; justify-self: center; } .adm-all span { text-decoration: underline; text-underline-offset: 3px; }
+.adm-finding .adm-all { display: none; }   /* a search looks into every group anyway */
 /* the menu folded into groups (the setting adm_menu, Set-up → Features): a group is one row; a search looks into all of them */
 .adm-fold-h { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 16px; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--h-ctl-s); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-m); background: none; color: var(--body); font: inherit; font-size: var(--fs-text); text-align: left; cursor: pointer; }
 .adm-fold-h:hover { background: var(--sunk); }
@@ -574,6 +578,7 @@ body:has(.adm) { --max: 1240px; }
   .adm-item .adm-go { display: block; width: 16px; height: 16px; color: var(--dim); }
   .adm-fold-h { min-height: 48px; border-bottom: 1px solid var(--line); border-radius: 0; font-size: var(--fs-body); }
   .adm-fold-h:hover { background: none; }
+  .adm-all { min-height: 44px; }
   .adm-fold > .adm-item { padding-left: var(--sp-6); }
   .adm-fold.open { padding-bottom: 0; }
   .adm-head { grid-template-columns: 48px minmax(0, 1fr); gap: var(--sp-3); }

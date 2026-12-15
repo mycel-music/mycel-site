@@ -142,6 +142,19 @@ try {
       check(await rows(page) === 29 && !await page.locator('.adm-fold-h').count() && (await settings()).adm_menu === 'open' && await page.locator('[data-menu="open"]').getAttribute('aria-pressed') === 'true', '“Every page open” shows all 29 pages and is saved', `${await rows(page)} rows`);
       await page.locator('[data-menu="fold"]').click(); await page.waitForTimeout(900);
       check(await rows(page) === 8 && (await settings()).adm_menu === 'fold', '“Folded into groups” folds them again', `${await rows(page)} rows`);
+      { /* the button over the list: the same choice, without looking for it in the settings */
+        const all = page.locator('.adm-all'), box = await all.boundingBox(), first = await page.locator('.adm-grp').first().boundingBox();
+        check(await all.innerText() === 'Show every page' && box.y + box.height <= first.y + 1 && box.y < 300, 'a button over the list says “Show every page”', JSON.stringify(box));
+        await go(page, '/admin/profile'); await page.locator('[data-set="tagline"], .adm-pg input[type=text]').first().evaluate(e => { e.value = 'half typed'; });
+        await all.click(); await page.waitForTimeout(700);
+        check(await rows(page) === 29 && await all.innerText() === 'Fold into groups' && (await settings()).adm_menu === 'open' && await page.evaluate(() => [...document.querySelectorAll('.adm-pg input')].some(e => e.value === 'half typed')), 'pressed, every page shows, it is saved, and text being typed on the page stays', `${await rows(page)} rows`);
+        await shot(page, '05-menu-open'); await page.reload(); await page.waitForTimeout(900);
+        check(await rows(page) === 29, 'and it stays that way after a reload', `${await rows(page)} rows`);
+        await all.click(); await page.waitForTimeout(700);
+        check(await rows(page) === 1 + 5 - 1 && await page.locator('.adm-fold.open').getAttribute('data-g') === 'Your page' && (await settings()).adm_menu === 'fold', 'pressed again, the groups are back, the one of this page open', `${await rows(page)} rows`);
+        await shot(page, '05-menu-folded');
+        await go(page, '/admin/features'); await all.click(); await page.waitForTimeout(900);
+        check(await page.locator('[data-menu="open"]').getAttribute('aria-pressed') === 'true', 'and Features shows the same choice'); await all.click(); await page.waitForTimeout(900); }
       await page.locator('[data-fs="on"]').click(); await page.waitForTimeout(1000);
       check(/\/admin$/.test(page.url()) && await now(page) === 'Add your first music' && /3 of 5 done/.test(await cardText(page)) && !await page.locator('.fs-step.skip').count(), '“Show the first steps again”: what was done stays ticked, what was skipped is open again', page.url());
       { const dom = page.locator('.adm-pg .fs-foot a[data-fs="domain"]');
@@ -169,6 +182,7 @@ try {
       check(await page.locator('.adm-fold-h').count() === 6 && await rows(page) === 1, 'the list of pages is folded on a phone too');
       await shot(page, '07-phone-path'); await scan(page, 'the path on a phone');
       { const b = await card.locator('.fs-step.now .btn').boundingBox(); check(b.height >= 30 && b.x + b.width <= 390, 'the step’s button is inside the screen', JSON.stringify(b)); }
+      { const b = await page.locator('.adm-all').boundingBox(); check(b && b.height >= 40 && b.x + b.width <= 390, 'the button over the list is there on a phone, big enough for a thumb', JSON.stringify(b)); }
       await page.locator('.adm-fold-h', { hasText: 'Music' }).click();
       check(await rows(page) === 1 + 5, 'a group opens under its row', `${await rows(page)} rows`);
       await card.locator('[data-step="music"]').click(); await page.waitForTimeout(500);
@@ -212,15 +226,20 @@ try {
   await site.stop();
   site = await startSite(dir, NEW);
   { const s = await settings();
-    check(s.first_steps === 'off' && s.adm_menu === 'open', 'a site that was there before the update has the first steps put away and every page open', JSON.stringify([s.first_steps, s.adm_menu]));
+    check(s.first_steps === 'off' && s.adm_menu === 'fold', 'a site that was there before has the first steps put away, and its menu starts folded', JSON.stringify([s.first_steps, s.adm_menu]));
     await set({ artist: 'My music' });
     const browser = await pw[engines[0]].launch(engines[0] === 'chromium' ? { channel: 'chromium' } : {});
     const ctx = await browser.newContext({ viewport: sizes.laptop });
     await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
     const page = await ctx.newPage(); await page.goto(site.front + '/admin'); await page.waitForTimeout(1200);
-    check(await page.locator('#modal').isHidden() && !await page.locator('.fs-card, .fs-navrow, .adm-fold-h').count() && await page.locator('.adm-grp .adm-item:visible').count() === 29 && await page.locator('.ov-pills').isVisible(),
-      'its admin looks as before: no window, no path, all 29 pages');
+    check(await page.locator('#modal').isHidden() && !await page.locator('.fs-card, .fs-navrow').count() && await page.locator('.adm-fold-h').count() === 6 && await page.locator('.adm-all').isVisible() && await page.locator('.ov-pills').isVisible(),
+      'its admin: no window, no path, the six groups and the button that shows every page');
     await browser.close(); }
+  /* migration 14 on its own: what migration 8 had written goes, what someone chose stays */
+  for (const [was, menu, want, what] of [['off', 'open', 'fold', 'every page open, set by the earlier update: folded now'], ['seen off', 'open', 'open', 'every page open, chosen by the artist: stays open'], ['off', 'fold', 'fold', 'folded by the artist: stays folded']]) {
+    site.sql(`INSERT INTO settings(k, v) VALUES('first_steps', '${was}'), ('adm_menu', '${menu}') ON CONFLICT(k) DO UPDATE SET v=excluded.v; UPDATE settings SET v='13' WHERE k='schema';`);
+    await site.stop(); site = await startSite(dir, NEW);
+    check((await settings()).adm_menu === want, what, (await settings()).adm_menu); }
 } catch (e) { bad++; console.log('  FAIL the test stopped: ' + (e.stack || e)); }
 finally {
   await site.stop();

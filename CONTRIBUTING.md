@@ -133,8 +133,9 @@ in every change.
   `ADM_OLD`, so old links and bookmarks keep working. To point from one page to another, use `admSee()`.
 - **A new site starts with the first steps and a folded admin menu** (`fsCard()`, `fsName()` and the `.adm-fold` rows in
   `app.js`; the owner-only settings `first_steps` and `adm_menu`). A step is done when the site's own data says so, never
-  because someone clicked it; a new step goes into `FS_STEPS` and `fsSteps()`. A site that existed before never gets either
-  unasked (migration 8). The other tests put both away (`startSite()` without `fresh`), so after a change to the Overview,
+  because someone clicked it; a new step goes into `FS_STEPS` and `fsSteps()`. A site that existed before never gets the
+  first steps unasked (migration 8). The menu starts folded on every site (migration 14) and keeps what its button over the list
+  or Set-up → Features last said. The other tests put both away (`startSite()` without `fresh`), so after a change to the Overview,
   the sidebar, Set-up → Features or the start of Add music, also run
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/firststeps.mjs`: a site as the button makes it.
 - **The page's look** (presets, accents, own colours, background, type, order of the home sections) is all in

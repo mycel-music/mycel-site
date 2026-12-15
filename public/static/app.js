@@ -3794,6 +3794,7 @@ const ADM_ART = {
   password: '<circle class="f" cx="8" cy="12" r="4"/><path d="M12 12h8.5M17.5 12v3M20.5 12v2"/>',
   updates: '<circle class="f" cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 1 1-2.05-4.95M19.2 4.4v3.4h-3.4"/>',
   address: '<circle cx="12" cy="12" r="9"/><path class="f" d="M12 3c3.2 3.2 3.2 14.8 0 18c-3.2-3.2-3.2-14.8 0-18z"/><path d="M3.5 12h17" class="d"/>',
+  unfold: '<path d="M7 9l5-5 5 5M7 15l5 5 5-5"/>', fold: '<path d="M7 4l5 5 5-5M7 20l5-5 5 5"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>', back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>', next: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
   eye: '<path d="M2.5 12s3.5-6 9.5-6s9.5 6 9.5 6s-3.5 6-9.5 6s-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/>', eyeoff: '<path d="M3 12s3.5-6 9-6c2 0 3.6.7 5 1.7M21 12s-3.5 6-9 6c-2 0-3.6-.7-5-1.7M4 20L20 4"/>',
   up: '<path d="M6 14l6-6l6 6"/>', down: '<path d="M6 10l6 6l6-6"/>',
@@ -4539,7 +4540,7 @@ async function viewAdmin(tab, quiet) {
         return [section('Features', { form: true, about: 'Switch off what you don’t use: it disappears from the site and its address stops answering. Nothing is deleted; switch it on again any time. The shop has its own switch under Money → Shop.' },
           h('div.mods', MODULE_LIST.map(([k, label, about]) => { const el = select({ 'aria-label': label, value: st['mod_' + k] || 'on' }, ['on', 'off']); autoSave(el, st, 'mod_' + k, { after: redraw('mod_' + k) });
             return h('label.f', h('span', h('b', label), ' — ', about), el); }))),
-        section('Admin menu', { form: true, about: 'How the list of admin pages is shown. Folded, each group is one row and opens with a click. The search field finds every page either way.' },
+        section('Admin menu', { form: true, about: 'How the list of admin pages is shown. Folded, each group is one row and opens with a click. The search field finds every page either way. The button over the list does the same.' },
           h('div.seg', { role: 'group', 'aria-label': 'Admin menu' }, [['fold', 'Folded into groups'], ['open', 'Every page open']].map(([v, l]) =>
             h('button' + (menu === v ? '.on' : ''), { type: 'button', 'data-menu': v, 'aria-pressed': String(menu === v), onclick: setMenu(v) }, l)))),
         section('First steps', { form: true, about: 'The short list a new site starts with: name, first music, look, profile, legal page. '
@@ -4630,23 +4631,32 @@ async function viewAdmin(tab, quiet) {
     none.hidden = any; };
   find.oninput = filter;
   find.onkeydown = e => { if (e.key !== 'Enter') return; const a = nav.querySelector('.adm-grp .adm-item:not([hidden])'); if (a && find.value.trim()) { S.admFind = ''; go(a.getAttribute('href')); } };
-  /* folded (new sites, or chosen in Set-up → Features): one group is open at a time, the one of the page you are on to begin with */
-  const fold = st.adm_menu !== 'open', here = admPage(tab).g, runs = fsRuns(st);
+  /* folded, unless the artist chose every page open (the button over the list, or Set-up → Features): one group is open at a time, the one of the page you are on to begin with */
+  let fold = st.adm_menu !== 'open'; const here = admPage(tab).g, runs = fsRuns(st);
   if (S.admAt !== tab) { S.admAt = tab; if (here) S.admOpen = here; }
   const openGrp = g => { S.admOpen = S.admOpen === g ? '' : g;
     for (const el of nav.querySelectorAll('.adm-fold')) { const on = el.dataset.g === S.admOpen; el.classList.toggle('open', on); el.firstChild.setAttribute('aria-expanded', String(on)); } };
   const steps = runs && fsSteps(d), dealt = runs && steps.filter(x => x.done || x.skipped).length;
+  const drawGrps = () => groups.filter(g => g[1].length).map(([g, ps]) => h('div.adm-grp' + (fold && g ? '.adm-fold' + (S.admOpen === g ? '.open' : '') : ''), { 'data-g': g || null },
+      g && (fold ? h('button.adm-fold-h', { type: 'button', 'aria-expanded': String(S.admOpen === g), onclick: () => openGrp(g) }, admIc(ADM_GROUP_IC[g]), h('span', g), h('small', String(ps.length)), admIc('next', '.adm-fold-go'))
+        : h('div.t-cap', g)), ps.map(([k, t, about, , q]) => { const nt = note[k];
+      return h('a.adm-item' + (k === tab ? '.on' : ''), { href: '/admin/' + k, 'data-q': `${t} ${about} ${q} ${g}`.toLowerCase(), 'aria-current': k === tab ? 'page' : null },
+        admIc(k), h('span', t), nt ? h('span.tag' + (nt[1] ? '.hot' : ''), nt[0]) : h('span'), admIc('next', '.adm-go')); })));
+  /* the button over the list: every page, or groups. Only the list is drawn again, so nothing typed on the page is lost; the choice is saved */
+  const allText = () => [admIc(fold ? 'unfold' : 'fold'), h('span', fold ? 'Show every page' : 'Fold into groups')];
+  const all = h('button.adm-all', { type: 'button', onclick: async () => {
+    const put = () => { all.replaceChildren(...allText()); nav.querySelectorAll('.adm-grp').forEach(g => g.remove()); none.before(...drawGrps()); filter(); };
+    fold = !fold; if (here) S.admOpen = here; put(); all.disabled = true;
+    try { await api('admin/settings', { adm_menu: fold ? 'fold' : 'open' }); st.adm_menu = S.site.settings.adm_menu = fold ? 'fold' : 'open'; if (tab === 'features') redraw('')(); }
+    catch (e) { fold = !fold; put(); toast(`Not saved: ${e.message}`); }
+    finally { all.disabled = false; } } }, allText());
   const nav = h('nav.adm-nav', { 'aria-label': 'Admin pages' },
     h('div.adm-who', avatarEl(st.artist), h('div', h('b', { title: st.artist }, st.artist), h('small', location.host))),
     h('label.adm-find', admIc('search'), find),
     /* the first steps: on a laptop one row that leads to the Overview, on a phone the path itself, above the list of pages */
     runs && h('a.adm-item.fs-navrow', { href: '/admin' }, fsMoon(dealt / steps.length), h('span', 'First steps'), h('span.tag', `${steps.filter(x => x.done).length} of ${steps.length}`)),
     runs && fsCard(d),
-    groups.filter(g => g[1].length).map(([g, ps]) => h('div.adm-grp' + (fold && g ? '.adm-fold' + (S.admOpen === g ? '.open' : '') : ''), { 'data-g': g || null },
-      g && (fold ? h('button.adm-fold-h', { type: 'button', 'aria-expanded': String(S.admOpen === g), onclick: () => openGrp(g) }, admIc(ADM_GROUP_IC[g]), h('span', g), h('small', String(ps.length)), admIc('next', '.adm-fold-go'))
-        : h('div.t-cap', g)), ps.map(([k, t, about, , q]) => { const nt = note[k];
-      return h('a.adm-item' + (k === tab ? '.on' : ''), { href: '/admin/' + k, 'data-q': `${t} ${about} ${q} ${g}`.toLowerCase(), 'aria-current': k === tab ? 'page' : null },
-        admIc(k), h('span', t), nt ? h('span.tag' + (nt[1] ? '.hot' : ''), nt[0]) : h('span'), admIc('next', '.adm-go')); }))), none);
+    all, drawGrps(), none);
   const pg = admPage(tab);
   const head = tab !== 'overview' && h('header.adm-head', admIc(tab), h('div', h('h1', pg.t), h('p', pg.d), h('span.adm-seen', admIc('eye'), 'Seen by: ' + pg.who.toLowerCase())));
   const oldTop = $('.adm-nav')?.scrollTop || 0;   // the sidebar is redrawn: keep it where it was

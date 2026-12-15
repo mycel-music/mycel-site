@@ -54,7 +54,7 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   site_url: '',   // the main address (Admin → Set-up → Domain); fills itself, see ownAddress()
   /* the admin of a new site (B3): first_steps is a list of words: 'off' (put away), 'seen' (the welcome window was shown),
      and the steps that were skipped; adm_menu is how the list of admin pages is shown. A site that existed before these
-     has 'off' and 'open' (migration 8) */
+     has 'off' (migration 8); the menu starts folded everywhere (migration 14) */
   first_steps: '', adm_menu: 'fold',
   intro: '', why: 'on',   // the text under the tagline (empty = the standard one), the /why page
   ...Object.fromEntries(Object.keys(MODULES).map(m => ['mod_' + m, 'on'])) };
@@ -361,6 +361,12 @@ const MIGRATIONS = [
   async env => {
     const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
     if (!have.includes('fee')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN fee INT').run();
+  },
+  /* 14: the admin menu starts folded on every site. Migration 8 had set "every page open" on sites from before; that was
+     never anyone's choice, so it goes. first_steps is exactly 'off' only where migration 8 wrote both; a choice made on
+     any other site stays. */
+  async env => {
+    await env.DB.prepare("DELETE FROM settings WHERE k='adm_menu' AND v='open' AND EXISTS (SELECT 1 FROM settings WHERE k='first_steps' AND v='off')").run();
   },
 ];
 let ready = null;
