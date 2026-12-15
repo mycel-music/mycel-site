@@ -81,11 +81,11 @@ try {
       await set({ shop: 'on' });
       await step(0); await page.waitForSelector('.shop-list .rel');
       { /* the path: four steps, each with a drawn moon; with prices set and nothing else, Prices is done and Try it is next */
-        const stops = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => ({ t: b.querySelector('b').innerText, s: b.querySelector('small').innerText.trim().toLowerCase(), svg: !!b.querySelector(':scope > .adm-ic svg') })));
-        check(stops.map(x => x.t).join() === 'Prices,Try it,PayPal,Open' && stops.every(x => x.svg) && stops[0].s === 'done' && stops[1].s === (globalThis.tried ? 'done' : 'next') && stops[2].s === (globalThis.tried ? 'next' : 'later'), `${engine} ${sz}: the path shows four steps, Prices done and ${globalThis.tried ? 'PayPal' : 'Try it'} next`, JSON.stringify(stops));
+        const stops = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => ({ t: b.querySelector('b').innerText, s: b.dataset.state, svg: !!b.querySelector('.adm-ic svg') })));
+        check(stops.map(x => x.t).join() === 'Prices,Try it,PayPal,Open' && stops.every(x => x.svg) && stops[0].s === 'done' && stops[1].s === (globalThis.tried ? 'done' : 'now') && stops[2].s === (globalThis.tried ? 'now' : 'later'), `${engine} ${sz}: the path shows four steps, Prices done and ${globalThis.tried ? 'PayPal' : 'Try it'} next`, JSON.stringify(stops));
         const kd = (await page.locator('[data-keep="default"]').innerText()).replace(/\u00a0/g, ' ');
-        check(/Of 1,50 € you keep about 1,07 €/.test(kd) && /which is 29 % of this price/.test(kd) && /heavy on a price this small/.test(kd), `${engine} ${sz}: under the default price, what is left of it, and a warning when the fee takes a quarter or more`, kd.slice(0, 200));
-        check(await page.locator('.sell-fold button').count() === 3 && await page.locator('[data-sell="next"]').innerText() === (globalThis.tried ? 'Next: PayPal' : 'Next: Try it'), `${engine} ${sz}: the other three steps are one line each, and the done step offers the next one`);
+        check(/1,50 €\s+about 0,43 €\s+about 1,07 €/.test(kd) && /PayPal takes 29 % of 1,50 €/.test(kd) && /a small price loses the most/.test(kd), `${engine} ${sz}: under the default price, what is left of it, and a warning when the fee takes a quarter or more`, kd.slice(0, 200));
+        check(await page.locator('.sell-stop').count() === 4 && await page.locator('[data-sell="next"]').innerText() === 'Next: Try it', `${engine} ${sz}: all four steps stand in the path, and the page offers the next one`);
         if (shots) await page.screenshot({ path: join(shots, `${engine}-${sz}-sell-prices.png`), fullPage: true });
         for (const [i, n] of [[1, 'try'], [2, 'paypal'], [3, 'open']]) { await step(i);
           const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -99,31 +99,26 @@ try {
         await step(1); await page.locator('[data-sell="test"]').click(); await page.waitForURL(/\/order\//, { timeout: 15000 }).catch(() => {});
         check(/\/order\//.test(page.url()), `${engine} ${sz}: “Make a test order” opens the buyer’s download page`, page.url());
         await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.sell-path');
-        const after = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => b.querySelector('small').innerText.trim().toLowerCase()));
+        const after = await page.locator('.sell-stop').evaluateAll(bs => bs.map(b => b.dataset.state));
         globalThis.tried = true;   // the site is one for every size and browser: from here on Try it is done
-        check(after[1] === 'done' && after[2] === 'next' && await page.locator('.sell-stop.sel').getAttribute('data-step') === '2', `${engine} ${sz}: after it, Try it is done and the page opens at PayPal, the next step`, after.join());
+        check(after[1] === 'done' && after[2] === 'now' && await page.locator('.sell-stop.sel').getAttribute('data-step') === '2', `${engine} ${sz}: after it, Try it is done and the page opens at PayPal, the next step`, after.join());
         await step(0); await page.waitForSelector('.shop-list .rel');
         /* one price for every format (a pilot artist does not want to charge extra for lossless): a choice, off until it is picked */
-        const ll = page.locator('label.f', { has: page.locator('span', { hasText: /^Lossless costs$/ }) }).locator('.dd');
-        check(/more than MP3/.test(await ll.innerText()) && /lossless is 1,00\s€ more/.test(await page.locator('.sec-top + .msg').first().innerText()), `${engine} ${sz}: lossless costs 1,00 € more until the artist chooses otherwise`, await ll.innerText());
-        await ll.evaluate(b => b.click()); await page.locator('[role=option]', { hasText: 'The same as MP3' }).evaluate(b => b.click());
-        await page.waitForFunction(() => /Every format costs the same/.test(document.querySelector('.sec-top + .msg')?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
-        const cap = await page.locator('.rel-price span').first().innerText(), llc = (await page.locator('.rel-ll').allInnerTexts()).join('');
-        check(/Every format costs the same/.test(await page.locator('.sec-top + .msg').first().innerText()) && /^price €$/i.test(cap) && !/lossless/i.test(llc), `${engine} ${sz}: chosen, the Prices step says so, the price column is no longer “MP3 €”, and no second price stands beside it`, cap + ' | ' + llc);
+        const llOn = () => page.locator('[data-ll].on').getAttribute('data-ll'), table = async () => (await page.locator('[data-keep="default"] .sell-fee').innerText()).replace(/\u00a0/g, ' ');
+        check(await llOn() === 'more' && await page.locator('[data-set="shop_lossless"]').inputValue() === '1,00' && /Lossless \+ MP3\s+2,50 €/.test(await table()), `${engine} ${sz}: lossless costs 1,00 € more until the artist chooses otherwise`, await table());
+        await page.locator('[data-ll="same"]').evaluate(b => b.click()); await page.waitForTimeout(900);
+        check(await llOn() === 'same' && !await page.locator('[data-set="shop_lossless"]').isVisible() && !/2,50 €/.test(await table()), `${engine} ${sz}: chosen, the table has one price for every format`, await table());
         await page.goto(site.front + '/'); await page.waitForTimeout(1000);
         await page.locator('#releases .card-buy').first().evaluate(b => b.click()); await page.waitForTimeout(900);
         const buy = (await page.locator('.dlg.buy').innerText().catch(() => '')).replace(/\u00a0/g, ' ');
-        check(/Lossless \(FLAC, WAV or AIFF\) \+ MP3 [–—] 6,00 €/.test(buy) && !/7,00/.test(buy), `${engine} ${sz}: the Buy window then offers lossless with the MP3s for the release’s one price`, buy.slice(0, 200));
-        const opts = await page.evaluate(() => { const d = document.querySelector('.dlg.buy .dd, .dlg.buy select'); d?.click?.(); return [...document.querySelectorAll('.dlg.buy [role=option], .dlg.buy option, [role=listbox] [role=option]')].map(o => o.textContent); });
-        check(!opts.some(o => /MP3 320/.test(o)), `${engine} ${sz}: and has no cheaper MP3-only choice`, opts.join(' | '));
+        check(/FLAC, WAV or AIFF, and the MP3s\s+6,00 €/.test(buy) && !/7,00/.test(buy), `${engine} ${sz}: the Buy window then offers lossless with the MP3s for the release’s one price`, buy.slice(0, 200));
+        const opts = await page.locator('.buy-fmt').allInnerTexts();
+        check(opts.length === 1 && !opts.some(o => /320/.test(o)), `${engine} ${sz}: and has no cheaper MP3-only choice`, opts.join(' | '));
         await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await set({ shop_lossless: 'extra' });
         await page.goto(site.front + '/admin/shop'); await page.waitForSelector('.sell-path');
         await step(0); await page.waitForSelector('.shop-list .rel'); }
       const line = await page.evaluate(() => [...document.querySelectorAll('p.msg')].map(x => x.innerText).find(x => /not for sale|sold whole/.test(x) && !/Prices are for MP3/.test(x)) || '');
       check(line === '2 releases sold whole, each track by track too · 1 sold track by track only · 2 not for sale, one of them a mix or live set', `${engine} ${sz}: the line over the price list says what is sold whole, what track by track, and that a mix is among those not for sale`, line);
-      /* and under it what the lowest prices in use leave after PayPal's fee (2,99 % + 0,39 €): of a 0,99 € track 42 % goes, and no price field said so */
-      const keep = (await page.locator('[data-keep="prices"]').innerText().catch(() => '')).replace(/\u00a0/g, ' ');
-      check(/^After PayPal’s fee you keep about 1,07 € of 1,50 € · 2,04 € of 2,50 € · 5,43 € of 6,00 €\./.test(keep) && /2,99\s% \+ 0,39 €/.test(keep), `${engine} ${sz}: under it, what is left of the lowest prices after PayPal’s fee, and the fee itself`, keep);
       if (shots) await page.locator('.shop-list').locator('xpath=..').screenshot({ path: join(shots, `${engine}-${sz}-prices.png`) });   // the Prices card itself: a picture of the window showed the card above it
       await page.goto(site.front + '/'); await page.waitForTimeout(800);
       const txt = await page.evaluate(() => document.body.innerText);
@@ -155,7 +150,7 @@ try {
       if (who === 'visitor') {
         await page.locator('.row[data-tid="w2"] .buy-t').evaluate(b => b.click()); await page.waitForSelector('.dlg.buy');
         const dlg = (await page.locator('.dlg.buy').innerText()).replace(/\u00a0/g, ' '), dd = await page.locator('.dlg.buy .dd').allInnerTexts();
-        check(dd[0] === LONG && /13,99 €/.test(dd[1]) && /Total\s+13,99 €/i.test(dlg), `${at}: it opens the Buy window with that track and its price`, JSON.stringify(dd));
+        check(dd.length === 1 && dd[0] === LONG && await page.locator('.dlg.buy input[type=radio]:checked').getAttribute('value') === 'mp3' && /Pay 12,99 € with PayPal/.test(dlg) && /13,99 €/.test(dlg), `${at}: it opens the Buy window with that track, at the price that was tapped`, JSON.stringify(dd));
         check(/the whole release or a single track/i.test(dlg), `${at}: the window says that single tracks are for sale too`, dlg.slice(0, 160));
         if (shots) await page.screenshot({ path: join(shots, `${engine}-${w}-buy.png`) });
         await page.goto(site.front + '/p/single'); await page.waitForSelector('.row[data-tid="s2"]');

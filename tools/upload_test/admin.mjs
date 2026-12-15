@@ -36,12 +36,12 @@ const OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newslet
 /* every section the tabs had (the map in the design note), by the title it has now, and the page it must be on */
 const SECTIONS = { releases: ['Playlists & releases', 'Covers', 'All tracks'], mixes: ['Add a mix, video or article', 'Mixes & Live', 'Press'], promo: ['Add to promo pool', 'Contacts'],
   newsletter: ['Subscribers'], team: ['Team', 'Roles'], feedback: ['Feedback'], downloads: ['Recent downloads'], live: ['Add a date', 'Dates'], merch: ['Add an item', 'Items'],
-  shop: ['Prices', 'Receipt and tips'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['Sales'], deleted: ['Deleted tracks'],
-  profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Donations'], legal: ['Legal (Impressum)'],
+  shop: ['What one track costs', 'Your releases'], pass: ['Superfan pass', 'Superfan playlists'], superfans: ['Superfans'], sales: ['What came in'], deleted: ['Deleted tracks'],
+  profile: ['Who you are', 'Where to find you', 'Also you'], sections: ['The page “Why this page exists”'], features: ['Features'], donations: ['Ask for a tip', 'Download for a donation'], legal: ['Legal (Impressum)'],
   visitors: ['Visitor statistics'], qr: ['QR stickers'], email: ['Email & alerts'], bot: ['Bot protection'], storage: ['Storage'], address: ['Your site’s domain'], password: ['Admin password', 'Sync key', 'Log out'] };
 /* every field Settings → Site had, and the page it is on now */
 const FIELDS = { profile: ['artist', 'tagline', 'intro', 'bio', 'contact', 'contact_name', 'aliases', 'genres', 'socials'], sections: ['why'], bot: ['turnstile_site_key'],
-  donations: ['donation_url', 'donation_note'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop_track_price', 'shop_tax_note', 'tip_after'],
+  donations: ['donation_url', 'donation_note', 'tip_after', 'tip_title', 'tip_text', 'tip_amounts'], legal: ['legal_name', 'legal_address', 'legal_email'], visitors: ['analytics_token'], shop: ['shop_track_price', 'shop_lossless'],
   address: ['site_url'], pass: ['fan_price', 'fan_text'], features: ['mod_superfan', 'mod_team', 'mod_promo', 'mod_chat', 'mod_qr'] };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 
@@ -256,14 +256,13 @@ try {
       const { ctx, page } = await open('laptop', 'light', '/admin/payments');
       /* Payments was a page of its own: its address opens the PayPal step of Sell your music */
       check(await page.locator('.sell-stop.sel').getAttribute('data-step') === '2' && /Connect PayPal/.test(await page.locator('.sec-top h2').first().innerText()), 'the old Payments address opens the PayPal step of Sell your music');
-      const rows = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), no: l.classList.contains('no'), t: l.innerText || l.textContent })));
-      check(rows.length === 2 && rows.every(r => r.svg), 'PayPal step: a row for real money and one for play money, each with a drawn icon', rows.map(r => r.t.slice(0, 30)).join(' | '));
-      check(rows.some(r => r.no && /Real money is not connected to PayPal/.test(r.t) && /steps are below/.test(r.t)), 'PayPal step: missing live keys say what, and that the steps follow');
-      check(/Compute →\sWorkers\s&\sPages →\sthis\ssite →\sSettings →\sVariables\sand\sSecrets/.test(await page.locator('.checks-w').first().innerText()), 'PayPal step: where in Cloudflare, said once under the list, Compute included');
-      { const st = await page.locator('.sec-add').evaluateAll(ss => ss.map(x => ({ h: x.querySelector('h3')?.innerText, li: [...x.querySelectorAll('ol.steps > li')].map(l => ({ b: l.querySelector(':scope > b')?.innerText || '', span: !!l.querySelector(':scope > span'), below: (() => { const b = l.querySelector(':scope > b'), sp = l.querySelector(':scope > span'); return !!(b && sp && sp.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1); })() })), code: [...x.querySelectorAll('code')].map(c => c.textContent), t: x.textContent })));
-        const rm = st.find(x => /Connect your PayPal account/i.test(x.h || ''));
-        check(rm && rm.li.length === 10 && rm.li.every(l => l.b && l.span && l.below), 'PayPal step: real money is ten numbered steps, each what to do in bold with the explanation on its own line below', rm ? rm.li.map(l => l.b).join(' | ') : st.map(x => x.h).join());
-        check(rm && /Dashboard/.test(rm.t) && /Switch to Live/.test(rm.t) && /Compute/.test(rm.t) && rm.code.includes('PAYPAL_CLIENT_ID') && rm.code.includes('PAYPAL_SECRET'), 'PayPal step: the steps name PayPal’s Dashboard and Live switch, Cloudflare’s Compute menu, and both secret names');
+      /* three parts, one open at a time: every step of the first two is read by opening each */
+      { const part = async k => { await page.locator('.sell-gh').nth(k).evaluate(b => b.click()); await page.waitForTimeout(200); return page.locator('.sell-grp').nth(k).evaluate(x => ({ h: x.querySelector('.sell-gh').innerText, t: x.textContent, code: [...x.querySelectorAll('code')].map(c => c.textContent),
+          li: [...x.querySelectorAll('ol.steps > li')].map(l => { const b = l.querySelector(':scope > b'), sp = l.querySelector(':scope > span'); return !!(b?.innerText && sp && sp.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1); }) })); };
+        const a = await part(0), b = await part(1);
+        check(a.li.length === 4 && b.li.length === 6 && [...a.li, ...b.li].every(Boolean), 'PayPal step: ten steps in two parts, each what to do in bold with the explanation on its own line below', a.li.join() + ' | ' + b.li.join());
+        check(/PayPal/.test(a.h) && /Dashboard/.test(a.t) && /Switch to Live/.test(a.t) && /Cloudflare/.test(b.h) && /Compute/.test(b.t) && b.code.join() === 'PAYPAL_CLIENT_ID,PAYPAL_SECRET', 'PayPal step: the steps name PayPal’s Dashboard and Live switch, Cloudflare’s Compute menu, and both secret names', b.code.join());
+        check(await page.locator('.sell-node').count() === 3 && await page.locator('.sell-keys').count() === 2 && await page.locator('.sell-keys svg').count() === 4, 'PayPal step: a drawing shows the keys going from PayPal to Cloudflare to the shop');
         const more = page.locator('details.sell-more');
         check(!await more.evaluate(d => d.open), 'PayPal step: practising with play money is folded away');
         await more.locator('summary').click(); await page.waitForTimeout(300);

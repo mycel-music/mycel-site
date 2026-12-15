@@ -105,7 +105,7 @@ try {
       check(await rows(page) === 1, 'a second click closes it');
       await page.locator('.adm-find input').fill('paypal');
       const hit = await page.locator('.adm-grp .adm-item:visible').allInnerTexts();
-      check(hit.length >= 1 && hit.some(x => /Donations/.test(x)), 'the search looks into folded groups', hit.join(' | ').replace(/\s+/g, ' '));
+      check(hit.length >= 1 && hit.some(x => /donations/i.test(x)), 'the search looks into folded groups', hit.join(' | ').replace(/\s+/g, ' '));
       await page.locator('.adm-find input').press('Enter'); await page.waitForTimeout(900);
       check(/\/admin\/(payments|shop|donations)$/.test(page.url()) && await page.locator('.adm-fold.open .adm-item.on').count() === 1, 'Enter opens the first hit, not the First steps row; its group is open and the page marked', page.url());
       await go(page, '/admin/legal');

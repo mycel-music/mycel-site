@@ -185,11 +185,21 @@ in every change.
   (`jumpTo()`). Shop's "Tags OK" is worked out from the same list; nobody ticks it. A new place that offers music calls
   `offerCheck()`, and a new thing to check goes into `offerIssues()`, so all places get it.
 - **What the artist keeps** (`kept()` and `PP_FEE` in `app.js`): wherever an artist sets a price, the page says what is left
-  of it after PayPal's fee. A new price field gets that line too, and a new payment provider its own figures.
+  of it after PayPal's fee, always as "about". A new price field gets that too (`feeTable()`), and a new payment provider
+  its own figures. The real fee is in `orders.fee`, written by `settle()` when PayPal names it in the same answer that takes
+  the payment; nothing asks PayPal for it afterwards. It may be missing: a payment never waits for it, and Sales then says "about".
 - **Sell your music** (`sellPage()` in `app.js`, `.sell-*` in `style.css`): one admin page, four steps (Prices, Try it,
   PayPal, Open) that the site ticks off itself from what is true (`done`). A step opens without a request to the server
-  (`stepTo()`); a saved setting redraws the page. The old address `/admin/payments` opens the PayPal step. After a change:
-  `homebuy.mjs` and `admin.mjs`.
+  (`stepTo()`); while one types or a price is saved, the page is changed in place (`marks()`, a release's `_draw()`), so a
+  press is never lost. The old address `/admin/payments` opens the PayPal step.
+- **A release whole or track by track**: `twoWays()` in `app.js` is the one place that compares the two. Only tracks that are
+  for sale and have a price count. The bars, the written sum and the filter "Worth a look" all read it.
+- **What lossless costs** (`shop_lossless`): `extra` is the standard 1,00 € more, `same` nothing, digits are cents. The
+  worker (`llExtra()`) decides the price; `losslessExtra()` in `app.js` only shows it.
+- **The tip card** (`tipCard()`): one function draws it for listeners and for the preview under Tips & donations. An artist's
+  words are plain text. Empty settings mean the standard words and amounts (`TIP`, `tipOf()`).
+- After a change to any of these, to Sales or to the Buy window, run `homebuy.mjs`, `admin.mjs` and
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/sell.mjs`.
 - **What is for sale** (`autoSale()`, `forSale()`, `offerOf()` in the worker): after a change, run `node tools/upload_test/shop.mjs`.
   It also covers what an order delivers (`orderTracks()`: the track ids kept in the order's `items`). A buy button is
   offered through `shopReady()`, never `shopOpen()` alone: the shop is open for this visitor and the money in use has
