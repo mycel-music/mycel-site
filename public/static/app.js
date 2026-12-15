@@ -3905,8 +3905,10 @@ async function viewAdmin(tab, quiet) {
   if (!S.site.admin && S.site.member) return viewTeamHome();
   if (!S.site.admin) {
     const setup = S.site.setup, pw = h('input', { type: 'password', autocomplete: setup ? 'new-password' : 'current-password', required: true, minLength: setup ? 8 : 1 }), msg = h('div.msg.err');
+    /* for password managers only: with a name beside it they save the password without asking for one. It is never sent; the password alone signs in */
+    const user = h('input.hp', { type: 'text', name: 'username', autocomplete: 'username', value: 'admin', readOnly: true, tabIndex: -1, 'aria-hidden': 'true' });
     return app.replaceChildren(h('div.wrap', h('form.panel.narrow', { onsubmit: async e => { e.preventDefault(); try { await api(setup ? 'setup' : 'login', { password: pw.value }); await loadSite(); route(); } catch (er) { msg.textContent = er.message; } } },
-      h('h4', setup ? 'First run — choose an admin password' : 'Admin'), h('label.f', h('span', 'Password'), pw), h('button.btn.solid', { type: 'submit' }, setup ? 'Set password' : 'Log in'), msg),
+      h('h4', setup ? 'First run — choose an admin password' : 'Admin'), user, h('label.f', h('span', 'Password'), pw), h('button.btn.solid', { type: 'submit' }, setup ? 'Set password' : 'Log in'), msg),
       !setup && h('div.panel.narrow.mt-4', h('h4', 'Team'), signinRequest())));
   }
   const d = await api('admin/all');

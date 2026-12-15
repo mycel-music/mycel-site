@@ -132,8 +132,13 @@ try {
         const tag = `${sz}, ${theme}`;
         if (sz === 'laptop' && theme === 'light') {   // the way in, as a person
           await page.goto(site.base + '/admin'); await page.waitForTimeout(800);
+          { const u = page.locator('form input[autocomplete=username]'), sent = page.waitForRequest('**/api/login'), box = await u.boundingBox();
+            check(await u.inputValue() === 'admin' && box.x + box.width <= 0 && await page.locator('form label').count() === 1, 'a password manager finds the user name “admin”; nobody sees it, and only the password is asked for', JSON.stringify(box));
+            await page.locator('input[type=password]').focus(); await page.keyboard.press('Shift+Tab'); check(!await u.evaluate(e => e === document.activeElement), 'and the Tab key passes it by');
+            globalThis.sentLogin = sent.then(r => r.postData()); }
           await page.locator('input[type=password]').fill('wrong-password'); await page.getByRole('button', { name: 'Log in' }).click(); await page.waitForTimeout(1500);
           check(await page.locator('.msg.err').textContent() === 'Wrong password.', 'a wrong password: “Wrong password.”');
+          check(await globalThis.sentLogin === '{"password":"wrong-password"}', 'what is sent is the password alone', await globalThis.sentLogin);
           errs.length = 0;   // the refused sign-in is a 401 in the console
           await page.locator('input[type=password]').fill(site.secrets.ADMIN_PASSWORD); await page.getByRole('button', { name: 'Log in' }).click(); await page.waitForTimeout(1500);
           check(await page.locator('.adm-item').count() > 20, 'the admin password opens Admin');
