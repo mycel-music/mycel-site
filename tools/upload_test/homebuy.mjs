@@ -59,6 +59,13 @@ try {
       await page.locator('#releases .card-buy').first().evaluate(b => b.click());   // a click from the page: Playwright's own is caught by <html> in WebKit here await page.waitForTimeout(900);
       check(/Night Garden/.test(await page.locator('.dlg.buy').innerText().catch(() => '')) && new URL(page.url()).pathname === '/', `${engine} ${sz}: the button opens the Buy window and stays on the home page`);
       await page.keyboard.press('Escape');
+      { /* wherever a price is tapped on the home page, the window asks for exactly that price; lossless is one tap away, with its extra in sight */
+        const cents = x => (x.replace(/\u00a0/g, ' ').match(/\d+[.,]\d\d(?= €)/) || [''])[0], got = [];
+        for (const q of ['#releases .card-buy >> nth=0', '#releases .card-buy >> nth=1', '#mixes .row .buy-t >> nth=0']) {
+          const b = page.locator(q), shown = cents(await b.textContent()); await b.evaluate(x => x.click()); await page.waitForSelector('.dlg.buy'); await page.waitForTimeout(200);
+          const d = page.locator('.dlg.buy'), on = await d.locator('input[type=radio]:checked').getAttribute('value'), pay = cents(await d.locator('.dlg-btns .solid').innerText()), more = cents(await d.locator('.buy-fmt', { has: page.locator('input[value=lossless]') }).innerText());
+          got.push([shown, pay, on, more].join(' ')); await page.keyboard.press('Escape'); await page.waitForTimeout(200); }
+        check(got.join(' | ') === '6,00 6,00 mp3 7,00 | 2,50 2,50 mp3 3,50 | 7,00 7,00 mp3 8,00', `${engine} ${sz}: each price on the home page opens the Buy window at that price, with lossless beside it`, got.join(' | ')); }
       /* Admin → Shop, the line over the price list: it must say that a release sold whole sells its tracks too (a pilot read the old line as "no single tracks are sold") */
       await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
       await set({ shop: 'admin' });
