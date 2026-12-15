@@ -524,7 +524,12 @@ function spy() {
   links.forEach(a => a.classList.toggle('on', a === cur));
 }
 addEventListener('scroll', () => requestAnimationFrame(spy), { passive: true });
-addEventListener('scroll', () => { const w = document.querySelector('.back-w'); if (w) w.classList.toggle('float', w.getBoundingClientRect().bottom < 0); }, { passive: true });
+/* the round back button floats once the header is out of view. On a phone there is no margin for it to float in, so it would
+   cover the start of a heading: there it is away while one scrolls down and comes back on the way up (.away in style.css) */
+let backY = 0;
+addEventListener('scroll', () => { const w = document.querySelector('.back-w'), y = Math.max(0, scrollY); if (!w) return;
+  w.classList.toggle('float', w.getBoundingClientRect().bottom < 0);
+  if (Math.abs(y - backY) > 6) { w.classList.toggle('away', y > backY); backY = y; } }, { passive: true });
 
 async function loadSite() { [S.site, S.places] = await Promise.all([api('site'), S.places || import('/static/places.js')]); store.carry(S.site.settings.artist); shell(); }
 /* where a mix was recorded, as one line: "Night · Club, City, Country" (static/places.js, which the Worker uses too) */

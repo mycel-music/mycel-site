@@ -1588,6 +1588,10 @@ a.note-link:hover { text-decoration-color: currentColor; }
 .back:active { background: var(--sunk); }
 .back-w.float .back { position: fixed; z-index: var(--z-float); top: calc(env(safe-area-inset-top, 0px) + 12px); left: max(12px, env(safe-area-inset-left, 0px));
   box-shadow: var(--shadow-float); animation: back-in var(--dur) ease-out; }
+@media (max-width: 899px) {
+  .back-w.float .back { transition: opacity var(--dur), border-color var(--dur), background var(--dur); }
+  .back-w.float.away .back:not(:focus-visible) { opacity: 0; pointer-events: none; animation: none; }   /* the keyboard still reaches it, and then it shows */
+}
 @keyframes back-in { from { opacity: 0; transform: translateY(-6px); } }
 .find { width: 30px; height: 30px; display: grid; place-items: center; color: var(--mut); }
 .find:hover { color: var(--fg); }
