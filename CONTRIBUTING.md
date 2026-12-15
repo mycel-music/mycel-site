@@ -230,7 +230,14 @@ in every change.
   text `chaptersOf()` reads, so nothing is converted and "Text" shows the same list. Pasting goes through `tlPaste()`.
   Times come from the site's own player. Rows need the mix to be one file. After a change run
   `tools/upload_test/tracklist.mjs`. Not covered: a real export file from DJ software (the table form is assumed).
-- **The story video** (`static/story.js`, `storyVideo()` in `app.js`, the `.story-` styles; a track's Details → Story
+- **Sharing a track** is one menu behind the Share icon of its row (`shareBtn()` in `app.js`, opened with `openList()` and
+  its `menu` name): Copy link on public releases, Story video… where `canStory()` allows it, Private link… for the artist
+  and team members who may share. What does not apply is left out; with nothing left there is no icon. The copied link is
+  the release's address with `?play=<track>`: the release opens there with the track marked, and nothing starts to play.
+  The home page's short rows have no Share icon, so their Details keep the story video. On a phone, a row with three
+  icons or more puts them on its second line. After a change run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/share.mjs`.
+- **The story video** (`static/story.js`, `storyVideo()` in `app.js`, the `.story-` styles; Share in a track's row → Story
   video…): a part of a track as an upright video, made in the browser from the site's own MP3. The artist gets it for
   every track, a visitor only on a public release (`canStory()`), from the stream their player gets anyway. `story.js` knows
   nothing about the page. It reads only the part it needs, cut where an MP3 frame starts (Safari decodes nothing else),

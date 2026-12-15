@@ -62,7 +62,7 @@ const copyText = (text, what, btn) => navigator.clipboard.writeText(text).then((
   toast(what + ' copied');
   if (!btn || btn.dataset.copied) return;
   const was = [...btn.childNodes]; btn.dataset.copied = '1'; btn.style.minWidth = btn.offsetWidth + 'px';
-  btn.replaceChildren(I('check'), 'Copied');
+  btn.replaceChildren(I('check'), btn.classList.contains('ic') ? '' : 'Copied');   // an icon button has room for the tick only
   setTimeout(() => { btn.replaceChildren(...was); delete btn.dataset.copied; btn.style.minWidth = ''; }, 2000);
 }, () => toast('Copying didn’t work in this browser. Select the text and copy it by hand.'));
 function toast(msg, act) {   // act: { label, run } adds one button, e.g. Undo
@@ -537,6 +537,7 @@ async function route() {
   const path = location.pathname, key = path; let m;
   if (lastPath) scrollAt[lastPath] = window.scrollY;
   const keep = key === lastPath ? window.scrollY : (popped || path.startsWith('/admin')) && scrollAt[key] != null ? scrollAt[key] : null;
+  S.came = !popped && location.href !== S.href; S.href = location.href;   // a new address, not a redraw and not Back
   popped = false; lastPath = key;
   try {
     if (!S.site) await loadSite(); else shell();
@@ -1234,6 +1235,20 @@ function pcmNote(tracks, f) {
 const isNew = t => t.audio_at && t.audio_at - (t.created || t.audio_at) > 3600 && Date.now() / 1000 - t.audio_at < 21 * 86400;
 /* "(Name Remix)" after the title when a remixer is set and the title does not already name them */
 const rmx = t => t.remixer && !(t.title || '').toLowerCase().includes(t.remixer.toLowerCase()) ? `(${t.remixer} Remix)` : '';
+/* Everything a track can be shared as, in one menu behind the Share icon of its row. What does not apply to this person
+   or this release is left out; with nothing left there is no icon. The link to a track is its release's address with
+   ?play=<track>, which opens the release there, marks the track and starts nothing (viewPlaylist). */
+const canPrivate = (t, p) => !p.teaser && (S.site.admin || p.member?.rights.share);
+function shareBtn(t, p, o = {}) {
+  const pub = p.visibility === 'public' && !p.locked && !p.teaser;
+  const items = [pub && { value: 'copy', label: 'Copy link', sub: 'Opens the release at this track' },
+    canStory(t, p) && { value: 'story', label: 'Story video…', sub: 'For stories, Reels, Shorts and TikTok' },
+    canPrivate(t, p) && { value: 'private', label: 'Private link…', sub: 'Opens only this track' }].filter(Boolean);
+  if (!items.length) return null;
+  const pick = { copy: b => copyText(`${location.origin}/p/${p.slug}?play=${t.id}`, 'Link to this track', b), story: () => storyVideo(t, p), private: () => shareTrack(t, p) };
+  return exIc(p, o.edit || pub ? '' : 'share', 'button.ic', { type: 'button', title: 'Share', 'aria-label': `Share “${t.title}”`, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: e => { const b = e.currentTarget; openList(b, { menu: `Share “${t.title}”`, items, pick: x => pick[x.value](b) }); } }, I('share'));
+}
 function trackRow(t, i, p, ctx, o = {}) {
   const sub = [t.artist && t.artist !== p.artist ? t.artist : '', t.bpm && t.bpm + ' BPM', t.key].filter(Boolean).join(' · ');
   const off = t.status !== 'ready', why = off && (S.site.admin ? t.status : 'not streamable');   // no audio on the site (yet)
@@ -1242,7 +1257,7 @@ function trackRow(t, i, p, ctx, o = {}) {
     h('span.tt', h('b', t.title, rmx(t) && h('span.rmx', ' ' + rmx(t))), (why || o.sub) && h('i', [why, o.sub].filter(Boolean).join(' · '))),
     h('span.d', t.duration ? fmtTime(t.duration) : ''),
     h('span.ops', p.shop?.tracks[t.id] && h('button.btn.sm.buy-t', { title: 'Buy this track', onclick: () => openBuy(p, t) }, eur(p.shop.tracks[t.id].mp3)),
-      h('button.ic', { title: 'Details', onclick: () => openTrack(t, p) }, I('more'))));
+      h('button.ic', { title: 'Details', onclick: () => openTrack(t, p, true) }, I('more'))));   // these short rows have no Share icon, so Details keeps the story video
   return h('div.row' + (off ? '.off' : ''), { 'data-tid': t.id, onclick: e => { if (!e.target.closest('button,a,.grip,input,label')) playTrack(p.tracks, t, ctx); } },
     (o.edit || o.own) && h('span.grip', { title: 'Drag to reorder' }, I('grip')),
     h('span.n', String(i + 1).padStart(2, '0')),
@@ -1258,7 +1273,7 @@ function trackRow(t, i, p, ctx, o = {}) {
       !o.edit && S.site.admin && !p.teaser && exIc(p, 'move', 'button.ic', { title: 'Move or copy to another release or playlist', onclick: () => moveCopy([t], p, move => move && route()) }, I('plus')),
       !o.edit && p.member?.rights.playlists && !o.own && exIc(p, 'add', 'button.ic', { title: 'Add to one of your playlists', onclick: () => addToList(t) }, I('plus')),
       o.own && h('button.ic', { title: 'Take it out of this playlist', onclick: async () => { try { await api('team/playlist/' + p.id, { remove: t.id }); toast(`Took out “${t.title}”`); route(); } catch (e) { toast(e.message); } } }, I('minus')),
-      !p.teaser && (S.site.admin || p.member?.rights.share) && exIc(p, o.edit ? '' : 'share', 'button.ic', { title: 'Share this track — a private link to just this track', onclick: () => shareTrack(t, p) }, I('share')),
+      shareBtn(t, p, o),
       h('button.ic', { title: 'Details', onclick: () => openTrack(t, p) }, I(o.edit ? 'edit' : 'more')),
       p.can_download && !o.edit && t.status === 'ready' && exIc(p, p.download === 'free' ? '' : 'download', 'a.ic', { href: dlUrl(p, t), title: 'Download', onclick: e => { e.currentTarget.href = dlUrl(p, t); } }, I('down')),
       o.edit && h('button.ic', { title: 'Remove from playlist', onclick: o.remove }, I('close'))));
@@ -1648,7 +1663,10 @@ async function viewPlaylist(slug) {
   $('#app').replaceChildren(h('div.wrap.pl-page', h('div.pl', side, h('div.main', sentEl, edit && selBar, list, !edit && tracklistEl(p), !edit && modOn('chat') && p.visibility === 'fan' && (admin || S.site.fan?.active) && fanChat(p), extra || null), extras?.wide)));
   if (p.tracks.some(t => t.status === 'processing')) setTimeout(reload, 1500);
   const pr = playId && list.querySelector(`.row[data-tid="${CSS.escape(playId)}"]`);
-  if (pr) { pr.classList.add('sent-hl'); setTimeout(() => pr.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150); }
+  if (pr) {
+    pr.classList.add(p.visibility === 'public' && !p.sent?.some(x => x.track_id === playId) ? 'link-hl' : 'sent-hl'); pr.setAttribute('aria-current', 'true');
+    if (S.came) setTimeout(() => pr.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);   // a redraw keeps your place
+  }
   if (S.jump && edit) { const it = S.jump; S.jump = null; setTimeout(() => edJump(it), 150); }   // a line of the check, tapped in Shop
 }
 
@@ -2362,6 +2380,7 @@ function supForm(p, me, done) {
 /* Dropdowns. Every field that opens a list uses openList(), so they all look and behave the same (.dd in style.css):
      select()   choose one of a few; a longer list gets a search field. Used like a <select>: .value, change events
      suggest()  a text field that offers names; anything else can be typed too
+     a button with { menu } in openList(): a short menu of things to do
    An option is 'text', [value, label] or { value, label, sub, img, group }. The list opens below its field, or above
    it where there is more room. Never use a plain <select> or <datalist>: they open the browser's own list. */
 const plain = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -2379,11 +2398,13 @@ function closeList(back) {
   field.setAttribute('aria-expanded', 'false'); field.removeAttribute('aria-controls'); field.removeAttribute('aria-activedescendant');
   if (back) field.focus({ preventScroll: true });
 }
-/* o: items, value (the chosen one), pick(item). In a text field nothing is picked until you move to it: typing something else is fine. */
+/* o: items, value (the chosen one), pick(item). menu: the list's name, for a button whose rows do something instead of
+   being chosen (Share in a track's row): then it is a menu to screen readers and has the focus itself.
+   In a text field nothing is picked until you move to it: typing something else is fine. */
 function openList(field, o) {
   closeList();
   const typed = field.tagName === 'INPUT', find = !typed && o.items.length > 8, pics = o.items.some(x => x.img), id = 'dd-' + ++ddN, off = new AbortController();
-  const rows = h('div.dd-rows', { id, role: 'listbox' });
+  const rows = h('div.dd-rows', o.menu ? { id, role: 'menu', 'aria-label': o.menu, tabIndex: -1 } : { id, role: 'listbox' });
   const q = typed ? field : find ? h('input.dd-q', { type: 'text', placeholder: 'Search…', 'aria-label': 'Search this list', autocomplete: 'off', enterKeyHint: 'search', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': id }) : null;
   const box = h('div.dd-l', !typed && q, rows);
   let shown = [], at = -1, up = null, keys = '', last = 0;
@@ -2391,7 +2412,7 @@ function openList(field, o) {
     at = i;
     const all = rows.querySelectorAll('.dd-o'), b = all[i];
     all.forEach((x, n) => x.classList.toggle('on', n === i));
-    for (const el of new Set([field, q])) if (el) b ? el.setAttribute('aria-activedescendant', b.id) : el.removeAttribute('aria-activedescendant');
+    for (const el of new Set(o.menu ? [rows] : [field, q])) if (el) b ? el.setAttribute('aria-activedescendant', b.id) : el.removeAttribute('aria-activedescendant');
     if (b && scroll) rows.scrollTop = Math.max(Math.min(rows.scrollTop, i ? b.offsetTop : 0), b.offsetTop + b.offsetHeight - rows.clientHeight);
   };
   const place = () => {
@@ -2410,7 +2431,7 @@ function openList(field, o) {
   const draw = () => {
     shown = o.items.filter(ddMatch(q?.value));
     if (typed && !shown.length) return closeList();
-    rows.replaceChildren(...ddRows(shown, (x, i) => h('button.dd-o', { type: 'button', id: `${id}-${i}`, role: 'option', tabIndex: -1, 'aria-selected': String(x.value === o.value),
+    rows.replaceChildren(...ddRows(shown, (x, i) => h('button.dd-o', { type: 'button', id: `${id}-${i}`, role: o.menu ? 'menuitem' : 'option', tabIndex: -1, 'aria-selected': o.menu ? null : String(x.value === o.value),
       onmousedown: e => e.preventDefault(), onmousemove: () => at !== i && mark(i), onclick: () => choose(x) }, ddRow(x, pics))));
     mark(typed ? -1 : q?.value.trim() ? 0 : Math.max(0, shown.findIndex(x => x.value === o.value)), true);
     place();
@@ -2441,7 +2462,8 @@ function openList(field, o) {
   const fit = () => { up = null; place(); };   // the phone's keyboard came or went, or the phone was turned: choose the side again
   for (const [t, n, f] of [[window, 'resize', fit], [window.visualViewport, 'resize', fit], [window.visualViewport, 'scroll', place]]) t?.addEventListener(n, f, { signal: off.signal });
   window.addEventListener('scroll', e => { if (!box.contains(e.target)) place(); }, { capture: true, signal: off.signal });
-  if (!typed) field.focus({ preventScroll: true });   // Safari doesn't focus a clicked button
+  if (o.menu) { rows.onkeydown = key; rows.focus({ preventScroll: true }); }
+  else if (!typed) field.focus({ preventScroll: true });   // Safari doesn't focus a clicked button
   if (find && matchMedia('(pointer: fine)').matches) q.focus({ preventScroll: true });   // on touch the keyboard waits until you tap the search
   draw();
 }
@@ -2907,7 +2929,7 @@ function viewLegal() {
 }
 
 /* track sheet: details for visitors, editor for admin */
-function openTrack(t, p) {
+function openTrack(t, p, story) {
   const admin = S.site.admin;
   const save = body => api('admin/track/' + t.id, body);
   const kv = [['Stage', t.stage], ['Remixer', t.remixer], ['BPM', t.bpm], ['Key', t.key], ['Length', fmtTime(t.duration)], ['Year', t.year], ['Genre', t.genre], ['ISRC', t.isrc],
@@ -2917,13 +2939,13 @@ function openTrack(t, p) {
     h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
     t.notes && [h('h5', 'Notes'), h('p.lyrics', t.notes)], t.lyrics && [h('h5', 'Lyrics'), h('p.lyrics', t.lyrics)],
     t.links?.length ? [h('h5', 'Featured in'), linkBtns(t.links)] : null, appears,
-    canStory(t, p) && [h('h5', 'Share'), h('div.links', h('button.btn.sm', { title: 'A part of this track as an upright video for stories, Reels, Shorts and TikTok', onclick: () => storyVideo(t, p) }, 'Story video…'))],
+    story && canStory(t, p) && [h('h5', 'Share'), h('div.links', h('button.btn.sm', { title: 'A part of this track as an upright video for stories, Reels, Shorts and TikTok', onclick: () => storyVideo(t, p) }, 'Story video…'))],
     p.can_download && t.status === 'ready' ? [h('h5', 'Download'), h('div.links', t.formats.map(f => { const q = qsOf(p.slug); q.set('p', p.slug); q.set('fmt', f); return h('a.btn.sm', { href: `/dl/${t.id}?${q}` }, FMT[f] + (isOrig(t, f) ? ' · original' : '')); }))] : null,
     p.member?.rights.share && h('div.actions', h('button.btn', { onclick: () => shareTrack(t, p) }, 'Share this track…')));
   const done = () => { S.dirty = true; closeModal(); };
   openModal(h('h2', t.title), h('div.mono.mut', `${t.name || ''} · ${fmtSize(t.size || 0)}`),
     !p.teaser && h('div.actions', h('button.btn.solid', { onclick: () => shareTrack(t, p) }, 'Share this track…'),
-      canStory(t, p) && h('button.btn', { title: 'A part of this track as an upright video for stories, Reels, Shorts and TikTok', onclick: () => storyVideo(t, p) }, 'Story video…')),
+      story && canStory(t, p) && h('button.btn', { title: 'A part of this track as an upright video for stories, Reels, Shorts and TikTok', onclick: () => storyVideo(t, p) }, 'Story video…')),
     h('div.kv', kv.map(([k, v]) => h('div', h('span', k), v))),
     fld('Title', t, 'title', save), h('div.two', fld('Artist (if different)', t, 'artist', save), fld('Remixer — written as the remixer tag', t, 'remixer', save)),
     fld('Badge — e.g. Self-mastered, Pre-mix, Final master (empty = none)', t, 'stage', save),

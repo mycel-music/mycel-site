@@ -1,4 +1,4 @@
-/* Story video (a track's Details → Story video…): a part of a track as an upright video, made in the browser
+/* Story video (Share in a track's row → Story video…): a part of a track as an upright video, made in the browser
    (static/story.js). A local site, a real upload, then the dialog in WebKit and Chromium, on a laptop (dark) and at
    390 px (light), and signed out as a visitor. It checks that the part read from the site's MP3 starts where it should (the test sound changes its
    pitch at 20 s), the dialog and its choices, and, where the browser can encode video, the file itself with ffprobe:
@@ -57,8 +57,8 @@ try {
       }, up.id);
       check(Math.abs(cut.turn - 2) < 0.08 && Math.abs(cut.secs - 5) < 0.01 && cut.rate === 48000, `${at}: the part read from the MP3 starts where it was asked for`, JSON.stringify(cut));
 
-      await click(`.row[data-tid="${up.id}"] button[title="Details"]`);
-      await click('#modal button:has-text("Story video")');
+      await click(`.row[data-tid="${up.id}"] button[aria-haspopup="menu"]`);
+      await click('[role="menuitem"]:has-text("Story video")');
       await page.waitForSelector('.dlg.story .story-pick');
       await page.waitForTimeout(300);
       const words = await page.locator('#modal .dlg').innerText();
@@ -122,10 +122,10 @@ try {
         const tap = async sel => { const l = v.locator(sel).first(); await l.waitFor(); await press(l, 4000); };
         await site.api('POST', '/api/admin/playlist/' + pid, { visibility: 'unlisted' });
         await v.goto(site.front + '/p/' + slug); await tap(`.row[data-tid="${up.id}"] button[title="Details"]`); await v.waitForSelector('#modal h2');
-        check(await v.locator('#modal').innerText().then(t => t.includes(TITLE)) && await v.locator('#modal button:has-text("Story video")').count() === 0, `${at}, a visitor: no story video on a release that is not public`);
+        check(await v.locator('#modal').innerText().then(t => t.includes(TITLE)) && await v.locator('#modal button:has-text("Story video")').count() === 0 && await v.locator('.row button[aria-haspopup="menu"]').count() === 0, `${at}, a visitor: no story video on a release that is not public`);
         await site.api('POST', '/api/admin/playlist/' + pid, { visibility: 'public' });
-        await v.goto(site.front + '/p/' + slug); await tap(`.row[data-tid="${up.id}"] button[title="Details"]`);
-        await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
+        await v.goto(site.front + '/p/' + slug); await tap(`.row[data-tid="${up.id}"] button[aria-haspopup="menu"]`);
+        await tap('[role="menuitem"]:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
         const lens = await v.locator('.story .seg button').allInnerTexts();
         check(await v.locator('canvas.story-zoom').count() === 0, `${at}, a visitor: a short track has no close-up`);
         check(lens.join('|') === '15 s|30 s|All of it, 40 s', `${at}, a visitor: on a public release the dialog opens, and a 40 s track can be taken whole`, lens.join('|'));
@@ -164,8 +164,8 @@ try {
         await site.api('POST', '/api/admin/playlist/' + pl.id, { kind: 'mix', visibility: 'public', tracklist: '00:00 First – One\n05:00 Second – Two\n16:00 Third – Three' });
         const anon = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true }), v = await anon.newPage();
         const tap = async sel => { const l = v.locator(sel).first(); await l.waitFor(); await press(l, 4000); };
-        await v.goto(site.front + '/p/' + pl.slug); await tap(`.row[data-tid="${up.id}"] button[title="Details"]`);
-        await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
+        await v.goto(site.front + '/p/' + pl.slug); await tap(`.row[data-tid="${up.id}"] button[aria-haspopup="menu"]`);
+        await tap('[role="menuitem"]:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick'); await v.waitForTimeout(300);
         const kind = await v.evaluate(s => S.site.playlists.find(p => p.slug === s)?.kind, pl.slug), words = await v.locator('.story').innerText();
         check(kind === 'mix' && (await v.locator('.story .seg button').allInnerTexts()).join('|') === '15 s|30 s|60 s' && /16:40 to 17:10 of 20:00/.test(words), `${at}: a visitor opens it on a public mix, at the loudest part`, kind + ' ' + words);
         const shotBox = await v.locator('.story-shot .story-cv').boundingBox(), mainBox = await v.locator('.story-main').boundingBox();
@@ -186,7 +186,7 @@ try {
         await tap(`.row[data-tid="${up.id}"]`);
         await v.waitForFunction(() => P.E.time > .3, null, { timeout: 15000 }).catch(() => {});
         await v.evaluate(() => P.E.seek(300)); await v.waitForFunction(() => P.E.time >= 300, null, { timeout: 15000 }).catch(() => {});
-        await tap(`.row[data-tid="${up.id}"] button[title="Details"]`); await tap('#modal button:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick');
+        await tap(`.row[data-tid="${up.id}"] button[aria-haspopup="menu"]`); await tap('[role="menuitem"]:has-text("Story video")'); await v.waitForSelector('.dlg.story .story-pick');
         check(/^5:0\d to 5:3\d of 20:00/.test(await v.locator('.story-say').innerText()), `${at}: opened while it plays, the part starts where the listener is`, await v.locator('.story-say').innerText());
         const cut = await v.evaluate(async id => {
           const M = await import('/static/story.js'), b = await M.storyAudio('/media/s/' + id, { start: 998, len: 5, duration: 1200 }), d = b.getChannelData(0), win = 480;
