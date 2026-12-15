@@ -4309,7 +4309,7 @@ async function viewAdmin(tab, quiet) {
       /* twelve at first: with forty releases the next step would otherwise be far down the page. Search and filter look through all */
       const some = S.shopAll || hit.length <= 15 ? hit : hit.slice(0, 12);
       for (const p of rels) p._draw = null;
-      setKids(listEl, countEl, hit.length ? some.map(relNode) : h('p.msg', 'Nothing matches.'),
+      setKids(listEl, !!rels.length && countEl, hit.length ? some.map(relNode) : h('p.msg', rels.length ? 'Nothing matches.' : 'No music yet. Once you add a release, it stands here with its price.'),
         some.length < hit.length && h('button.btn.rel-more', { type: 'button', onclick: () => { S.shopAll = true; fill(); listEl.querySelectorAll('.rel-tog')[12]?.focus({ preventScroll: true }); } }, `Show the other ${hit.length - some.length} releases`)); count(); };
     find.oninput = fill; show.onchange = fill; fill();
     const setVis = (p, v, q) => async () => { if (q && !await sure(q.t, q.b, 'Yes')) return; try { await api('admin/playlist/' + p.id, { visibility: v }); toast('Saved'); await loadSite(); again(); } catch (e) { toast(e.message); } };

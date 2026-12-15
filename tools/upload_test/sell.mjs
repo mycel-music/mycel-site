@@ -14,7 +14,8 @@ const dir = mkdtempSync(join(tmpdir(), 'mycel-sell-')), shots = process.env.SHOT
 if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
-const site = await startSite(dir, { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret', PAYPAL_CLIENT_ID: 'made-up-id', PAYPAL_SECRET: 'made-up-secret' } });
+const VARS = { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret', PAYPAL_CLIENT_ID: 'made-up-id', PAYPAL_SECRET: 'made-up-secret' } };
+let site = await startSite(dir, VARS);
 const run = q => { const r = spawnSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--json', '--persist-to', site.state, '-c', 'wrangler.example.jsonc', '--command', q], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr || r.stdout); return JSON.parse(r.stdout)[0].results; };
 const nb = s => s.replace(/ /g, ' ');
 try {
@@ -157,6 +158,13 @@ try {
     }
     await browser.close();
   }
+  /* a site from before orders kept PayPal's fee (migration 13): its orders stay as they are, with the fee empty */
+  console.log('\nan update on a site that has orders');
+  run("ALTER TABLE orders DROP COLUMN fee"); run("UPDATE settings SET v='12' WHERE k='schema'");
+  const all = () => JSON.stringify(run('SELECT * FROM orders ORDER BY token').map(({ fee, ...o }) => o)), was = all();
+  await site.stop(); await new Promise(r => setTimeout(r, 1500)); site = await startSite(dir, VARS);
+  check(run('SELECT COUNT(*) n FROM orders WHERE fee IS NULL')[0].n === 6 && all() === was, 'every order is as it was, its fee empty');
+  { const d = await site.api('GET', '/api/admin/shop'); check(d.orders.length === 6 && d.orders.every(o => o.fee == null), 'and Sales gets them without a fee, so it says “about”', JSON.stringify(d.orders[0])); }
 } finally { site.stop(); rmSync(dir, { recursive: true, force: true }); }
 console.log(`\n${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);

@@ -186,6 +186,7 @@ try {
       }
       { // the engines share one test site: once an earlier engine has uploaded, "Add your first music" is done
         const music = (await site.api('GET', '/api/admin/backup')).tables.tracks.length > 0;
+        check(ov.todo.length === 5 && ov.todo.every((t, i) => t[2] && t[0] === (i === 0 && music)) && /Email isn’t set up/.test(ov.pills.join()) && (music ? /in your library/ : /No music yet/).test(ov.pills.join()),
           `Overview: five things to do on a new site${music ? ' (music already there: the first is done)' : ''}, and it says email isn’t set up`, JSON.stringify(ov.todo) + ov.pills.join(' | ')); }
       check(ov.quests.length === 3 && ov.quests.every(q => q[1]), 'Overview: three side quests, each with a drawing');
       await page.locator('.ov-quest', { hasText: 'Add music' }).click(); await page.waitForSelector('.up-pop');
@@ -238,6 +239,7 @@ try {
       await ph.page.locator('.adm-item', { hasText: 'Legal page' }).click(); await ph.page.waitForTimeout(700);
       { /* the floating back button covers nothing while one scrolls down, and is back on the way up */
         await ph.page.goto(site.front + '/admin/shop'); await ph.page.waitForSelector('.sell-path');
+        if (engine === engines[0]) check(/No music yet/.test(await ph.page.locator('.shop-list').innerText()), 'Prices without any music say so', await ph.page.locator('.shop-list').innerText());
         const to = async y => { await ph.page.evaluate(y => scrollTo({ top: y, behavior: 'instant' }), y); await ph.page.waitForTimeout(500); return ph.page.locator('.back').evaluate(b => [getComputedStyle(b).opacity, getComputedStyle(b).pointerEvents, getComputedStyle(b).position].join()); };
         const at = [await to(0), await to(130), await to(300), await to(250), await to(0)];
         check(at.join(' ') === '1,auto,static 0,none,fixed 0,none,fixed 1,auto,fixed 1,auto,static', 'on a phone the back button is away while scrolling down, back on the way up, and in the header at the top', at.join(' '));
