@@ -54,7 +54,7 @@ try {
       const box = await page.evaluate(() => [...document.querySelectorAll('#releases .grid > *')].map(c => { const a = (c.matches('.card') ? c : c.querySelector('.card')).getBoundingClientRect(), b = c.querySelector('.card-buy')?.getBoundingClientRect(); return { top: Math.round(a.top), left: Math.round(a.left), bl: b && Math.round(b.left), under: b ? b.top >= a.bottom : true, h: b && Math.round(b.height) }; }));
       check(box.every(b => b.under && (b.bl == null || b.bl === b.left)) && new Set(box.filter(b => b.top === box[0].top).map(b => b.top)).size === 1, `${engine} ${sz}: each button sits under its card, on the card’s left edge`, JSON.stringify(box));
       const mix = await page.locator('#mixes .row .buy-t').count(), mixSeen = await page.locator('#mixes .row .buy-t').first().isVisible().catch(() => false);
-      check(mix === 1 && mixSeen === (sz === 'laptop'), `${engine} ${sz}: only the priced mix has one${sz === 'phone' ? ', and a phone hides it as it hides track prices' : ''}`, `${mix} ${mixSeen}`);
+      check(mix === 1 && mixSeen === (sz === 'laptop'), `${engine} ${sz}: only the priced mix has one${sz === 'phone' ? ', and a phone hides it in this list' : ''}`, `${mix} ${mixSeen}`);
       if (shots) await page.locator('#releases').screenshot({ path: join(shots, `${engine}-${sz}-home.png`) });
       await page.locator('#releases .card-buy').first().evaluate(b => b.click());   // a click from the page: Playwright's own is caught by <html> in WebKit here await page.waitForTimeout(900);
       check(/Night Garden/.test(await page.locator('.dlg.buy').innerText().catch(() => '')) && new URL(page.url()).pathname === '/', `${engine} ${sz}: the button opens the Buy window and stays on the home page`);
@@ -128,6 +128,50 @@ try {
       await page.goto(site.front + '/'); await page.waitForTimeout(800);
       const txt = await page.evaluate(() => document.body.innerText);
       check(!/\b(undefined|NaN|null|false)\b/.test(txt) && !errs.length, `${engine} ${sz}: no stray words, no errors`, errs.join());
+      await ctx.close();
+    }
+    await browser.close();
+  }
+  /* single tracks on a phone: the price stands in the track's row, with Share, Details and (for the artist) the rest, and
+     opens the Buy window with that track. A long title and a price of two digits before the comma. */
+  const LONG = 'A Very Long Title About Threads Growing Slowly Under The Forest Floor';
+  sql(`UPDATE tracks SET price=1299, title='${LONG}', bpm=128, key='A minor' WHERE id='s1'; UPDATE tracks SET price=1299, title='${LONG}', bpm=128, key='A minor' WHERE id='w2';`);
+  await set({ shop: 'on' });
+  for (const engine of ['webkit', 'chromium']) {
+    const browser = await pw[engine].launch();
+    for (const who of ['visitor', 'artist']) for (const w of [320, 375, 390]) {
+      const at = `${engine} ${w}, ${who}`, ctx = await browser.newContext({ viewport: { width: w, height: 844 }, deviceScaleFactor: 2, hasTouch: true });
+      await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, w === 375 ? 'dark' : 'light');
+      if (who === 'artist') await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+      const page = await ctx.newPage(), errs = []; page.on('pageerror', e => errs.push(String(e)));
+      await page.goto(site.front + '/p/whole'); await page.waitForSelector('.row[data-tid="w2"]'); await page.waitForTimeout(400);
+      const g = await page.evaluate(() => { const r = document.querySelector('.row[data-tid="w2"]'), box = x => x.getBoundingClientRect(), b = r.querySelector('.buy-t'), t = r.querySelector('.tt > b');
+        const parts = [...r.querySelectorAll('.n, .tt > b, .tt > i, .d, .ops > *')].filter(x => box(x).width).map(x => ({ x: x.title || x.className || x.tagName, ...box(x).toJSON() }));
+        const over = []; parts.forEach((a, i) => parts.slice(i + 1).forEach(c => { if (a.left < c.right - .5 && c.left < a.right - .5 && a.top < c.bottom - .5 && c.top < a.bottom - .5) over.push(a.x + ' / ' + c.x); }));
+        return { over, seen: !!b && box(b).width > 0, text: b?.innerText, sub: Math.round(box(r.querySelector('.tt > i')).width), small: [...r.querySelectorAll('.ops > *:not(.ex)')].filter(x => box(x).height < 40 || box(x).width < 34).map(x => x.title), cut: t.scrollWidth > t.clientWidth + 1, title: Math.round(box(t).width), icons: r.querySelectorAll('.ops > .ic').length, d: box(r.querySelector('.d')).width > 0, out: parts.some(a => a.right > innerWidth + .5 || a.bottom > box(r).bottom), page: document.documentElement.scrollWidth }; });
+      check(g.seen && /^12,99/.test(g.text) && g.icons >= 2 && g.d, `${at}: the row shows the price, the length and ${g.icons} icons`, JSON.stringify(g));
+      check(!g.over.length && !g.out && g.page <= w && !g.small.length && !g.cut && g.title >= 180 && g.sub >= (who === 'artist' ? 180 : 60), `${at}: nothing overlaps, the whole title can be read, the sub-line keeps room, and what everyone sees is at least 40 px high`, JSON.stringify(g));
+      if (shots) { await page.locator('.tracks').scrollIntoViewIfNeeded(); await page.screenshot({ path: join(shots, `${engine}-${w}-${who}-price-row.png`) }); }
+      if (who === 'visitor') {
+        await page.locator('.row[data-tid="w2"] .buy-t').evaluate(b => b.click()); await page.waitForSelector('.dlg.buy');
+        const dlg = (await page.locator('.dlg.buy').innerText()).replace(/\u00a0/g, ' '), dd = await page.locator('.dlg.buy .dd').allInnerTexts();
+        check(dd[0] === LONG && /13,99 €/.test(dd[1]) && /Total\s+13,99 €/i.test(dlg), `${at}: it opens the Buy window with that track and its price`, JSON.stringify(dd));
+        check(/the whole release or a single track/i.test(dlg), `${at}: the window says that single tracks are for sale too`, dlg.slice(0, 160));
+        if (shots) await page.screenshot({ path: join(shots, `${engine}-${w}-buy.png`) });
+        await page.goto(site.front + '/p/single'); await page.waitForSelector('.row[data-tid="s2"]');
+        check(await page.locator('.row[data-tid="s1"] .buy-t').isVisible() && await page.locator('.row[data-tid="s2"] .buy-t').count() === 0, `${at}: a track that is not for sale has no button`);
+        await page.locator('.row[data-tid="s1"] .buy-t').evaluate(b => b.click()); await page.waitForSelector('.dlg.buy');
+        check(!/the whole release or/i.test(await page.locator('.dlg.buy').innerText()), `${at}: where only tracks are sold, the window does not speak of the whole release`);
+        /* the home page's featured release (drawn at random): asked for until it is the one with prices */
+        await page.goto(site.front + '/'); await page.waitForSelector('.feat');
+        for (let i = 0; i < 30 && !await page.locator('.f-list .row[data-tid="w2"]').count(); i++) { await page.evaluate(() => sessionStorage.clear()); await page.reload(); await page.waitForSelector('.feat'); await page.waitForTimeout(150); }
+        const f = await page.evaluate(() => { const r = document.querySelector('.f-list .row[data-tid="w2"]'); if (!r) return null; const box = x => x.getBoundingClientRect(), t = r.querySelector('.tt > b'), b = r.querySelector('.buy-t');
+          return { seen: box(b).width > 0, title: Math.round(box(t).width), right: Math.round(box(t).right), left: Math.round(box(b).left), cut: t.scrollWidth > t.clientWidth + 1, h: Math.round(box(r).height), page: document.documentElement.scrollWidth }; });
+        check(f && f.seen && !f.cut && f.right <= f.left && f.page <= w, `${at}: the featured release on the home page shows the price too, beside the whole title`, JSON.stringify(f));
+        console.log(`        (${at}: featured row ${JSON.stringify(f)})`);
+        if (shots && f) { await page.locator('.f-list').scrollIntoViewIfNeeded(); await page.screenshot({ path: join(shots, `${engine}-${w}-featured.png`) }); }
+      }
+      check(!errs.length, `${at}: no errors`, errs.join());
       await ctx.close();
     }
     await browser.close();

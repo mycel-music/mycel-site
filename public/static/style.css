@@ -341,13 +341,17 @@ section { padding: var(--sp-14) 0 var(--sp-2); }
 .row.on > .n::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: var(--sp-2); border-radius: var(--r-round); background: var(--acc);
   vertical-align: calc(0.36em - 2.5px); }
 .row.dragging { background: var(--panel); opacity: .75; }
-/* a phone, and three icons or more: they go to the second line, beside the sub-line (below the notes, if any), so the title
-   keeps the first line to itself with the duration */
+/* a phone, and a release whose rows have a price or three icons: the buttons of all its rows go to a second line, beside
+   the sub-line (below the notes, if any). The title has the first line to itself with the duration, and may wrap. */
 @media (max-width: 560px) {
-  .tracks:not(.edit) > .row:not(.lib):has(> .ops > .ic ~ .ic ~ .ic) > .tt > b { grid-column: 2 / 4; }
-  .tracks:not(.edit) > .row:not(.lib):has(> .ops > .ic ~ .ic ~ .ic) > .d { grid-column: 4; }
-  .tracks:not(.edit) > .row:not(.lib):has(> .ops > .ic ~ .ic ~ .ic) > .ops { grid-area: 2 / 3 / 3 / 5; justify-self: end; margin: 0 0 -9px; }
-  .tracks:not(.edit) > .row:not(.lib):has(> .ops > .ic ~ .ic ~ .ic):has(> .tt > .note) > .ops { grid-row: 3; }
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row > .tt > b { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row > .d { grid-column: 4; }
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row > .ops { grid-area: 2 / 3 / 3 / 5; justify-self: end; flex-wrap: wrap; justify-content: flex-end; align-items: center; margin: 0 0 -8px; }
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row:has(> .tt > .note) > .ops { grid-row: 3; }
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row:has(> .tt > i):has(> .ops > .ic ~ .ic ~ .ic ~ .ic) > .ops { grid-row: 4; }   /* the artist's and the team's icons leave the sub-line no room: below it */
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row:has(> .ops > .ic ~ .ic ~ .ic ~ .ic) > .tt > i { grid-column: 2 / -1; }
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row > .ops > .ic:not(.ex) { height: 40px; }   /* big enough for a thumb; the marked ones keep their round outline */
+  .pl-page .tracks:not(.edit):has(.ops > .buy-t, .ops > .ic ~ .ic ~ .ic) > .row > .ops > .btn.buy-t { height: 40px; line-height: 38px; padding: 0 var(--sp-3); top: 0; }
 }
 .grip { cursor: grab; touch-action: none; color: var(--dim); width: 30px; display: grid; place-items: center; }
 .edit .row { grid-template-columns: 30px 46px minmax(0, 1fr) auto auto; }
@@ -1229,7 +1233,7 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 }
 input.price { width: 92px; min-height: var(--h-ctl-s); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-small); text-align: right; }
 .wrap.order { padding-top: var(--sp-8); padding-bottom: var(--sp-10); }
-@media (max-width: 560px) { .row .btn.buy-t { display: none; } }   /* phones: prices are in the Buy dialog (.btn's display would win over a plain .buy-t) */
+@media (max-width: 560px) { #mixes .row .btn.buy-t { display: none; } }   /* phones: the list of mixes has no room for prices; the mix's page has them */
 
 /* tip ask: a small card in the corner, above the player */
 #tip { position: fixed; right: 16px; bottom: calc(var(--player) + 16px); z-index: var(--z-float); width: min(320px, calc(100vw - 32px)); padding: var(--sp-4) var(--sp-4) var(--sp-3);
@@ -1627,7 +1631,14 @@ label.cho-i:hover, .cho-open:hover { background: var(--hover); }
 .feat h2 a { color: inherit; text-decoration: none; }
 .feat .meta { font: var(--fs-meta)/var(--lh-text) var(--mono); color: var(--mut); }
 .feat .f-more { display: inline-block; margin-top: var(--sp-4); font-size: var(--fs-text); color: var(--fg); }
-@media (max-width: 599px) { .feat .f-act .btn.solid { flex: 1; } .feat .row .btn.buy-t { display: none; } }   /* titles need the room; Buy and the release page have the prices */
+@media (max-width: 599px) { .feat .f-act .btn.solid { flex: 1; } }
+/* a phone: where the featured release sells single tracks, the price takes the duration's place and a long title wraps */
+@media (max-width: 560px) {
+  .f-list:has(.buy-t) .row > .d { display: none; }
+  .f-list:has(.buy-t) .row > .tt > b { white-space: normal; overflow-wrap: anywhere; }
+  .f-list .row > .ops { align-items: center; }
+  .f-list .row .btn.buy-t { height: 40px; line-height: 38px; padding: 0 var(--sp-3); top: 0; margin: -3px 0; }
+}
 @media (min-width: 600px) { .feat { grid-template-columns: 180px minmax(0, 1fr); column-gap: var(--sp-6); } }
 @media (min-width: 900px) {
   .feat { grid-template-columns: minmax(260px, 340px) minmax(0, 820px); grid-template-areas: "cv hd" "cv act" "cv list"; grid-template-rows: auto auto 1fr;

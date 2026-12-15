@@ -234,8 +234,9 @@ in every change.
   its `menu` name): Copy link on public releases, Story video… where `canStory()` allows it, Private link… for the artist
   and team members who may share. What does not apply is left out; with nothing left there is no icon. The copied link is
   the release's address with `?play=<track>`: the release opens there with the track marked, and nothing starts to play.
-  The home page's short rows have no Share icon, so their Details keep the story video. On a phone, a row with three
-  icons or more puts them on its second line. After a change run
+  The home page's short rows have no Share icon, so their Details keep the story video. On a phone, a release whose
+  rows have three icons or a price (`.buy-t`) puts them on a second line; the price is never hidden there
+  (`homebuy.mjs` checks it at 320, 375 and 390 px). After a change run
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/share.mjs`.
 - **The story video** (`static/story.js`, `storyVideo()` in `app.js`, the `.story-` styles; Share in a track's row → Story
   video…): a part of a track as an upright video, made in the browser from the site's own MP3. The artist gets it for

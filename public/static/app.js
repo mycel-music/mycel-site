@@ -2832,7 +2832,7 @@ function openBuy(p, t) {
   } }, 'Pay with PayPal');
   openModal(h('div.dlg.buy', h('h2', 'Buy'), h('p.dlg-lead', `${p.artist || S.site.settings.artist} – ${p.title}`),
     o.test && h('p.dlg-warn', 'Test mode: PayPal sandbox, no real money is taken.'),
-    h('label.f', h('span', 'What'), what), h('label.f', h('span', 'Format'), tier),
+    h('label.f', h('span', o.whole && sellable.length > 1 ? 'What: the whole release or a single track' : 'What'), what), h('label.f', h('span', 'Format'), tier),
     h('div.name-price', h('label.f', h('span', 'Your price, €'), pf.el), pf.note),
     h('p.buy-total', 'Total ', total, h('small', o.tax ? ' · ' + o.tax : ' · final price')),
     h('p.msg', 'Lossless comes as FLAC, WAV or AIFF — you choose on the download page — together with the MP3s and the cover. You pay with PayPal (account or card), then land on your download page; the link is also sent to your PayPal email address and works for 30 days.'),
