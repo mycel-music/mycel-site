@@ -41,5 +41,34 @@ const mix = o => rel({ kind: 'mix', ...o });
   check((await run({ kind: 'release', items: null }, r, [a, bOff])).join() === 'a', 'order from before the list was kept: the old rule, what is for sale today');
   check((await run({ kind: 'track', track_id: 'b', items: '["b"]' }, r, [a, bOff])).join() === 'b', 'order of one track: that track'); }
 
+/* lossless: the standard 1,00 € more, the same, or the artist's own amount. A site that never touched it keeps its prices to the cent */
+{ const t = tr({}), own = tr({ price: 320 }), mp3 = tr({ lossless: 0, flac_size: 0 }), all = [t, own, mp3], r = rel({ price: 500 });
+  const at = ll => { const o = offerOf(r, all, { ...S, ...(ll === undefined ? {} : { shop_lossless: ll }) }); return [o.tracks[t.id].mp3, o.tracks[t.id].lossless, o.tracks[own.id].mp3, o.tracks[own.id].lossless, o.tracks[mp3.id].lossless, o.whole.mp3, o.whole.lossless].join(); };
+  const before = '150,250,320,420,,500,600';
+  check(at('extra') === before, 'lossless: an existing site (“extra”) has exactly the prices it had');
+  check(at(undefined) === before, 'lossless: a site that never saved the setting too');
+  check(at('same') === '150,150,320,320,,500,500', 'lossless: the same as MP3, as before');
+  check(at('250') === '150,400,320,570,,500,750', 'lossless: an amount of the artist’s own, once per purchase, for a track and for a release');
+  check(['', '0', '-5', '1.5', 'abc', '99999999', 'null'].every(x => at(x) === before), 'lossless: a value nobody can read counts as the standard amount, never as free or as a wild price'); }
+
+/* a payment: PayPal's answer to the capture is made up here (no request leaves this machine). Its fee is kept when it is
+   named plainly; whatever is missing, odd or failing there never changes the payment itself */
+{ const src3 = cut('function ppFee(', 'async function orderOf') + '; return { settle, ppFee };';
+  const pay = async (breakdown, { status = 'COMPLETED', value = '2.00', failFee = false } = {}) => {
+    const o = { id: 7, token: 'tok', env: 'sandbox', paypal_id: 'PP', cents: 200, kind: 'track', title: 'A – Song', tier: 'mp3' }, row = { ...o }, did = [];
+    const cap = { id: 'CAP', status, amount: { currency_code: 'EUR', value }, ...(breakdown === undefined ? {} : { seller_receivable_breakdown: breakdown }) };
+    const c = { run: async (q, ...v) => { if (q.includes('SET fee')) { if (failFee) throw new Error('no such column: fee'); row.fee = v[0]; did.push('fee'); } else { row.status = v[0]; row.capture_id = v[4]; did.push('paid'); } }, first: async () => row, ex: { waitUntil: p => p } };
+    const { settle } = new Function('paypal', 'now', 'softEmail', 'ORDER_DAYS', 'passOf', 'sendReceipt', 'notify', 'euro', 'console', src3)(
+      async () => ({ ok: true, d: { payer: { email_address: 'a@example.com' }, purchase_units: [{ payments: { captures: [cap] } }] } }), () => 1000, e => e, 30, async () => null, async () => { did.push('receipt'); }, () => {}, () => '', { error() {} });
+    return { r: await settle(c, o), row, did: did.join() }; };
+  const fee = v => ({ gross_amount: { currency_code: 'EUR', value: '2.00' }, paypal_fee: v, net_amount: { currency_code: 'EUR', value: '1.55' } });
+  { const x = await pay(fee({ currency_code: 'EUR', value: '0.45' })); check(x.r.ok && x.row.status === 'paid' && x.row.fee === 45 && x.did === 'paid,fee,receipt', 'fee: named by PayPal, it is kept in cents, after the payment is written'); }
+  for (const [what, b] of [['no breakdown', undefined], ['an empty one', {}], ['null', null], ['no value', fee({ currency_code: 'EUR' })], ['another currency', fee({ currency_code: 'USD', value: '0.45' })], ['words', fee({ currency_code: 'EUR', value: 'some' })],
+    ['less than nothing', fee({ currency_code: 'EUR', value: '-0.45' })], ['more than was paid', fee({ currency_code: 'EUR', value: '2.01' })]]) {
+    const x = await pay(b); check(x.r.ok && x.r.status === 'paid' && x.row.status === 'paid' && !('fee' in x.row) && x.did === 'paid,receipt', `fee: ${what}: the payment goes through, the fee stays empty`); }
+  { const x = await pay(fee({ currency_code: 'EUR', value: '0.45' }), { failFee: true }); check(x.r.ok && x.row.status === 'paid' && x.did === 'paid,receipt', 'fee: even when writing it fails, the buyer has paid and gets the receipt'); }
+  { const x = await pay(undefined, { status: 'PENDING' }); check(x.r.ok && x.r.status === 'pending' && x.did === 'paid', 'a pending payment without a fee stays pending'); }
+  { const x = await pay(fee({ currency_code: 'EUR', value: '0.45' }), { value: '1.00' }); check(!x.r.ok && x.did === '', 'a capture of another amount is still refused, fee or not'); } }
+
 console.log(`${n - bad} of ${n} pass`);
 process.exit(bad ? 1 : 0);

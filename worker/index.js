@@ -46,7 +46,8 @@ const MODULES = {
 };
 const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
-  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', tip_after: '5', fan_price: '', fan_text: '',
+  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '',   // the tip card's own words and amounts (in cents, '300,500,1000'); empty: the standard ones (TIP in app.js)
+  fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
@@ -354,6 +355,12 @@ const MIGRATIONS = [
   async env => {
     const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
     if (!have.includes('items')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN items TEXT').run();
+  },
+  /* 13: what PayPal kept of an order, in cents, when its answer to the payment named it (ppFee). Empty for orders from
+     before, and whenever PayPal says nothing: Sales then shows the fee as "about". */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
+    if (!have.includes('fee')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN fee INT').run();
   },
 ];
 let ready = null;
@@ -1578,14 +1585,16 @@ async function zipResponse(c, entries, cover, filename, known) {
    Admin → Sell your music switches it: off, only you (signed in as admin), or everyone; payments go to the PayPal sandbox or the
    live account. Secrets (pasted into Cloudflare): PAYPAL_CLIENT_ID + PAYPAL_SECRET (live),
    PAYPAL_SANDBOX_CLIENT_ID + PAYPAL_SANDBOX_SECRET (test money).
-   A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more, unless the artist chose one price for every format (shop_lossless 'same').
+   A release has an MP3 price; a track has its own price or the default one. Lossless costs LOSSLESS_EXTRA more ('extra', as every site starts), the same
+   ('same'), or what the artist set (shop_lossless holds cents, '150').
    Only tracks with the "for sale" tick are sold: preset on for the artist's own tracks and remixes (the name or an alias in
    Admin → Your page → Profile), off for other
    artists' tracks and their remixes, and off for a mix or live set (kind 'mix': mostly other people's music), which the
    default price never puts on sale: only its own tick or a price of its own does. The buyer is sent to PayPal, comes back to /shop/return, and the Worker captures
    the payment with PayPal itself before any download opens. Each order gets a personal link (/order/<token>). */
 const LOSSLESS_EXTRA = 100, ORDER_DAYS = 30, DL_MAX = 10;
-const llExtra = s => s.shop_lossless === 'same' ? 0 : LOSSLESS_EXTRA;   // one price for every format, if the artist chose so
+const LL_MAX = 10000, LL_OK = v => v === 'same' || v === 'extra' || (/^[1-9]\d{0,4}$/.test(v) && +v <= LL_MAX);
+const llExtra = s => { const v = String(s.shop_lossless); return v === 'same' ? 0 : v !== 'extra' && LL_OK(v) ? +v : LOSSLESS_EXTRA; };   // anything unreadable counts as the standard amount
 /* the artist's name and aliases (Admin → Your page → Profile), as one regex alternative for whole-word matches */
 const artistNames = s => [s.artist, ...String(s.aliases || '').split(',')].map(x => x.trim()).filter(Boolean);
 const namesRx = s => artistNames(s).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '(?!)';
@@ -1703,11 +1712,13 @@ async function shopOrder(c) {
   return json({ url });
 }
 
-/* a tip ("buy me a drink"): a PayPal payment with nothing to download */
+/* a tip ("buy me a drink"): a PayPal payment with nothing to download. The card's words are the artist's own (Admin →
+   Money → Tips & donations), plain text with room for this many characters */
+const TIP_MIN = 100, TIP_MAX = 100000, TIP_WORDS = [['tip_title', 60, 'The headline'], ['tip_text', 300, 'The text']];
 async function shopTip(c) {
   const b = await c.body(), cents = Math.round(+b.cents || 0);
   if (!await shopOpen(c)) throw new Err(403, 'The shop is closed.');
-  if (!(cents >= 100 && cents <= 100000)) throw new Err(400, 'Tips start at 1 € (up to 1000 €).');
+  if (!(cents >= TIP_MIN && cents <= TIP_MAX)) throw new Err(400, 'Tips start at 1 € (up to 1000 €).');
   await guard(c, b, 12, false);
   const mode = (await c.settings()).shop_env === 'live' ? 'live' : 'sandbox', artist = c.artist;
   if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
@@ -1865,6 +1876,12 @@ async function shopReturn(c) {
   const res = to(''); res.headers.append('set-cookie', await fanSession(c, u.id));
   return res;
 }
+/* what PayPal kept, in cents, from its answer to a capture (seller_receivable_breakdown), or null when it does not say
+   so plainly: another currency, no number, less than nothing or more than was paid */
+function ppFee(cap, cents) {
+  const f = cap?.seller_receivable_breakdown?.paypal_fee, n = f?.currency_code === 'EUR' && /^\d+(\.\d+)?$/.test(String(f.value)) ? Math.round(+f.value * 100) : NaN;
+  return n >= 0 && n <= cents ? n : null;
+}
 /* capture an approved PayPal order and open the download; says why when it cannot */
 async function settle(c, o) {
   const { ok, d } = await paypal(c, o.env, `/v2/checkout/orders/${o.paypal_id}/capture`, {}, 'cap-' + o.token);
@@ -1876,6 +1893,8 @@ async function settle(c, o) {
   const name = [d.payer?.name?.given_name, d.payer?.name?.surname].filter(Boolean).join(' ');
   await c.run('UPDATE orders SET status=?, email=?, name=?, country=?, capture_id=?, paid=?, expires=? WHERE id=?', paid ? 'paid' : 'pending',
     softEmail(d.payer?.email_address), name, d.payer?.address?.country_code || '', cap.id, t, t + ORDER_DAYS * 86400, o.id);
+  /* only for the figures in Sales, so on its own and after the payment is written: whatever goes wrong here, the buyer has paid and gets the download */
+  try { const fee = ppFee(cap, o.cents); if (fee != null) await c.run('UPDATE orders SET fee=? WHERE id=?', fee, o.id); } catch (e) { console.error('fee', e); }
   const fresh = await c.first('SELECT * FROM orders WHERE id=?', o.id);
   if (paid) await passOf(c, fresh);
   if (paid) c.ex.waitUntil(sendReceipt(c, fresh).catch(e => console.error('receipt', e)));
@@ -1968,7 +1987,7 @@ async function admShop(c) {
   await c.run("DELETE FROM orders WHERE status='new' AND created < ?", now() - 2 * 86400);
   const [ks, kl] = await Promise.all([ppCheck(e, 'sandbox'), ppCheck(e, 'live')]);
   const key = k => k.ok ? 'ok' : k.error === 'missing' ? 'missing' : k.error === 'unreachable' ? 'unreachable' : 'rejected' + (k.hint ? ' (' + k.hint + ')' : '');
-  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, shop_lossless: s.shop_lossless, tip_after: s.tip_after, fan_price: s.fan_price, fan_text: s.fan_text },
+  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, shop_lossless: s.shop_lossless, tip_after: s.tip_after, tip_title: s.tip_title, tip_text: s.tip_text, tip_amounts: s.tip_amounts, fan_price: s.fan_price, fan_text: s.fan_text },
     fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
     ready: { live: kl.ok, sandbox: ks.ok, keys: { live: key(kl), sandbox: key(ks) }, mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
     extra: llExtra(s),
@@ -2565,6 +2584,13 @@ async function admSettings(c) {
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
   if ('home_pick' in b && !/^[\w-]{0,40}$/.test(String(b.home_pick ?? ''))) throw new Err(400, 'Choose a release, a different one on each visit, or none.');
   if ('shop_home_buy' in b && !['on', 'off'].includes(b.shop_home_buy)) throw new Err(400, 'Price buttons on the home page are either on or off.');
+  if ('shop_lossless' in b && !LL_OK(b.shop_lossless = String(b.shop_lossless))) throw new Err(400, `Lossless costs the same as the MP3s, or up to ${euro(LL_MAX)} more.`);
+  for (const [k, n, what] of TIP_WORDS) if (k in b && (b[k] = String(b[k] ?? '').replace(/\s+/g, ' ').trim()).length > n) throw new Err(400, `${what} has room for ${n} characters.`);
+  if ('tip_amounts' in b) {   // up to three, small to large, each within what shopTip takes
+    const list = String(b.tip_amounts || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (list.length > 3 || list.some(x => !/^\d{1,6}$/.test(x) || +x < TIP_MIN || +x > TIP_MAX)) throw new Err(400, `Up to three amounts, each from ${euro(TIP_MIN)} to ${euro(TIP_MAX)}.`);
+    b.tip_amounts = [...new Set(list.map(Number))].sort((x, y) => x - y).join(',');
+  }
   if ('adm_menu' in b && !['fold', 'open'].includes(b.adm_menu)) throw new Err(400, 'The admin menu is either fold or open.');
   if ('first_steps' in b) b.first_steps = [...new Set(String(b.first_steps || '').split(/\s+/).filter(w => FIRST_STEPS.includes(w)))].join(' ');
   if (!creditOn(c.env)) for (const k of CREDIT_KEYS) delete b[k];
