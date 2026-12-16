@@ -1218,7 +1218,7 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .cart-pay { width: 100%; min-height: 44px; justify-content: center; }
 /* the buttons that pay (payBox() in app.js): card first with Apple Pay and Google Pay in its second line, PayPal below */
 .pay-card { flex-direction: column; gap: 0; justify-content: center; line-height: var(--lh-snug); height: auto; min-height: 44px; padding-block: var(--sp-1); } .pay-card small { font-size: var(--fs-meta); font-weight: var(--fw-regular); opacity: .8; }
-.pay-mail { margin-top: var(--sp-3); } .sell-note { margin-top: var(--sp-4); }
+.pay-mail { margin-top: var(--sp-3); } .sell p.msg.sell-note { margin-top: var(--sp-5); }
 .pay-low { margin-top: var(--sp-2); } .pay-btns { display: grid; gap: var(--sp-2); margin-top: var(--sp-3); } .panel .pay-btns { max-width: 420px; } .tip .pay-card small { margin: 0; color: inherit; font-family: inherit; } .tip-pay { margin-top: var(--sp-3); } .tip-pay .pay-btns { margin-top: var(--sp-2); }
 .heart { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--sp-3) var(--sp-4); align-items: center; padding: var(--sp-4); background: var(--sunk); border-radius: var(--r); }
 .heart > .t-cap, .heart-next, .heart-why { grid-column: 1 / -1; } .heart p { margin: 0; }
@@ -2285,6 +2285,12 @@ html:has(.up-pill) #toast { bottom: calc(var(--player) + var(--sp-4) + env(safe-
 .sell-gh { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 52px; text-align: left; font-size: var(--fs-body); font-weight: var(--fw-medium); color: var(--mut); } :is(.sell-grp.now, .sell-grp.done) .sell-gh { color: var(--fg); } .sell-grp.now .sell-gh { font-size: var(--fs-lead); }
 .sell-no { width: 20px; text-align: center; font-variant-numeric: tabular-nums; } .sell-no .i { margin: 0; } .sell-grp.done .sell-no { color: var(--ok); }
 .sell-gb { max-width: 660px; padding: 0 0 var(--sp-5) var(--sp-8); } .sell-gb .steps { margin-top: 0; font-size: var(--fs-text); } .sell-gb .steps b { font-size: var(--fs-body); } .steps .btn { margin-top: var(--sp-2); }
+/* a small drawing under a step (suPic() in app.js) */
+.steps .step-pic { display: grid; gap: var(--sp-1); width: min(340px, 100%); margin-top: var(--sp-3); padding: var(--sp-3); background: var(--sunk); border-radius: var(--r); font-size: var(--fs-small); color: var(--mut); }
+.sp-pic svg { display: block; width: 120px; height: 56px; fill: none; stroke: var(--fg); stroke-width: 1.5; stroke-linecap: round; }
+.step-pic .sp-row { padding: var(--sp-1) var(--sp-2); margin-left: calc(var(--n) * var(--sp-4)); border-left: 1px solid var(--line); } .step-pic .sp-row.on, .step-pic .sp-key.on { background: var(--bg); color: var(--fg); border-radius: var(--r); box-shadow: 0 0 0 1px var(--fg); border-left: 0; }
+.step-pic .sp-field { padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .step-pic .sp-btn { justify-self: start; padding: var(--sp-1) var(--sp-3); border-radius: var(--r); background: var(--inv); color: var(--on-inv); }
+.step-pic .sp-key { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) var(--sp-2); } .step-pic .sp-key > span { display: inline; }
 .sell-copy code { font-size: var(--fs-small); } .sell-copy { max-width: 100%; height: auto; min-height: var(--h-ctl-s); gap: var(--sp-3); }
 .sell-h { margin: var(--sp-5) 0 0; font-size: var(--fs-body); font-weight: var(--fw-medium); letter-spacing: 0; } .sell-home { margin-top: var(--sp-4); }
 /* the receipt, as a sheet of paper */

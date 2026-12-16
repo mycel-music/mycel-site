@@ -4390,12 +4390,19 @@ async function viewAdmin(tab, quiet) {
       howStep('Add PayPal’s Client ID as a secret', ['Choose the type “Secret”. Paste this name exactly as it is, and PayPal’s ', h('i', 'Client ID'), ' as its value.'], keyName(names[0])),
       howStep('Add PayPal’s Secret as a secret', ['The same again: this name, and PayPal’s ', h('i', 'Secret'), ' as its value. The copy button right of the dots in PayPal copies it unseen.'], keyName(names[1])),
       cfSaveStep(`When PayPal accepts the keys, ${m === 'live' ? 'this page says “PayPal is connected”.' : 'Play money above shows a tick.'}`)];
+    /* small drawings of what each step looks like at SumUp: our own, not its pages, so they stay true when those change a little */
+    const suPic = k => h('div.step-pic', { 'aria-hidden': 'true' }, {
+      account: () => [h('i.sp-pic', { innerHTML: '<svg viewBox="0 0 120 56"><rect x="6" y="8" width="62" height="40" rx="4"/><circle cx="22" cy="24" r="6"/><path d="M12 40c2-8 18-8 20 0M40 20h20M40 28h20M40 36h12"/><circle cx="96" cy="28" r="19"/><circle cx="96" cy="24" r="6"/><path d="M84 41c2-10 22-10 24 0"/></svg>' }), h('span', 'ID and selfie')],
+      keys: () => [['Settings', 0], ['For Developers', 1], ['Toolkit', 2], ['API Keys', 3]].map(([t, n]) => h('span.sp-row' + (n === 3 ? '.on' : ''), { style: `--n:${n}` }, t)),
+      create: () => [h('span.sp-field', location.hostname), h('span.sp-btn', 'Create')],
+      copy: () => [h('span.sp-key', h('code', 'sup_pk_…'), h('span', 'public: not this one')), h('span.sp-key.on', h('code', 'sup_sk_…'), h('span', 'secret: copy this one'))] }[k]());
+    /* the links lead into SumUp's account, never to developer.sumup.com: that site is for programmers and asks for choices that are already made here */
     const suSteps = m => [
-      m === 'live' ? howStep('Open a SumUp business account, or log in', 'SumUp is for business use. Sole traders and freelancers count, from 18. It asks for your ID and a selfie, and checks them before you can take money.', toPage('Open SumUp', 'https://me.sumup.com/'))
-        : howStep('Log in at SumUp and open the sandbox account', 'In Settings → For Developers → Sandboxes you make one; then choose it in the account menu. Its money is not real.', toPage('Open SumUp', 'https://me.sumup.com/settings/developer?tab=sandboxes')),
-      howStep('Open Settings →\u00a0For\u00a0Developers →\u00a0Toolkit →\u00a0API\u00a0Keys', 'Settings is in the menu behind your profile.'),
-      howStep('Press Create and give the key a name', 'For example the address of this site. Take the secret key, not the public one.'),
-      howStep('Copy the key and leave the page open', 'SumUp shows it only once. Anyone who has it can use your SumUp account, so it goes into Cloudflare and nowhere else.')];
+      m === 'live' ? howStep('Open a SumUp account, or log in', 'SumUp is for business use. Sole traders and freelancers count, from 18. It asks for your ID and a selfie, and checks them before you can take money.', [h('div.sell-foot', toPage('Open an account', 'https://me.sumup.com/signup'), toPage('I have one: log in', 'https://me.sumup.com/')), suPic('account')])
+        : howStep('Open a SumUp test account', 'Its money is not real. If you have an account already, make a sandbox there and choose it in the account menu.', h('div.sell-foot', toPage('Open a test account', 'https://me.sumup.com/signup?signup_intent=developer'), toPage('I have an account: open Sandboxes', 'https://me.sumup.com/settings/developer?tab=sandboxes'))),
+      howStep('Open your API keys', 'By hand: your profile, Settings, For Developers, Toolkit, API Keys.', [h('div.sell-foot', toPage('Open API keys', 'https://me.sumup.com/settings/api-keys')), suPic('keys')]),
+      howStep('Press Create and name the key', 'For example with the address of this site, so that you know later what it is for.', suPic('create')),
+      howStep('Copy the secret key and leave the page open', 'SumUp shows it only once. Anyone who has it can use your SumUp account, so it goes into Cloudflare and nowhere else.', suPic('copy'))];
     const suSaveSteps = m => { const n = KEYS.sumup[m], codes = rd.codes?.[m] || [];
       return [...cfOpenSteps(toPage('Open Cloudflare', 'https://dash.cloudflare.com/')),
         howStep('Add SumUp’s key as a secret', 'Choose the type “Secret”. Paste this name exactly as it is, and the key as its value.', keyName(n[0])),
