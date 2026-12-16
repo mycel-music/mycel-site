@@ -12,6 +12,18 @@
       ]
     },
     {
+      "version": "2026-12-16.1",
+      "date": "2026-12-16",
+      "lines": [
+        "Prices shows each release with its tracks, one by one and as a whole, so you see at a glance which way costs a buyer less.",
+        "Lossless can cost the same as MP3, the usual 1,00 € more, or any amount you choose.",
+        "PayPal is set up in three short parts. Sales shows what buyers paid, what PayPal kept and what is left for you, for each order too.",
+        "Tips and donations have one page with a live card: write your own headline, text and amounts and see them at once.",
+        "The Buy window opens at the price that was tapped, for a whole release, a single track or a mix.",
+        "The admin menu starts folded. One button shows every page or folds them again, and remembers it. Password managers now save your admin password without asking for a name."
+      ]
+    },
+    {
       "version": "2026-12-15.3",
       "date": "2026-12-15",
       "lines": [
