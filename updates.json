@@ -2,6 +2,15 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-16.3",
+      "lines": [
+        "Buyers can pay by card, Apple Pay or Google Pay. The money goes through SumUp into your own SumUp account, beside PayPal or instead of it. The steps are under Money → Sell your music → Payments.",
+        "SumUp’s fee has no fixed part, so small prices leave you more: of 1 € about 0,97 € with SumUp, about 0,58 € with PayPal. These are estimates; Sales shows the real fee once you have sold something.",
+        "The lowest price is now 1 €, for a track, a release and the superfan pass. Prices you set lower before stay as they are and sell through PayPal only. The Payments step lists them, with one button that sets them to 1 €.",
+        "The default text of the tip card and your privacy page name whoever takes the payments on your site."
+      ]
+    },
+    {
       "version": "2026-12-16.2",
       "lines": [
         "Visitors can collect several tracks and releases in a cart and pay once. The Buy window has “Add to cart”, and a cart button stands at the top while something is in it.",
