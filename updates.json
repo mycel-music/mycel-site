@@ -2,6 +2,16 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-16.2",
+      "lines": [
+        "Visitors can collect several tracks and releases in a cart and pay once. The Buy window has “Add to cart”, and a cart button stands at the top while something is in it.",
+        "One payment instead of several leaves you more, because PayPal’s fixed 0,39 € is taken once. The cart shows buyers about how much of their money reaches you.",
+        "The cart offers the whole release when its single tracks cost as much or more, and never charges a price the buyer hasn’t seen.",
+        "After paying, the buyer gets one page with everything on it, and one receipt that lists each thing. Sales shows what was in each order.",
+        "It is on for every site. The switch is under Money → Sell your music → Open."
+      ]
+    },
+    {
       "version": "2026-12-15.3",
       "date": "2026-12-15",
       "lines": [
