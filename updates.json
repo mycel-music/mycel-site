@@ -7,7 +7,8 @@
         "Buyers can pay by card, Apple Pay or Google Pay. The money goes through SumUp into your own SumUp account, beside PayPal or instead of it. The steps are under Money → Sell your music → Payments.",
         "SumUp’s fee has no fixed part, so small prices leave you more: of 1 € about 0,97 € with SumUp, about 0,58 € with PayPal. These are estimates; Sales shows the real fee once you have sold something.",
         "The lowest price is now 1 €, for a track, a release and the superfan pass. Prices you set lower before stay as they are and sell through PayPal only. The Payments step lists them, with one button that sets them to 1 €.",
-        "The default text of the tip card and your privacy page name whoever takes the payments on your site."
+        "The default text of the tip card and your privacy page name whoever takes the payments on your site.",
+        "A track that is here as MP3 only now says so at its download arrow when a visitor has chosen WAV, AIFF or FLAC. Under the format you see which tracks those are, with a button to upload the lossless file."
       ]
     },
     {

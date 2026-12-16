@@ -1177,6 +1177,8 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .buy label.check { margin: var(--sp-3) 0 var(--sp-1); }
 .order .panel .inline { margin: var(--sp-4) 0 var(--sp-1); }
 .order-tracks { margin-top: var(--sp-4); }
+/* "MP3 only" beside a track's arrow (mp3Slot() in app.js); the same room in the other rows, so that the icons stay in their columns */
+.row .ops .ic.dl-w { display: inline-flex; align-items: center; width: auto; gap: var(--sp-1); } .dl-only { font-size: var(--fs-cap); white-space: nowrap; } .dl-only.no { visibility: hidden; } .dl-miss { margin-top: var(--sp-3); }
 
 /* the cart: its button in the header, the page, what reaches the artist, and an order of several things */
 .hd:has(> .cart-w) { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "brand side side" "nav nav cart"; }

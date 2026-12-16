@@ -581,6 +581,8 @@ document.addEventListener('click', async e => {
   const u = new URL(a.href), fmt = u.searchParams.get('fmt');
   if (/\/zip$/.test(u.pathname)) { e.preventDefault(); return zipInPage(u); }
   const t = [...(S.pl?.tracks || []), ...(S.order?.tracks || [])].find(x => x.id === u.pathname.split('/').pop());
+  if (t && fmt === 'mp3' && mp3Only(t) && curFmt() !== 'mp3' && a.matches('.ops a, .order-tracks a'))
+    return toast(MP3_ONLY, S.site.admin && S.pl?.tracks.includes(t) && a.closest('.ops') ? { label: 'Upload the WAV', run: () => replaceAudio(t) } : undefined);
   // the browser downloads it directly: FLAC, MP3, and a WAV or AIFF the artist kept as the original (with fresh tags from the site)
   if (!['wav', 'aiff'].includes(fmt) || t?.orig === fmt) return toast('Starting download…');
   e.preventDefault();
@@ -1242,6 +1244,13 @@ function pcmNote(tracks, f) {
     : `${FMT[f]} is made in your browser from the FLAC — the same audio, bit for bit.`;
 }
 
+/* A track that is here as MP3 only comes as MP3 whatever format is chosen. That is said: at its arrow, when it is pressed, and
+   with a count under the format. mp3Slot(): the words beside the arrow, with the same room kept in every row of the list. */
+const mp3Only = t => !t.formats.includes('flac'), MP3_ONLY = 'This track is here as MP3 only';
+const mp3Mixed = tracks => tracks.some(mp3Only) && !tracks.every(mp3Only);
+const mp3Slot = t => h('small.dl-only' + (mp3Only(t) ? '' : '.no'), { hidden: curFmt() === 'mp3', 'aria-hidden': mp3Only(t) ? null : 'true' }, 'MP3 only');
+const mp3Note = (tracks, f) => { const n = tracks.filter(mp3Only).length; return !n || f === 'mp3' ? '' : n === tracks.length ? `${n === 1 ? 'This track is' : 'These tracks are'} here as MP3 only.` : `${n} of ${tracks.length} tracks ${n === 1 ? 'has' : 'have'} no lossless file here and ${n === 1 ? 'comes' : 'come'} as MP3, in the zip too.`; };
+
 /* a replaced track is flagged for three weeks, so listeners see what changed (not on the first upload) */
 const isNew = t => t.audio_at && t.audio_at - (t.created || t.audio_at) > 3600 && Date.now() / 1000 - t.audio_at < 21 * 86400;
 /* "(Name Remix)" after the title when a remixer is set and the title does not already name them */
@@ -1286,7 +1295,7 @@ function trackRow(t, i, p, ctx, o = {}) {
       o.own && h('button.ic', { title: 'Take it out of this playlist', onclick: async () => { try { await api('team/playlist/' + p.id, { remove: t.id }); toast(`Took out “${t.title}”`); route(); } catch (e) { toast(e.message); } } }, I('minus')),
       shareBtn(t, p, o),
       h('button.ic', { title: 'Details', onclick: () => openTrack(t, p) }, I(o.edit ? 'edit' : 'more')),
-      p.can_download && !o.edit && t.status === 'ready' && exIc(p, p.download === 'free' ? '' : 'download', 'a.ic', { href: dlUrl(p, t), title: 'Download', onclick: e => { e.currentTarget.href = dlUrl(p, t); } }, I('down')),
+      p.can_download && !o.edit && t.status === 'ready' && exIc(p, p.download === 'free' ? '' : 'download', 'a.ic' + (mp3Mixed(p.tracks || []) ? '.dl-w' : ''), { href: dlUrl(p, t), title: 'Download', onclick: e => { e.currentTarget.href = dlUrl(p, t); } }, mp3Mixed(p.tracks || []) && mp3Slot(t), I('down')),
       o.edit && h('button.ic', { title: 'Remove from playlist', onclick: o.remove }, I('close'))));
 }
 
@@ -2565,7 +2574,12 @@ function gate(p) {
       ['flac', 'wav', 'aiff', 'mp3'].filter(f => all.includes(f)).map(f => [f, FMT[f]]));
     store.set('fmt', sel.value);
     const hint = h('p.msg.dl-note');
-    const note = () => { hint.textContent = pcmNote(p.tracks, sel.value); hint.hidden = !hint.textContent; };
+    const only = h('p.msg.dl-note'), miss = p.tracks.filter(mp3Only);
+    const note = () => { hint.textContent = pcmNote(p.tracks, sel.value); hint.hidden = !hint.textContent;
+      only.textContent = mp3Note(p.tracks, sel.value); only.hidden = !only.textContent; wide.parentNode?.querySelectorAll('.dl-only').forEach(x => { x.hidden = sel.value === 'mp3'; }); };
+    /* for the artist: which tracks, each with the way to its lossless file */
+    const upload = S.site.admin && miss.length > 0 && h('div.dl-miss', h('p.msg', `Only you see this: upload the WAV, AIFF or FLAC to offer ${miss.length === 1 ? 'it' : 'them'} lossless too.`),
+      h('div.links', miss.slice(0, 6).map(t => h('button.btn.sm', { type: 'button', title: 'The track keeps its title, plays and place', onclick: () => replaceAudio(t) }, `Upload “${t.title}”`))), miss.length > 6 && h('p.msg', `And ${miss.length - 6} more: open a track’s details and press Replace audio.`));
     note();
     return h('div.panel.dl-panel', h('h4', 'Download'),
       h('h5', 'Whole release'),
@@ -2574,7 +2588,7 @@ function gate(p) {
         : lossless ? 'The whole release comes as FLAC or MP3 only. For WAV or AIFF, download the tracks one by one below.' : 'All tracks as MP3 320 in one zip.'),
       h('h5', 'Single tracks'),
       lossless ? h('div.inline', h('span', 'Use ', I('down'), ' next to a track to get it as'), sel) : h('p.msg', 'Use ', I('down'), ' next to a track to get its MP3.'),
-      hint);
+      hint, only, upload);
   }
 
   function form() {
@@ -3142,7 +3156,7 @@ function orderFiles(token, d, line) {
   const lossless = d.tier === 'lossless', solo = line == null;
   const fmts = lossless ? ['flac', 'wav', 'aiff', 'mp3'].filter(f => d.tracks.some(t => t.formats.includes(f))) : ['mp3'];
   let fmt = fmts.includes(curFmt()) ? curFmt() : fmts[0];
-  const list = h('div.list.order-tracks'), zip = h('a.btn.solid'), hint = h('p.msg'), zipNote = h('p.msg');
+  const list = h('div.list.order-tracks'), zip = h('a.btn.solid'), hint = h('p.msg'), only = h('p.msg'), zipNote = h('p.msg');
   const sel = select({ 'aria-label': 'Format', onchange: () => { fmt = sel.value; store.set('fmt', fmt); draw(); } }, fmts.map(f => [f, FMT[f]]));
   sel.value = fmt;
   const oz = lossless && origZip(d.tracks);
@@ -3151,14 +3165,14 @@ function orderFiles(token, d, line) {
     zip.href = `/dl/order/${token}/zip?fmt=${z}${solo ? '' : `&line=${line}`}`;
     zip.textContent = z === 'mp3' ? 'Download all — MP3 + cover (.zip)' : `Download all — ${FMT[z]} + MP3 + cover (.zip)`;
     zipNote.textContent = oz ? `The zip follows the format chosen below: ${FMT[oz]} (the artist’s original files) or FLAC, each with the MP3s and the cover.` : 'The zip comes as FLAC + MP3 + cover only. For WAV or AIFF, download the tracks one by one below.';
-    hint.textContent = pcmNote(d.tracks, fmt); hint.hidden = !hint.textContent;
+    hint.textContent = pcmNote(d.tracks, fmt); hint.hidden = !hint.textContent; only.textContent = lossless ? mp3Note(d.tracks, fmt) : ''; only.hidden = !only.textContent;
     list.replaceChildren(...d.tracks.map(t => { const f = t.formats.includes(fmt) ? fmt : 'mp3';
       return h('div', h('span.g', h('b', t.title), h('small', [t.artist, fmtTime(t.duration)].filter(Boolean).join(' · '))),
-        h('a.btn.sm', { href: `/dl/order/${token}/t/${t.id}?fmt=${f}` }, FMT[f])); }));
+        h('a.btn.sm', { href: `/dl/order/${token}/t/${t.id}?fmt=${f}` }, lossless && mp3Only(t) && fmt !== 'mp3' ? 'MP3 only' : FMT[f])); }));
   };
   draw();
   return [solo && h('h5', 'Whole release'), h('div.inline', zip), lossless && zipNote,
-    solo && h('h5', 'Single tracks'), lossless && h('div.inline', h('span', 'Get each track as'), sel), hint, list];
+    solo && h('h5', 'Single tracks'), lossless && h('div.inline', h('span', 'Get each track as'), sel), hint, only, list];
 }
 
 function viewLegal() {
