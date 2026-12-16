@@ -2634,23 +2634,20 @@ function gate(p) {
 /* ---------------------------------------------------------------- superfan pass: the deal, the locked page, the account */
 const fanDeal = () => S.site.settings.fan_text || 'One payment, twelve months. You hear what I am working on before anyone else: drafts, work in progress, things that may never come out. No subscription — it simply ends after a year.';
 function fanBox(p) {
-  const st = S.site.settings, price = +st.fan_price || 0, open = price && (st.shop === 'on' || (st.shop === 'admin' && S.site.admin));
-  const ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err'), pf = priceField(price);
-  pf.onchange = () => { pay.textContent = `Become a superfan · ${pf.cents() != null ? eur(pf.cents()) : '—'}`; };
-  const pay = h('button.btn.solid', { onclick: async () => {
-    if (pf.cents() == null) { msg.textContent = `The lowest price is ${eur(price)}.`; return; }
-    if (!ok.checked) { msg.textContent = 'Please tick the box above first.'; return; }
-    pay.disabled = true; msg.className = 'msg'; msg.textContent = 'Taking you to PayPal…';
-    try { location.href = (await api('shop/pass', { waiver: true, cents: pf.cents() })).url; } catch (e) { pay.disabled = false; msg.className = 'msg err'; msg.textContent = e.message; } } }, `Become a superfan · ${eur(price)}`);
+  const st = S.site.settings, price = +st.fan_price || 0, open = price && !st.fan_low && (st.shop === 'on' || (st.shop === 'admin' && S.site.admin));
+  const ok = h('input', { type: 'checkbox' }), pf = priceField(price);
+  const box = payBox({ cents: () => pf.cents(), label: (c, by) => `Become a superfan · ${c || '—'}${payBy().length > 1 && by === 'paypal' ? ' with PayPal' : ''}`,
+    ready: () => pf.cents() == null ? `The lowest price is ${eur(price)}.` : !ok.checked ? 'Please tick the box above first.' : '', go: w => api('shop/pass', { waiver: true, cents: pf.cents(), ...w }), mail: 'Your email, for signing in' });
+  pf.onchange = () => box.sync(); box.sync();
   const lapsed = S.site.fan && !S.site.fan.active;
   return h('div.fan-box', p && h('p.dlg-lead', `“${p.title}” is for superfans.`),
     lapsed && h('p.dlg-warn', `Your pass ran out on ${new Date(S.site.fan.until * 1000).toISOString().slice(0, 10)}. Another year works the same way.`),
     fanDeal().split(/\n\s*\n/).map(x => h('p', x.trim())),
     h('p.msg', 'Listening only: superfan music streams here and can’t be downloaded.'),
-    open ? [st.shop_env !== 'live' && h('p.dlg-warn', 'Test mode: PayPal sandbox, no real money is taken.'),
+    open ? [st.shop_env !== 'live' && h('p.dlg-warn', testSays()),
       h('div.name-price', h('label.f', h('span', 'Your price for 12 months, €'), pf.el), pf.note),
       h('label.check', ok, h('span', 'I want access right away and know that my right of withdrawal ends once it is given.')),
-      st.shop_tax_note && h('p.msg', st.shop_tax_note), h('div.actions', pay), msg]
+      st.shop_tax_note && h('p.msg', st.shop_tax_note), box.field, box.low, h(box.ways.length > 1 ? 'div.pay-btns' : 'div.actions', box.btns), box.msg]
       : h('p.msg', 'The pass is not on sale yet.'),
     !S.site.fan && h('details.fan-in', h('summary', 'Already a superfan? Sign in'), signinRequest()));
 }
@@ -2785,7 +2782,7 @@ function tipCount() {
 }
 /* The card's words and amounts are the artist's own (Admin → Tips & donations), plain text; what they leave empty is the
    standard here. The limits are the server's (TIP_WORDS, TIP_MIN and TIP_MAX in the worker). */
-const TIP = { title: 'Enjoying the music?', text: 'No streaming service takes a cut here. If you want to support me directly, buy me a drink: it comes to me through PayPal, minus its fee.', amounts: [300, 500, 1000],
+const TIP = { title: 'Enjoying the music?', get text() { const w = payBy(); return `No streaming service takes a cut here. If you want to support me directly, buy me a drink: it comes to me through ${w.map(x => PAYER[x]).join(' or ')}, minus its fee.`; }, amounts: [300, 500, 1000],
   min: 100, max: 100000, room: { title: 60, text: 300 } };
 const tipOf = s => { const a = String(s.tip_amounts || '').split(',').map(Number).filter(c => c >= TIP.min && c <= TIP.max); return { title: s.tip_title || TIP.title, text: s.tip_text || TIP.text, amounts: a.length ? a : TIP.amounts }; };
 const eurShort = c => eur(c).replace(',00', '');
@@ -2802,6 +2799,9 @@ function showTip() {
   $('#tip')?.remove();
   const msg = h('small.tip-msg'), close = () => el.remove();
   const give = async (c, b) => { if (c < TIP.min) { msg.textContent = `Tips start at ${eurShort(TIP.min)}.`; return; }
+    if (payBy().includes('sumup')) {   // the amount is chosen; how to pay and where the receipt goes is the second step
+      const box = payBox({ cents: () => c, mailFree: true, cls: '.sm', ready: () => '', label: (p, by) => `Give ${eurShort(c)} ${by === 'sumup' ? 'by card' : 'with PayPal'}`, go: w => api('shop/tip', { cents: c, ...w }) });
+      box.sync(); msg.textContent = ''; $('.tip-pay', el)?.remove(); msg.before(h('div.tip-pay', box.field, h('div.pay-btns', box.btns), box.msg)); return; }
     b.disabled = true; msg.textContent = 'Taking you to PayPal…';
     try { location.href = (await api('shop/tip', { cents: c })).url; } catch (err) { b.disabled = false; msg.textContent = err.message; } };
   const el = tipCard(tipOf(S.site.settings), { give, close, after: [S.site.settings.shop_env !== 'live' && h('small', 'Test mode: no real money is taken.'), msg] });
@@ -2817,9 +2817,18 @@ const eur = c => priceText(c) + ' €';
    account on PayPal's rate for small payments less. The fixed part takes 42 % of a 0,99 € track, and no price field
    said so. */
 const PP_FEE = { pct: 2.99, fix: 39 };
-const kept = c => Math.max(0, c - Math.round(c * PP_FEE.pct / 100 + PP_FEE.fix));
+/* SumUp: 2,5 % and no fixed part, as its sales team said on 16 Dec 2026. Not yet seen on a real payment, so also "about" */
+const SU_FEE = { pct: 2.5, fix: 0 }, PAYER = { sumup: 'SumUp', paypal: 'PayPal' };
+const feeOn = (c, by) => { const f = by === 'sumup' ? SU_FEE : PP_FEE; return Math.round(c * f.pct / 100 + f.fix); };
+const kept = (c, by) => Math.max(0, c - feeOn(c, by));
+const pctText = n => `${String(n).replace('.', ',')}\u00a0%`;
+/* who can take money on this site: card payments through SumUp first, then PayPal. SumUp takes none below 1 € */
+const PRICE_MIN = 100, PRICE_LOW = 'The lowest price is 1\u00a0€.', tooLow = c => c > 0 && c < PRICE_MIN;
+const payBy = () => { const a = S.site.settings.pay_by; return a?.length ? a : ['paypal']; };
+const payMain = c => payBy().includes('sumup') && (c >= PRICE_MIN || payBy().length === 1) ? 'sumup' : 'paypal';
+const testSays = () => payBy().includes('sumup') ? 'Test mode: no real money is taken.' : 'Test mode: PayPal sandbox, no real money is taken.';
 const eurNb = c => eur(c).replace(' ', '\u00a0');   // an amount in running text never breaks before its €
-const PP_FEE_SAYS = `PayPal takes ${String(PP_FEE.pct).replace('.', ',')}\u00a0% + ${eurNb(PP_FEE.fix)} of every payment`;
+const PP_FEE_SAYS = `PayPal takes ${pctText(PP_FEE.pct)} + ${eurNb(PP_FEE.fix)} of every payment`, SU_FEE_SAYS = `SumUp takes about ${pctText(SU_FEE.pct)} of every payment`;
 const toCents = v => { const n = Math.round(parseFloat(String(v).replace(',', '.')) * 100); return n > 0 ? n : ''; };
 /* what lossless costs on top of the MP3s: the same rule as llExtra() in the worker, which decides what is charged */
 const losslessExtra = s => s.shop_lossless === 'same' ? 0 : /^[1-9]\d*$/.test(s.shop_lossless) ? +s.shop_lossless : 100;
@@ -2843,6 +2852,36 @@ function priceField(min) {
   el.oninput = () => { f.check(); f.onchange && f.onchange(); }; f.set(min);
   return f;
 }
+/* The buttons that pay, the same everywhere: card (with Apple Pay and Google Pay, on SumUp's page) first, then PayPal; with
+   one of them connected, only that one. o: cents(), go({ by, email }) asks the site for the payment, ready() says what is
+   still missing, label(price, by), mailFree. PayPal tells us the buyer's address; for a card it is typed here, because
+   whoever closes SumUp's page after paying gets the download by email. */
+function payBox(o) {
+  const ways = payBy(), card = ways.includes('sumup'), msg = h('div.msg.err.pay-msg', { role: 'status' });
+  const mail = card && h('input', { type: 'email', name: 'email', autocomplete: 'email', placeholder: 'name@example.com' });
+  const field = card && h('label.f.pay-mail', h('span', o.mailFree ? 'Your email, if you want a receipt' : ways.length > 1 ? 'Your email, if you pay by card' : o.mail || 'Your email, for the download link'), mail);
+  const low = card && h('p.msg.pay-low', { hidden: true }, 'Card payments start at 1\u00a0€.');
+  const say = (t, err = true) => { msg.className = 'msg pay-msg' + (err ? ' err' : ''); msg.textContent = t; };
+  const lock = on => btns.forEach(b => { b.disabled = on; });
+  const run = async by => {
+    const no = o.ready(); if (no) return say(no);
+    const email = mail ? mail.value.trim() : '';
+    if (by === 'sumup' && !(o.mailFree && !email) && (!email || !mail.checkValidity())) { say(o.mailFree ? 'That doesn’t look like an email address. You can also leave it empty.' : 'Please type your email address: your download link goes there.'); return mail.focus(); }
+    lock(true); say(`Taking you to ${PAYER[by]}…`, false);
+    try { const r = await o.go({ by, ...(by === 'sumup' && email ? { email } : {}) }); if (r?.url) location.href = r.url; else { lock(false); say(''); } }
+    catch (e) { lock(false); say(e.message); } };
+  const btns = ways.map(by => h('button.btn' + (by === 'sumup' ? '.pay-card' : '') + (o.cls || ''), { type: 'button', 'data-pay': by, onclick: () => run(by) }));
+  const words = (c, by) => o.label ? o.label(c, by) : `Pay${c ? ' ' + c : ''} ${by === 'sumup' ? 'by card' : 'with PayPal'}`;
+  return { msg, say, lock, run, ways, card, field, low, btns, quiet: false,
+    sync() { const c = o.cents(), off = card && tooLow(c); let first = true;
+      btns.forEach((b, i) => { const su = ways[i] === 'sumup'; b.hidden = su && off && ways.length > 1; setKids(b, su ? [h('span', words(c != null ? eurNb(c) : '', 'sumup')), h('small', 'or Apple Pay, Google Pay')] : words(c != null ? eurNb(c) : '', 'paypal'));
+        b.classList.toggle('solid', !b.hidden && first && !this.quiet); if (!b.hidden) first = false; });
+      if (card) { field.hidden = this.quiet || off && ways.length > 1; low.hidden = this.quiet || !off; } } };
+}
+/* back from the payment page with the browser's own Back: the page wakes up as it was left, with the buttons still locked */
+addEventListener('pageshow', e => { if (!e.persisted || !S.site) return;
+  document.querySelectorAll('[data-pay]').forEach(b => { b.disabled = false; }); document.querySelectorAll('.pay-msg').forEach(m => { m.textContent = ''; });
+  if (location.pathname === '/cart') viewCart(); });
 /* It opens on exactly what was tapped: the release or that track, at the MP3 price the button showed. "Tracks from …"
    opens on the cheapest track. Lossless is the second card beside it; where every format costs the same, or a track has
    no lossless, there is one card and nothing to choose. The server sets the lowest price again (shopItem). */
@@ -2850,27 +2889,25 @@ function openBuy(p, t) {
   const o = p.shop; if (!o) return;
   const sellable = p.tracks.filter(x => o.tracks[x.id]), first = o.whole ? null : sellable.reduce((a, x) => o.tracks[x.id].mp3 < o.tracks[a.id].mp3 ? x : a, sellable[0]);
   const what = select({ value: t ? t.id : first ? first.id : '' }, [o.whole && { value: '', label: `The whole release, ${o.whole.count} track${o.whole.count === 1 ? '' : 's'}`, sub: eurNb(o.whole.mp3), img: coverOf(p, true) }, ...sellable.map(x => ({ value: x.id, label: x.title, sub: eurNb(o.tracks[x.id].mp3) }))]);
-  const name = h('b'), sub = h('small'), fmts = h('div.buy-fmts', { role: 'radiogroup', 'aria-label': 'Format' }), ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err', { role: 'status' }), pf = priceField(0);
+  const name = h('b'), sub = h('small'), fmts = h('div.buy-fmts', { role: 'radiogroup', 'aria-label': 'Format' }), ok = h('input', { type: 'checkbox' }), pf = priceField(0);
   const cart = cartOn() ? cartList() : null, note = h('p.buy-note', { role: 'status' }), btns = h('div.dlg-btns');
   let tier = 'mp3';
   const item = () => what.value ? o.tracks[what.value] : o.whole;
-  const pay = h('button.btn.solid', { type: 'button', onclick: async () => {
-    if (pf.cents() == null) { msg.textContent = `The lowest price is ${eur(pf.min)}.`; return; }
-    if (!ok.checked) { msg.textContent = 'Please tick the box above first.'; return; }
-    pay.disabled = true; msg.className = 'msg'; msg.textContent = 'Taking you to PayPal…';
-    try { location.href = (await api('shop/order', { slug: p.slug, track: what.value || undefined, tier, waiver: true, cents: pf.cents() })).url; }
-    catch (e) { pay.disabled = false; msg.className = 'msg err'; msg.textContent = e.message; }
-  } });
+  const box = payBox({ cents: () => pf.cents(), ready: () => pf.cents() == null ? `The lowest price is ${eur(pf.min)}.` : !ok.checked ? 'Please tick the box above first.' : '',
+    go: w => api('shop/order', { slug: p.slug, track: what.value || undefined, tier, waiver: true, cents: pf.cents(), ...w }) }), msg = box.msg;
+  const pays = h('div.pay-btns', box.card && box.btns); pays.hidden = !box.card;
+  let many = !!cart?.length;   // something is in the cart: adding is the main button, and paying for this alone is one quiet button
+  const only = h('button.btn', { type: 'button', 'data-buy-go': 'only', onclick: () => { if (!box.card) return box.run('paypal'); many = false; lay(); sum(); box.field.querySelector('input').focus(); } });
   /* the cart: while it is empty, paying is the main button and "Add to cart" stands beside it; once it holds something it
      is the other way round. What is in it already opens it, and another format there replaces the one it has. */
   const add = h('button.btn', { type: 'button', 'data-buy-go': 'add', onclick: () => { if (add.dataset.open) { closeModal(); return go('/cart'); }
     if (pf.cents() == null) { msg.textContent = `The lowest price is ${eur(pf.min)}.`; return; }
     cartAdd(p, p.tracks.find(y => y.id === what.value), tier, item()[tier], pf.cents() - item()[tier], add.getBoundingClientRect()); } });
   const sum = () => {
-    const c = pf.cents(), many = !!cart?.length, there = cart && inCart(p.id, what.value), same = there === 'own' && cart.find(x => cartKey(x) === `${p.id}:${what.value}`).tier === tier, open = there === 'release' || same;
-    pay.textContent = many ? `Buy only this${c != null ? `, ${eurNb(c)}` : ''}` : c != null ? `Pay ${eurNb(c)} with PayPal` : 'Pay with PayPal';
+    const c = pf.cents(), there = cart && inCart(p.id, what.value), same = there === 'own' && cart.find(x => cartKey(x) === `${p.id}:${what.value}`).tier === tier, open = there === 'release' || same;
+    only.textContent = `Buy only this${c != null ? `, ${eurNb(c)}` : ''}`; box.quiet = many; box.sync();
     if (!cart) return;
-    pay.classList.toggle('solid', !many); add.classList.toggle('solid', many); add.dataset.open = open ? '1' : ''; add.textContent = open ? 'Open cart' : there ? `Change to ${FMT_SAYS[tier]}` : 'Add to cart';
+    add.classList.toggle('solid', many); add.dataset.open = open ? '1' : ''; add.textContent = open ? 'Open cart' : there ? `Change to ${FMT_SAYS[tier]}` : 'Add to cart';
     note.hidden = !there; note.textContent = there === 'release' ? 'This track is in your cart with the whole release.' : what.value ? 'This track is in your cart.' : 'This release is in your cart.';
   };
   pf.onchange = sum;
@@ -2886,15 +2923,17 @@ function openBuy(p, t) {
   what.onchange = draw;
   openModal(h('div.dlg.buy', h('h2', 'Buy'),
     h('div.buy-what', h('img', { src: coverOf(p, true), 'data-art': p.cover ? null : (p.title || p.id), alt: '' }), h('span.g', name, sub)),
-    o.test && h('p.dlg-warn', 'Test mode: PayPal sandbox, no real money is taken.'),
+    o.test && h('p.dlg-warn', testSays()),
     (o.whole ? 1 : 0) + sellable.length > 1 && h('label.f', h('span', o.whole ? 'What: the whole release or a single track' : 'What'), what),
     h('span.t-cap', 'Format'), fmts,
     h('div.name-price', h('label.f', h('span', 'Your price, €'), pf.el), pf.note),
     h('p.msg', o.tax || 'This is the final price.'),
     h('label.check', ok, h('span', 'I want the download right away and agree that my right of withdrawal ends once the download is provided.')),
-    note, cart?.length > 0 && h('div.buy-cart', I('cart'), h('span', `In your cart: ${nItems(cart.length)}, ${eurNb(cartSum(cart))}`), h('a', { href: '/cart', onclick: () => closeModal() }, 'Open cart')),
-    msg, btns, buyTerms(), cart?.length > 0 && h('p.consent', 'The tick is only needed to pay here; the cart asks once for everything.')));
-  setKids(btns, h('button.btn', { type: 'button', onclick: closeModal }, 'Cancel'), ...(cart?.length ? [pay, add] : [cart && add, pay])); note.hidden = true;
+    box.field, box.low, note, cart?.length > 0 && h('div.buy-cart', I('cart'), h('span', `In your cart: ${nItems(cart.length)}, ${eurNb(cartSum(cart))}`), h('a', { href: '/cart', onclick: () => closeModal() }, 'Open cart')),
+    msg, pays, btns, buyTerms(), cart?.length > 0 && h('p.consent', 'The tick is only needed to pay here; the cart asks once for everything.')));
+  const cancel = h('button.btn', { type: 'button', onclick: closeModal }, 'Cancel');
+  const lay = () => { setKids(btns, cancel, ...(many ? [only, add] : [cart && add, !box.card && box.btns])); if (box.card) pays.hidden = many; };   // with a card there are two ways to pay: they stand one above the other, over the row
+  lay(); note.hidden = true;
   $('#modal .sheet').classList.add('sheet-dlg');
   draw();
 }
@@ -2944,19 +2983,19 @@ const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 /* the formats a price offers: where every format costs the same there is one, and nothing to choose */
 const buyFmts = c => c.lossless && c.lossless === c.mp3 ? ['lossless'] : c.lossless ? ['mp3', 'lossless'] : ['mp3'];
 
-/* What reaches the artist, as a moon: the lit part, by area, is what is left after PayPal's fee. kept() is the one sum for
+/* What reaches the artist, as a moon: the lit part, by area, is what is left after the fee of SumUp, or of PayPal where a card cannot pay. kept() is the one sum for
    it. "One more track" is said only while it changes the figure by 3 points or more, so it stays quiet from about 4 tracks. */
-const keptPct = c => c > 0 ? Math.round(kept(c) / c * 100) : 0, NUDGE = 3;
+const keptPct = c => c > 0 ? Math.round(kept(c, payMain(c)) / c * 100) : 0, NUDGE = 3;
 function moonCard() {
   const r = 40, ring = k => Math.abs(2 * k - 1) * r;
   const lit = f => f > .999 ? `M8 48a${r} ${r} 0 1 0 80 0a${r} ${r} 0 1 0 -80 0z` : `M48 8A${r} ${r} 0 0 1 48 88A${ring(f).toFixed(2)} ${r} 0 0 ${f >= .5 ? 1 : 0} 48 8z`;
   const pic = h('div.heart-pic', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 96 96">${grainFx('cart-g')}<circle class="m-out" cx="48" cy="48" r="${r}"/><path class="m-lit m-base"/><path class="m-lit" filter="url(#cart-g)"/><path class="m-next"/></svg>` });
-  const big = h('b'), of = h('p.heart-of'), next = h('p.heart-next'); let at = null, raf = 0;
+  const big = h('b'), alt = h('span'), of = h('p.heart-of'), next = h('p.heart-next'); let at = null, raf = 0;
   const el = h('section.heart', { 'aria-label': `What reaches ${ART()}` }, h('span.t-cap', `What reaches ${ART()}`), pic, h('div', { 'aria-live': 'polite' }, h('div.heart-big', big, ' ', h('span', 'of what you pay')), of), next,
-    h('p.heart-why', `${PP_FEE_SAYS}, so one payment for several things leaves more. A buyer outside Europe or another PayPal rate gives other figures.`));
+    payBy().includes('sumup') ? h('p.heart-why', `${SU_FEE_SAYS}.`, payBy().length > 1 && [' ', alt]) : h('p.heart-why', `${PP_FEE_SAYS}, so one payment for several things leaves more. A buyer outside Europe or another PayPal rate gives other figures.`));
   el.say = (c, one) => {
-    const f = c > 0 ? kept(c) / c : 0, then = one > 0 ? keptPct(c + one) : 0, gain = then - keptPct(c) >= NUDGE;
-    big.textContent = `about ${keptPct(c)} %`; of.textContent = `about ${eurNb(kept(c))} of ${eurNb(c)}`;
+    const by = payMain(c), f = c > 0 ? kept(c, by) / c : 0, then = one > 0 ? keptPct(c + one) : 0, gain = then - keptPct(c) >= NUDGE;
+    big.textContent = `about ${keptPct(c)} %`; of.textContent = `about ${eurNb(kept(c, by))} of ${eurNb(c)}`; alt.textContent = by === 'sumup' ? `With PayPal it is about ${eurNb(kept(c, 'paypal'))}.` : '';
     next.hidden = !gain; if (gain) next.textContent = `One more track at ${eurNb(one)} would make it about ${then} %.`;
     $('.m-next', pic).setAttribute('d', gain ? `M48 88A${ring(then / 100).toFixed(2)} ${r} 0 0 ${then >= 50 ? 1 : 0} 48 8` : '');
     const draw = k => pic.querySelectorAll('.m-lit').forEach(x => x.setAttribute('d', lit(k))), from = at; at = f; cancelAnimationFrame(raf);
@@ -2969,9 +3008,9 @@ function moonCard() {
 
 async function viewCart() {
   const st = S.site.settings, app = $('#app'); document.title = 'Your cart – ' + st.artist;
-  let banner = new URLSearchParams(location.search).has('back') ? 'back' : '', d = null, undo = null, came = [];
+  let banner = new URLSearchParams(location.search).has('back') ? 'back' : '', d = null, undo = null, came = [], paidBefore = '';
   if (banner) { history.replaceState(history.state, '', '/cart'); S.href = location.href; }
-  const was = new Map(), only = new Set(), hide = new Set(), moon = moonCard(), ok = h('input', { type: 'checkbox' }), msg = h('div.msg.err', { role: 'status' }), pf = priceField(0), total = h('b');
+  const was = new Map(), only = new Set(), hide = new Set(), moon = moonCard(), ok = h('input', { type: 'checkbox' }), pf = priceField(0), total = h('b');
   const ask = l => l.map(({ id, track, tier }) => ({ id, track, tier }));
   /* the site's answer into the list: new prices (and what they were), things gone, tracks a release here covers */
   const take = x => {
@@ -2985,19 +3024,16 @@ async function viewCart() {
       list.push({ ...it, gone: undefined, tier, cents, name: r.name, rel: r.rel.title, cover: r.rel.cover }); });
     cartSet(list); d.by = Object.fromEntries(x.items.map(r => [`${r.id}:${r.track || ''}`, r]));
   };
+  /* paid, and the payment page closed before it led back here: the order knows, so the cart does not offer the same things again */
+  const settled = async () => { const c = store.get('cartPay'); if (!c?.order) return; const o = await api(`order/${c.order}?ask=1`).catch(() => null); if (o?.status === 'paid') { cartDone(c.order); paidBefore = c.order; } };
   const load = async () => { const l = cartList(); if (!l.length) { d = null; return; } take(await api('shop/cart/price', { items: ask(l) })); };
   const again = async () => { try { await load(); } catch (e) { toast(e.message); } draw(); };   // after a change that needs the site's word
-  const pay = h('button.btn.solid.cart-pay', { type: 'button', onclick: async () => {
-    const list = cartList().filter(x => !x.gone), sum = cartSum(list);
-    if (pf.cents() == null) { msg.className = 'msg err'; msg.textContent = `The lowest price is ${eur(sum)}.`; return; }
-    if (!ok.checked) { msg.className = 'msg err'; msg.textContent = 'Please tick the box above first.'; return; }
-    pay.disabled = true; msg.className = 'msg'; msg.textContent = 'Taking you to PayPal…';
-    try { const r = await api('shop/cart', { items: ask(list), waiver: true, cents: pf.cents(), seen: sum });
-      if (r.url) { store.set('cartPay', { order: r.order, keys: list.map(cartKey) }); location.href = r.url; return; }
-      /* something changed since the cart was opened: nothing went to PayPal, the new prices are shown first */
-      banner = 'changed'; msg.textContent = ''; pay.disabled = false; was.clear(); only.clear(); await again(); scrollTo({ top: 0, behavior: 'instant' });
-    } catch (e) { pay.disabled = false; msg.className = 'msg err'; msg.textContent = e.message; } } });
-  const sums = () => { const c = pf.cents(), sum = pf.min; pay.textContent = c != null ? `Pay ${eurNb(c)} with PayPal` : 'Pay with PayPal'; moon.say(c ?? sum, d?.one_track || 0); };
+  const box = payBox({ cls: '.cart-pay', cents: () => pf.cents(), ready: () => pf.cents() == null ? `The lowest price is ${eur(pf.min)}.` : !ok.checked ? 'Please tick the box above first.' : '',
+    go: async w => { const list = cartList().filter(x => !x.gone), r = await api('shop/cart', { items: ask(list), waiver: true, cents: pf.cents(), seen: cartSum(list), ...w });
+      if (r.url) { store.set('cartPay', { order: r.order, keys: list.map(cartKey) }); return r; }
+      /* something changed since the cart was opened: no payment was started, the new prices are shown first */
+      banner = 'changed'; was.clear(); only.clear(); await again(); scrollTo({ top: 0, behavior: 'instant' }); } }), msg = box.msg;
+  const sums = () => { const c = pf.cents(), sum = pf.min; box.sync(); moon.say(c ?? sum, d?.one_track || 0); };
   pf.onchange = () => { const c = pf.cents(); if (c != null) store.set('cartExtra', c - pf.min); sums(); };
   const change = (list, extra) => { msg.textContent = ''; cartSet(list, extra); draw(); };
   const focusOn = q => app.querySelector(q)?.focus({ preventScroll: true });
@@ -3024,7 +3060,7 @@ async function viewCart() {
         toast(`Took the whole of ${rel.title} instead of ${ts.length === 1 ? 'its track' : `${ts.length} tracks`}.`, { label: 'Undo', run: async () => { hide.add(id); cartSet(before); if (location.pathname !== '/cart') return; await again(); } }); } }, 'Take the whole release'),
         h('button.btn.quiet', { type: 'button', onclick: () => { hide.add(id); draw(); } }, ts.length === 1 ? 'Keep the track' : 'Keep the tracks'))));
   };
-  const says = () => d?.shut === 'off' ? [h('b', 'The cart is switched off here.'), ' What you put in it stays in this browser.'] : d?.shut ? [h('b', 'The shop is closed just now,'), ' so nothing can be bought here. Your cart stays in this browser for when it opens again.']
+  const says = () => paidBefore ? [h('b', 'This is paid.'), ' What you bought came out of the cart. ', h('a', { href: '/order/' + paidBefore }, 'Open your download page')] : d?.shut === 'off' ? [h('b', 'The cart is switched off here.'), ' What you put in it stays in this browser.'] : d?.shut ? [h('b', 'The shop is closed just now,'), ' so nothing can be bought here. Your cart stays in this browser for when it opens again.']
     : banner === 'changed' ? [h('b', 'Something changed since you opened your cart.'), ' Nothing was charged. The rows below say what changed; please check the new total and pay again.']
     : came.length ? [h('b', `“${came.join('”, “')}” came out.`), ' A release in your cart already includes it, so you pay for it once.']
     : banner === 'back' ? [h('b', 'You came back from PayPal without paying.'), ' Nothing was charged, and your cart is as you left it.'] : null;
@@ -3033,22 +3069,23 @@ async function viewCart() {
     const list = cartList(), can = list.filter(x => !x.gone), sum = cartSum(can), say = says();
     const rows = list.flatMap((it, i) => [row(it), list.findLastIndex(x => x.id === it.id) === i && offer(it.id, list)]).filter(Boolean);
     if (undo) { const u = undo; rows.splice(Math.min(u.at, rows.length), 0, h('div.ci-undo', { role: 'status' }, h('span', `Removed “${u.it.name}”.`), h('button.btn', { type: 'button', onclick: async () => { const l = cartList(); undo = null; if (!l.some(x => cartKey(x) === cartKey(u.it))) l.splice(u.at, 0, u.it); change(l); await again(); focusOn(`[data-row="${CSS.escape(cartKey(u.it))}"] .ci-rm`); } }, 'Undo'))); }
-    if (!rows.length) return setKids(page, h('h2.sec-h', h('b', 'Your cart')), h('div.cart-none', h('span.ci-art', admIc('moon0')), h('p', 'Your cart is empty. On a release, choose Buy or tap a price beside a track, then “Add to cart”.'), h('a.btn', { href: '/' }, 'To the music')));
+    if (!rows.length) return setKids(page, h('h2.sec-h', h('b', 'Your cart')), paidBefore && h('p.cart-say', { role: 'status' }, say), h('div.cart-none', h('span.ci-art', admIc('moon0')), h('p', 'Your cart is empty. On a release, choose Buy or tap a price beside a track, then “Add to cart”.'), h('a.btn', { href: '/' }, 'To the music')));
     const extra = Math.max(0, store.get('cartExtra', 0)); pf.set(sum); if (extra) { pf.el.value = priceText(sum + extra); pf.check(); }
     total.textContent = eurNb(sum); sums();
     setKids(page, h('h2.sec-h', h('b', 'Your cart'), h('span', nItems(list.length))), say && h('p.cart-say' + (banner === 'changed' ? '.hot' : ''), { role: 'status' }, say),
       h('div.cart-grid', h('div', h('div.cart-rows', rows), h('p.msg', `Up to ${CART_MAX} items fit in one cart. Tips and the superfan pass are paid on their own.`)),
-        !d?.shut && h('div.cart-sum', can.length && sum ? [moon, d.test && h('p.dlg-warn', 'Test mode: PayPal sandbox, no real money is taken.'),
+        !d?.shut && h('div.cart-sum', can.length && sum ? [moon, d.test && h('p.dlg-warn', testSays()),
           h('div', h('div.cart-total', h('span', 'Total'), total), h('p.msg', d.tax || 'This is the final price.')),
           h('div.name-price', h('label.f', h('span', 'Your price, €'), pf.el), pf.note),
-          h('label.check', ok, h('span', 'I want the downloads right away and agree that my right of withdrawal ends once the download is provided.')), msg, pay, buyTerms()]
+          h('label.check', ok, h('span', 'I want the downloads right away and agree that my right of withdrawal ends once the download is provided.')), box.field, box.low, msg, h('div.pay-btns', box.btns), buyTerms()]
           : h('p.msg', 'Nothing here can be bought just now. Remove what is no longer for sale.'))));
   };
   const page = h('div.wrap.cart-page', h('h2.sec-h', h('b', 'Your cart'))); app.replaceChildren(page);
-  await load(); draw();
+  await settled(); await load(); draw();
 }
 /* how paying goes, and who sells: the same two lines in the Buy window and in the cart */
-const buyTerms = () => [h('p.consent', 'You pay at PayPal, by account or card, and land on your download page. The link also goes to your PayPal email address and works for 30 days.'),
+const buyTerms = () => [h('p.consent', !payBy().includes('sumup') ? 'You pay at PayPal, by account or card, and land on your download page. The link also goes to your PayPal email address and works for 30 days.'
+    : `You pay on SumUp’s page${payBy().length > 1 ? ' or at PayPal' : ''}. After a card payment, SumUp’s button brings you back to your download. The link also goes to your email address and works for 30 days.`),
   h('p.consent', 'Sold by ', h('a', { href: '/legal#impressum' }, S.site.settings.legal_name || S.site.settings.artist), ' · ', h('a', { href: '/legal#privacy' }, 'Privacy'))];
 /* a paid order empties the cart of what it bought; what was added meanwhile stays */
 function cartDone(token) { const c = store.get('cartPay'); if (c?.order !== token) return; store.set('cartPay', null); cartSet(cartList().filter(x => !c.keys.includes(cartKey(x))), 0); }
@@ -3057,8 +3094,17 @@ async function viewOrder(token) {
   const app = $('#app'); document.title = 'Your order – ' + S.site.settings.artist;
   const d = S.order = await api('order/' + token);
   if (d.status === 'paid' || d.status === 'pending') cartDone(token);
+  const payer = PAYER[d.by] || 'PayPal', su = d.by === 'sumup', myMail = su ? 'the email address you typed' : 'your PayPal address';
   const head = [h('h2.sec-h', h('b', d.kind === 'tip' ? 'Thank you' : 'Your order'), h('span', d.no)), d.test && h('p.msg', 'Test order — no real money was paid.')];
   const help = d.contact && h('p', 'Questions? Write to ', h('a', { href: 'mailto:' + d.contact }, d.contact), ' and name your order number.');
+  /* a card payment is true when SumUp says so, which can take a moment: the page asks a few times, then says how it stands */
+  if (su && d.status === 'new' && !new URLSearchParams(location.search).has('e')) {
+    const p = h('p', { role: 'status' }, 'Asking SumUp about your payment…'), page = h('div.wrap.order', head, h('div.panel', h('h4', d.title), p, help)); app.replaceChildren(page);
+    (async () => { for (let i = 0; i < 8; i++) { if (i) await new Promise(r => setTimeout(r, 3000)); if (!page.isConnected) return;
+        const x = await api(`order/${token}?ask=1`).catch(() => null); if (!page.isConnected) return;
+        if (x?.status === 'paid') return d.kind === 'pass' ? location.replace('/shop/return?o=' + token) : viewOrder(token); }   // a pass signs this browser in on that way
+      setKids(p, 'SumUp has not confirmed a payment. If you did not pay, nothing was charged. If you did, your ', d.kind === 'tip' ? 'receipt' : 'link', ' comes by email, and this page shows it when you open it again.', store.get('cartPay')?.order === token && [' ', h('a', { href: '/cart' }, 'Back to your cart'), '.']); })();
+    return; }
   if (d.kind === 'pass' && d.status === 'paid') {
     await loadSite();
     const until = d.pass ? new Date(d.pass.until * 1000).toISOString().slice(0, 10) : '', mail = h('input', { type: 'email', value: d.pass?.email || '' }), msg = h('div.msg');
@@ -3067,15 +3113,15 @@ async function viewOrder(token) {
       h('p', `Your pass runs until ${until}. It does not renew by itself and nothing more is charged.`),
       d.pass?.mine ? [h('p', 'This browser is signed in. On another device, or after clearing cookies, you sign in with a link sent to this address — check that it is one you read:'),
         h('div.inline', mail, h('button.btn', { onclick: async () => { msg.className = 'msg'; try { const r = await api('fan/email', { email: mail.value }); msg.textContent = `Saved — sign-in links go to ${r.email}.`; await loadSite(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Save address')), msg]
-        : h('p', 'A sign-in link is on its way to your PayPal address. Open it on the device you want to listen on.'),
+        : h('p', `A sign-in link is on its way to ${myMail}. Open it on the device you want to listen on.`),
       mine.length ? [h('h5', 'Unlocked for you'), h('div.links', mine.map(p => h('a.btn.sm', { href: '/p/' + p.slug }, p.title)))] : null,
       h('p', h('a.btn', { href: '/' }, 'To the music')), help)));
   }
   if (d.kind === 'tip' && d.status === 'paid') return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', `${eur(d.cents)} — that means a lot.`),
-    h('p', 'Your support goes straight into the music. A receipt is on its way to your PayPal address.'), h('p', h('a.btn', { href: '/' }, 'Back to the music')))));
+    h('p', `Your support goes straight into the music.${su && !d.email ? '' : ` A receipt is on its way to ${myMail}.`}`), h('p', h('a.btn', { href: '/' }, 'Back to the music')))));
   if (d.status !== 'paid' || d.expired) {
     const msg = d.expired ? 'This download link has expired. Write to us and you get a new one.'
-      : d.status === 'pending' ? 'PayPal has not confirmed your payment yet. You get an email with your download as soon as it has.'
+      : d.status === 'pending' ? payer + ' has not confirmed your payment yet. You get an email with your download as soon as it has.'
       : d.status === 'void' ? 'This order was cancelled.' : d.kind === 'tip' ? 'The payment was not completed, so nothing was charged.' : d.kind === 'cart' || store.get('cartPay')?.order === token ? ['The payment was not completed, so nothing was charged. ', h('a', { href: '/cart' }, 'Your cart'), ' is as you left it.'] : 'The payment was not completed, so nothing was charged. You can go back to the release and try again.';
     return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', d.title), h('p', msg), help)));
   }
@@ -3130,7 +3176,8 @@ function viewLegal() {
       H('What this site stores'),
       h('ul',
         h('li', h('b', 'Feedback, promo-pool requests and donation unlocks: '), 'your email, name (if given), message, the release and the time — to read and answer you and to manage access to promo downloads (Art. 6(1)(b) and (f) GDPR). Kept until you ask for deletion or it is no longer needed.'),
-        h('li', h('b', 'Purchases: '), 'when you buy a download, PayPal (PayPal (Europe) S.à r.l. et Cie, S.C.A., Luxembourg) handles the payment under its own privacy policy; this site never sees your card or bank details. From PayPal it receives your name, email address and country, and stores them with the order (what you bought, the price, the time, how often it was downloaded) to deliver the download, send the receipt and keep the records tax law requires (Art. 6(1)(b) and (c) GDPR). Orders are kept for 10 years (§ 147 AO).'),
+        h('li', h('b', 'Purchases: '), payBy().includes('sumup') ? ['when you buy a download by card, Apple Pay or Google Pay, SumUp (SumUp Limited, Dublin, Ireland) handles the payment on its own page, under its own privacy policy. This site gives SumUp what you buy, the price and an order number, and SumUp tells it whether the payment went through. Your email address is the one you type here. ', payBy().includes('paypal') && 'If you choose PayPal, ']
+          : 'when you buy a download, ', payBy().includes('paypal') && 'PayPal (PayPal (Europe) S.à r.l. et Cie, S.C.A., Luxembourg) handles the payment under its own privacy policy, and this site receives your name, email address and country from PayPal. ', 'This site never sees your card or bank details. It stores what it receives with the order (what you bought, the price, the time, how often it was downloaded) to deliver the download, send the receipt and keep the records tax law requires (Art. 6(1)(b) and (c) GDPR). Orders are kept for 10 years (§ 147 AO).'),
         h('li', h('b', 'Superfan pass: '), 'buying a pass creates an account with your email address and name, so you can sign in with a link sent by email (no password). A cookie keeps that device signed in for 90 days. The account stores when your pass ends and when you last signed in; you can change the address after buying, and the account is deleted on request once the pass has ended (Art. 6(1)(b) GDPR).'),
         h('li', h('b', 'Supporters: '), 'if you bought a release or hold a superfan pass, you can add yourself to the supporters under a release: the name you choose, an optional line, favourite track and picture are shown there publicly; your email is not. You can change or remove your entry at any time, and it is only shown because you added it (Art. 6(1)(a) GDPR).'),
         h('li', h('b', 'Downloads: '), 'which file was downloaded and, for promo downloads, the email that unlocked it.'),
@@ -4005,7 +4052,7 @@ const ADM_GROUPS = [
     ['superfans', 'Superfans', 'Who has the pass, and until when.', 'Only you', 'fans pass give free'],
     ['promo', 'Promo list', 'DJs, labels and press who get your promos and leave feedback.', 'Only you', 'promo pool contacts djs press radio csv'],
     ['team', 'Team', 'People who help you: their sign-in and what they may do.', 'Only you', 'roles rights members invite']]],
-  ['Money', [['shop', 'Sell your music', 'Four steps from a price to an open shop. The site ticks them off itself.', 'Everyone, when it is open', 'prices sell shop cart tax receipt lossless buy paypal payments sandbox live keys money'],
+  ['Money', [['shop', 'Sell your music', 'Four steps from a price to an open shop. The site ticks them off itself.', 'Everyone, when it is open', 'prices sell shop cart tax receipt lossless buy sumup card apple google paypal payments sandbox live keys money'],
     ['pass', 'Superfan pass', 'The price and text of the 12-month pass, and the playlists it opens.', 'Everyone', 'superfan playlists price'],
     ['donations', 'Tips & donations', 'Two ways people can support you without buying.', 'Everyone', 'donate donation paypal.me ko-fi tip card amounts support'],
     ['sales', 'Sales', 'Orders and what came in.', 'Only you', 'orders revenue receipts refunds']]],
@@ -4073,7 +4120,7 @@ function supportPage(st) {
     setKids(pre, h('div.mini' + (good ? '' : '.gone'), { inert: true }, h('span.t-cap', 'On a promo release, after feedback'), h('b', 'Or download for a donation'), note.value.trim() && h('p', note.value.trim()), h('div.inline', h('span.btn.sm.solid', 'Donate', I('out')), h('span.btn.sm', 'I have donated, unlock')))); };
   autoSave(url, st, 'donation_url', { get: () => full(url.value.trim()), check: v => !v || fine(v) || 'That does not look like a link. It starts with https://', back: drawGive, after: () => { if (document.activeElement !== url) url.value = st.donation_url; drawGive(); } });
   autoSave(note, st, 'donation_note', { get: () => note.value.trim() }); url.addEventListener('input', drawGive); note.addEventListener('input', drawGive); drawGive();
-  return [h('div.kinds', kind('shop', 'A tip', [['Who', 'Any listener'], ['When', when], ['Paid through', 'Your shop’s PayPal'], ['In Sales', 'Yes']]),
+  return [h('div.kinds', kind('shop', 'A tip', [['Who', 'Any listener'], ['When', when], ['Paid through', payBy().map(x => PAYER[x]).join(' or ')], ['In Sales', 'Yes']]),
       kind('donations', 'A donation', [['Who', 'Not in your promo pool'], ['When', 'They want a promo download'], ['Paid through', 'Your own link'], ['In Sales', 'No, the site can’t see it']])),
     section('Ask for a tip', { about: 'A small card in the corner after a few plays. It shows once, then not again for 30 days, and only while the shop is open.' },
       st.shop !== 'on' && h('p.msg.sell-warn', h('b', st.shop === 'admin' ? 'The shop is open for you only, so only you see the card.' : 'The shop is closed, so nobody sees the card yet.'), ' ', h('a', { href: '/admin/shop' }, 'Sell your music'), ' is where it opens.'),
@@ -4099,7 +4146,7 @@ async function viewAdmin(tab, quiet) {
   const d = await api('admin/all');
   /* /admin itself is the Overview, and on a phone the list of pages; an old tab's address leads to its new page */
   const groups = ADM_GROUPS.map(([g, ps]) => [g, ps.filter(p => !ADM_MOD[p[0]] || modOn(ADM_MOD[p[0]]))]), bare = !tab;
-  if (tab === 'payments') { S.sellAt = 2; tab = 'shop'; }   // Payments was a page of its own: it is the PayPal step of Sell your music
+  if (tab === 'payments') { S.sellAt = 2; tab = 'shop'; }   // Payments was a page of its own: it is the Payments step of Sell your music
   tab = ADM_OLD[tab] || tab || 'overview';
   if (!groups.some(g => g[1].some(p => p[0] === tab))) tab = 'overview';
   const want = bare ? '/admin' : '/admin/' + tab;
@@ -4320,12 +4367,14 @@ async function viewAdmin(tab, quiet) {
 
   if (['shop', 'payments', 'pass', 'superfans', 'sales'].includes(tab)) {
     const sh = await api('admin/shop'), st = sh.settings, rd = sh.ready; let base = +st.shop_track_price || 0;
-    const SB_KEYS = ['PAYPAL_SANDBOX_CLIENT_ID', 'PAYPAL_SANDBOX_SECRET'], LIVE_KEYS = ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET'];
-    const keyRow = (m, names) => { const k = (rd.keys || {})[m] || 'missing', money = m === 'live' ? 'Real money' : 'Play money';
-      return checkRow(rd[m], `${money}: PayPal accepts the ${m} keys`,
-        k === 'missing' ? `${money} is not connected to PayPal yet` : k === 'unreachable' ? `PayPal could not be reached just now to check the ${m} keys` : `PayPal ${k.replace('rejected', 'does not accept the ' + m + ' keys')}`,
-        k === 'unreachable' ? 'This page checks again each time you open it.'
-          : k === 'missing' ? 'It needs two keys from PayPal, saved in Cloudflare. The steps are below.' : `Copy the two ${m} keys from PayPal again and save them over the old ones, as in the steps below.`); };
+    /* the two ways to take money. keys: what each provider says about the ones this site has (PayPal's word for word) */
+    const KEYS = { paypal: { live: ['PAYPAL_CLIENT_ID', 'PAYPAL_SECRET'], sandbox: ['PAYPAL_SANDBOX_CLIENT_ID', 'PAYPAL_SANDBOX_SECRET'] }, sumup: { live: ['SUMUP_API_KEY', 'SUMUP_MERCHANT_CODE'], sandbox: ['SUMUP_SANDBOX_API_KEY', 'SUMUP_SANDBOX_MERCHANT_CODE'] } };
+    const keysOf = (by, m) => ((by === 'sumup' ? rd.sumup : rd.keys) || {})[m] || 'missing', joined = (by, m) => keysOf(by, m) === 'ok', hintOf = k => /\((.+)\)/.exec(k)?.[1] || '';
+    const waysNow = ['sumup', 'paypal'].filter(by => (rd.by || []).includes(by)), feeBy = waysNow.length ? waysNow : ['sumup', 'paypal'];   // whose fee the prices are shown with: before anything is connected, both
+    const keyRow = (by, m) => { const k = keysOf(by, m), who = PAYER[by];
+      return checkRow(joined(by, m), `Play money: ${who} accepts the test keys`,
+        k.startsWith('missing') ? `Play money is not connected to ${who} yet` : k === 'unreachable' ? `${who} could not be reached just now to check the test keys` : `${who} does not accept the test keys${hintOf(k) ? ` (${hintOf(k)})` : ''}`,
+        k === 'unreachable' ? 'This page checks again each time you open it.' : k.startsWith('missing') ? `It needs two values from ${who}, saved in Cloudflare. The steps are below.` : `Copy both from ${who} again and save them over the old ones, as in the steps below.`); };
     /* the way to the keys, one click per step: it was one sentence once, and a pilot artist with a new PayPal business
        account could not find the keys (the developer site has its own Dashboard) nor the place for them in Cloudflare */
     const toPage = (text, url) => h('a.btn.sm', { href: url, target: '_blank', rel: 'noopener' }, text, I('out'));
@@ -4341,11 +4390,23 @@ async function viewAdmin(tab, quiet) {
       howStep('Add PayPal’s Client ID as a secret', ['Choose the type “Secret”. Paste this name exactly as it is, and PayPal’s ', h('i', 'Client ID'), ' as its value.'], keyName(names[0])),
       howStep('Add PayPal’s Secret as a secret', ['The same again: this name, and PayPal’s ', h('i', 'Secret'), ' as its value. The copy button right of the dots in PayPal copies it unseen.'], keyName(names[1])),
       cfSaveStep(`When PayPal accepts the keys, ${m === 'live' ? 'this page says “PayPal is connected”.' : 'Play money above shows a tick.'}`)];
+    const suSteps = m => [
+      m === 'live' ? howStep('Open a SumUp business account, or log in', 'SumUp is for business use. Sole traders and freelancers count, from 18. It asks for your ID and a selfie, and checks them before you can take money.', toPage('Open SumUp', 'https://me.sumup.com/'))
+        : howStep('Log in at SumUp and open the sandbox account', 'In Settings → For Developers → Sandboxes you make one; then choose it in the account menu. Its money is not real.', toPage('Open SumUp', 'https://me.sumup.com/settings/developer?tab=sandboxes')),
+      howStep('Open Settings →\u00a0For\u00a0Developers →\u00a0Toolkit →\u00a0API\u00a0Keys', 'Settings is in the menu behind your profile.'),
+      howStep('Press Create and give the key a name', 'For example the address of this site. Take the secret key, not the public one.'),
+      howStep('Copy the key and leave the page open', 'SumUp shows it only once. Anyone who has it can use your SumUp account, so it goes into Cloudflare and nowhere else.')];
+    const suSaveSteps = m => { const n = KEYS.sumup[m], codes = rd.codes?.[m] || [];
+      return [...cfOpenSteps(toPage('Open Cloudflare', 'https://dash.cloudflare.com/')),
+        howStep('Add SumUp’s key as a secret', 'Choose the type “Secret”. Paste this name exactly as it is, and the key as its value.', keyName(n[0])),
+        howStep('Add your merchant code the same way', codes.length ? ['This site asked SumUp. ', codes.map((c, i) => [i > 0 && ', or ', h('b', c.code), c.name && ` (${c.name})`]), ' is the value.'] : 'It is short and starts with M. If you don’t find it at SumUp, save the key alone first: this page then shows you the code.', h('div.sell-foot', keyName(n[1]), codes.length === 1 && h('button.btn.sm.sell-copy', { type: 'button', onclick: e => copyText(codes[0].code, 'Merchant code', e.currentTarget) }, h('code', codes[0].code), 'Copy code'))),
+        cfSaveStep(`When SumUp accepts them, ${m === 'live' ? 'this page says “SumUp is connected”.' : 'Play money above shows a tick.'}`)]; };
+    const getSteps = (by, m) => by === 'sumup' ? suSteps(m) : ppSteps(m), saveSteps = (by, m) => by === 'sumup' ? suSaveSteps(m) : cfSteps(m, KEYS.paypal[m]);
     const pick = (opts, v, name) => select({ value: v, 'aria-label': name }, opts);
     const sellHost = h('div.sell'), stepTo = i => { S.sellAt = i; sellHost.replaceChildren(...sellPage());   // a step opens at once: nothing is asked of the server
       const r = sellHost.getBoundingClientRect(); if (r.top < 0 || r.top > innerHeight * .6) sellHost.scrollIntoView({ block: 'start' }); };
     const mode = pick([['off', 'Closed'], ['admin', 'Only me'], ['on', 'Open']], st.shop, 'Who sees the buy buttons');   // not on the page: the three cards of Open set it, so its checks and its saving stay in one place
-    const env = pick([['live', 'Real money'], ['sandbox', 'PayPal’s play money (sandbox)']], st.shop_env, 'Money in use');
+    const env = pick([['live', 'Real money'], ['sandbox', 'Play money (sandbox)']], st.shop_env, 'Money in use');
     const homeBuy = h('input', { type: 'checkbox', checked: st.shop_home_buy === 'on' });
     const cartIn = h('input', { type: 'checkbox', checked: st.shop_cart !== 'off' });
     autoSave(cartIn, st, 'shop_cart', { get: () => cartIn.checked ? 'on' : 'off', back: () => { cartIn.checked = st.shop_cart !== 'off'; }, after: () => refresh() });
@@ -4354,11 +4415,11 @@ async function viewAdmin(tab, quiet) {
     def.value = base ? priceText(base) : ''; def.classList.add('price'); def.inputMode = 'decimal'; def.setAttribute('aria-label', 'Price of one track in euro'); tax.value = st.shop_tax_note || '';
     const fanP = inp('empty = not on sale'), fanT = h('textarea', { rows: 4, placeholder: fanDeal() }); fanP.inputMode = 'decimal'; fanP.value = +st.fan_price ? priceText(st.fan_price) : ''; fanT.value = st.fan_text || '';
     /* selling to everyone and real money never start by one tap in a menu: both ask first */
-    const warn = live => !live || (rd.live && rd.legal) ? '' : ' The live PayPal keys or the Impressum are missing, so buyers would hit an error.';
-    /* the shop never opens for everyone while nobody could pay: PayPal must accept the keys of the money in use */
-    const moneyName = m => m === 'live' ? 'real money' : 'PayPal’s play money';
-    const noKeys = async (m, title) => { if (await ask({ title, lead: `PayPal is not connected for ${moneyName(m)} yet${(rd.keys || {})[m] && rd.keys[m] !== 'missing' ? ' (' + (rd.keys[m] === 'unreachable' ? 'it could not be reached just now' : 'it does not accept the keys') + ')' : ''}, so nobody could pay and no buy buttons would show. The steps are under PayPal, on this page.`,
-      buttons: [{ label: 'Show the PayPal step', value: true, solid: true }], cancel: 'Not now' })) stepTo(2); return false; };
+    const warn = live => !live || (rd.live && rd.legal) ? '' : ' The payment keys for real money or the Impressum are missing, so buyers would hit an error.';
+    /* the shop never opens for everyone while nobody could pay: SumUp or PayPal must accept the keys of the money in use */
+    const moneyName = m => m === 'live' ? 'real money' : 'play money';
+    const noKeys = async (m, title) => { if (await ask({ title, lead: `${(() => { const bad = ['sumup', 'paypal'].filter(by => !keysOf(by, m).startsWith('missing')); return bad.length ? `${bad.map(by => `${PAYER[by]} ${keysOf(by, m) === 'unreachable' ? 'could not be reached just now' : 'does not accept the keys'}`).join(', and ')}` : `Neither SumUp nor PayPal is connected for ${moneyName(m)} yet`; })()}, so nobody could pay and no buy buttons would show. The steps are under Payments, on this page.`,
+      buttons: [{ label: 'Show the Payments step', value: true, solid: true }], cancel: 'Not now' })) stepTo(2); return false; };
     const noLegal = async () => { if (await ask({ title: 'The shop can’t open for everyone yet', lead: 'Your legal page is empty. A shop that sells to everyone has to say who runs it.',
       buttons: [{ label: 'Open the legal page', value: true, solid: true }], cancel: 'Not now' })) go('/admin/legal'); return false; };
     autoSave(mode, st, 'shop', { after: redraw('shop'), check: async x => x === 'off' || x === st.shop || (!rd[st.shop_env === 'live' ? 'live' : 'sandbox'] ? noKeys(st.shop_env === 'live' ? 'live' : 'sandbox', x === 'on' ? 'The shop can’t open for everyone yet' : 'You couldn’t buy anything yet') : x === 'admin' ? true : !rd.legal ? noLegal() : await sure('Open the shop for everyone?',
@@ -4366,7 +4427,7 @@ async function viewAdmin(tab, quiet) {
     autoSave(env, st, 'shop_env', { after: redraw('shop_env'), check: async x => x === st.shop_env || (st.shop === 'on' && !rd[x === 'live' ? 'live' : 'sandbox'] ? noKeys(x, `The open shop can’t switch to ${moneyName(x)} yet`) : x === 'live'
       ? await sure('Take real money?', (st.shop === 'on' ? 'The shop is open to everyone, so real payments start at once.' : 'Real payments start as soon as the shop is on. While it is on for you only, your own purchases cost real money.') + warn(true), 'Take real money')
       : st.shop !== 'on' || await sure('Back to play money?', 'The shop stays open, but nobody can buy with real money.', 'Use play money')) });
-    const cents = (el, empty) => ({ get: () => String(toCents(el.value) || ''), check: () => !el.value.trim() || toCents(el.value) > 0 || 'Please type a price, e.g. 1,50.', say: x => x ? `Saved: ${eur(+x)}` : `Saved: ${empty}` });
+    const cents = (el, empty) => ({ get: () => String(toCents(el.value) || ''), check: () => !el.value.trim() || (tooLow(toCents(el.value)) ? PRICE_LOW : toCents(el.value) > 0 || 'Please type a price, e.g. 1,50.'), say: x => x ? `Saved: ${eur(+x)}` : `Saved: ${empty}` });
     const priced = () => { drawTop(); for (const p of rels) p._draw?.(); moved(); };   // a price for every track, or for lossless, has changed
     autoSave(def, st, 'shop_track_price', { ...cents(def, 'no price for a single track'), back: () => drawTop(), after: () => { base = +st.shop_track_price || 0; priced(); } });
     /* lossless: the same as MP3, or an amount of the artist's own. The standard 1,00 € stays saved as 'extra' */
@@ -4380,27 +4441,29 @@ async function viewAdmin(tab, quiet) {
     const llSeg = h('div.seg', { role: 'group', 'aria-label': 'What lossless costs' }, [[false, 'The same as MP3'], [true, 'Costs more']].map(([v, t]) => h('button', { type: 'button', 'data-ll': v ? 'more' : 'same',
       onclick: () => { if (llMore === v) return; llMore = v; drawTop(); ll.dispatchEvent(new Event('change', { bubbles: true })); } }, t)));
     const llBox = h('label.sell-eur', h('span', { 'aria-hidden': 'true' }, '+'), ll, h('span', { 'aria-hidden': 'true' }, '€')), defCap = h('span.t-cap'), topSay = h('div', { 'data-keep': 'default' });
-    const share = c => Math.round((c - kept(c)) / c * 100);
+    const withPP = feeBy.includes('paypal'), share = c => withPP ? Math.round((c - kept(c)) / c * 100) : 0;
     /* what one sale is made of: the buyer's price, PayPal's fee, the rest. The same table on Prices and on PayPal */
-    const feeTable = (what, rows) => h('table.sell-fee', h('tr', h('th', what), h('th', 'Buyer pays'), h('th', 'PayPal keeps'), h('th', 'You keep')),
-      rows.map(([t, c]) => h('tr', h('td', t), h('td', eurNb(c)), h('td', 'about ' + eurNb(c - kept(c))), h('td.k', 'about ' + eurNb(kept(c))))));
+    const feeTable = (what, rows, by = feeBy) => h('table.sell-fee', h('tr', h('th', what), h('th', 'Buyer pays'), by.length > 1 ? by.map(x => h('th', `You keep with ${PAYER[x]}`)) : [h('th', PAYER[by[0]] + ' keeps'), h('th', 'You keep')]),
+      rows.map(([t, c]) => h('tr', h('td', t), h('td', eurNb(c)), by.length > 1 ? by.map((x, i) => h('td' + (i ? '' : '.k'), x === 'sumup' && tooLow(c) ? 'not possible' : 'about ' + eurNb(kept(c, x)))) : by[0] === 'sumup' && tooLow(c) ? [h('td', '–'), h('td', 'not possible')] : [h('td', 'about ' + eurNb(feeOn(c, by[0]))), h('td.k', 'about ' + eurNb(kept(c, by[0])))])));
+    const lowSay = () => h('p.msg.sell-warn', { 'data-low': '' }, h('b', PRICE_LOW), ' SumUp takes no payment below it, and the rule holds for PayPal too. Empty means: not for sale.');
     const drawTop = () => { const c = toCents(def.value) || 0, x = llMore ? toCents(ll.value) || 0 : 0;   // what stands in the fields, also while it is typed
       llSeg.querySelectorAll('button').forEach(b => { const on = (b.dataset.ll === 'more') === llMore; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
       llBox.hidden = !llMore; defCap.textContent = llMore ? 'One track, MP3' : 'One track';
-      setKids(topSay, !c ? h('p.msg', 'Without a price here, only tracks with a price of their own are sold one by one.') : [
+      setKids(topSay, !c ? h('p.msg', 'Without a price here, only tracks with a price of their own are sold one by one.') : tooLow(c) && String(c) !== String(st.shop_track_price) ? lowSay() : [
+        tooLow(c) && lowSay(),
         feeTable('One track', x ? [['MP3', c], ['Lossless + MP3', c + x]] : [['Lossless + MP3', c]]),
-        share(c) >= 25 && h('p.msg.sell-warn', h('b', `PayPal takes ${share(c)}\u00a0% of ${eurNb(c)}.`), ` Its fixed ${eurNb(PP_FEE.fix)} comes off every payment, so a small price loses the most. PayPal has a lower rate for small payments, which you can apply for there.`),
-        st.shop_cart !== 'off' && h('p.msg', { 'data-keep': 'cart' }, `In a cart that fixed part is taken once: three tracks at ${eurNb(c)} leave you about ${eurNb(kept(3 * c))} in one payment, ${eurNb(3 * kept(c))} bought one by one.`),
+        !tooLow(c) && share(c) >= 25 && h('p.msg.sell-warn', h('b', `PayPal takes ${share(c)}\u00a0% of ${eurNb(c)}.`), ` Its fixed ${eurNb(PP_FEE.fix)} comes off every payment, so a small price loses the most. PayPal has a lower rate for small payments, which you can apply for there.`),
+        withPP && st.shop_cart !== 'off' && h('p.msg', { 'data-keep': 'cart' }, `In a cart ${feeBy.length > 1 ? 'PayPal’s' : 'that'} fixed part is taken once: three tracks at ${eurNb(c)} leave you about ${eurNb(kept(3 * c))} in one payment, ${eurNb(3 * kept(c))} bought one by one.`),
         x > 0 && h('p.msg', 'The extra for lossless is added once per purchase, for a track and for a whole release alike.')]); };
     def.addEventListener('input', drawTop); ll.addEventListener('input', drawTop); drawTop();
     autoSave(fanP, st, 'fan_price', cents(fanP, 'the pass is not on sale'));
-    const fanKeep = h('p.msg', { 'data-keep': 'pass' }), fanKeepSay = () => { const c = toCents(fanP.value); fanKeep.hidden = !c; fanKeep.textContent = c ? `After PayPal’s fee you keep about ${eurNb(kept(c))} of ${eurNb(c)}. ${PP_FEE_SAYS}.` : ''; };
+    const fanKeep = h('p.msg', { 'data-keep': 'pass' }), fanKeepSay = () => { const c = toCents(fanP.value); fanKeep.hidden = !c; fanKeep.classList.toggle('err', tooLow(c)); fanKeep.textContent = !c ? '' : tooLow(c) ? `${PRICE_LOW} Empty means: not on sale.` : feeBy.length > 1 ? `You keep about ${eurNb(kept(c, 'sumup'))} of ${eurNb(c)} with SumUp, about ${eurNb(kept(c, 'paypal'))} with PayPal.` : `After ${PAYER[feeBy[0]]}’s fee you keep about ${eurNb(kept(c, feeBy[0]))} of ${eurNb(c)}. ${feeBy[0] === 'sumup' ? SU_FEE_SAYS : PP_FEE_SAYS}.`; };
     fanP.addEventListener('input', fanKeepSay); fanKeepSay();
     autoSave(tax, st, 'shop_tax_note', { get: () => tax.value.trim() }); autoSave(fanT, st, 'fan_text', { get: () => fanT.value.trim() });
     /* a price in the list: live() draws it while it is typed, save() keeps it when the field is left; refused or failed, the old one is back */
     const price = (v, label, live, save) => { let was = v || null;
-      const el = h('input.price', { type: 'text', inputMode: 'decimal', value: v ? priceText(v) : '', 'aria-label': label, oninput: () => live(toCents(el.value) || null),
-        onchange: async () => { const typed = el.value, c = toCents(typed) || null; if (await save(c, was)) was = c; else live(was); if (el.value === typed) el.value = was ? priceText(was) : ''; } });
+      const el = h('input.price', { type: 'text', inputMode: 'decimal', value: v ? priceText(v) : '', 'aria-label': label, oninput: () => { const c = toCents(el.value) || null, low = tooLow(c) && c !== was; el.classList.toggle('low', low); live(low ? was : c, low); },   // the lowest price is said while it is typed
+        onchange: async () => { const typed = el.value, c = toCents(typed) || null, low = tooLow(c) && c !== was; el.classList.remove('low'); if (low) toast(PRICE_LOW); if (!low && await save(c, was)) was = c; else live(was); if (el.value === typed) el.value = was ? priceText(was) : ''; } });
       return el; };
     const openSet = S.shopOpen ||= new Set();
     const test = async (p, track) => { try {
@@ -4428,12 +4491,12 @@ async function viewAdmin(tab, quiet) {
     const relNode = p => {
       const open = openSet.has(p.id), issues = offerIssues(p, p.tracks), bars = h('div.rel-bars'), tg = h('span.rel-tag'), sum = h('div.rel-sum'), test1 = h('button.btn.sm', { type: 'button', title: 'A paid order without PayPal, to see the download page', onclick: () => { const c = twoWays(p, base); test(p, c.whole ? null : c.single[0]); } }, 'Test order');
       const cap = h('span.t-cap'), trks = [];
-      const draw = () => {
+      const draw = low => {   // low: what is being typed there is below the lowest price
         if (p.kind === 'mix') for (const t of p.tracks) if (t.auto) t.sale = !!(p.price || t.price);   // as autoSale() in the worker: a price puts a mix on sale
         const c = twoWays(p, base), more = losslessExtra(st), max = Math.max(c.sum, p.price || 0), w = v => `flex:0 0 ${v / max * 100}%`, bar = (name, segs, v) => h('div.rel-bar', h('span.t-cap', name), h('div.rel-track', segs), h('b', eurNb(v)));
         cap.textContent = more ? 'Release, MP3 €' : 'Release, €'; pin.placeholder = '—';
         setKids(tg, h('span.tag' + (c.whole ? '.hot' : c.k === 'none' ? '.off' : ''), c.whole ? 'On sale' : c.k === 'none' ? 'Not for sale' : 'Tracks only'));
-        setKids(bars, c.k === 'none' ? h('p.rel-say', why(p, c) + '.') : [
+        setKids(bars, low === true && h('p.rel-say.more', { role: 'status' }, h('b', PRICE_LOW)), c.k === 'none' ? h('p.rel-say', why(p, c) + '.') : [
           c.sum > 0 && bar('One by one', h('div.segs', { style: w(c.sum) }, c.single.map(t => h('i', { style: `flex:${c.cost(t)}`, title: `${t.title}: ${eurNb(c.cost(t))}` }))), c.sum),
           p.price > 0 && bar('Release', [h('div.segs.whole' + (c.whole ? '' : '.off'), { style: w(p.price) }, h('i')), c.k === 'less' && h('span.gap', { style: w(c.save) })], p.price),
           h('p.rel-say.' + c.k, c.k === 'less' ? [h('b', `${eurNb(c.save)} less`), ` for a buyer who takes all ${c.n}`]
@@ -4442,15 +4505,15 @@ async function viewAdmin(tab, quiet) {
             : c.k === 'part' ? `Sold whole; one by one, only ${c.single.length} of ${c.n} tracks have a price` : c.k === 'blocked' ? why(p, c) : `${nTracks(c.single.length)}${c.single.length < c.n ? ` of ${c.n}` : ''}, sold one by one`)]);
         if (!open) return;
         test1.hidden = c.k === 'none';
-        for (const x of trks) { x.el.classList.toggle('off', !x.t.sale); x.tick.checked = !!x.t.sale; x.pin.placeholder = base ? priceText(base) : '—'; x.st.textContent = !x.t.sale ? 'not for sale' : c.cost(x.t) ? '' : 'no price'; }
-        const line = (a, b, cls = '') => h('div.rel-line' + cls, h('span', a), h('b', b)), many = c.single.length, each = c.single.reduce((a, t) => a + kept(c.cost(t)), 0);
+        for (const x of trks) { x.el.classList.toggle('off', !x.t.sale); x.tick.checked = !!x.t.sale; x.pin.placeholder = base ? priceText(base) : '—'; x.st.textContent = x.low ? 'from 1\u00a0€' : !x.t.sale ? 'not for sale' : c.cost(x.t) ? '' : 'no price'; }
+        const line = (a, b, cls = '') => h('div.rel-line' + cls, h('span', a), h('b', b)), many = c.single.length, by = feeBy[0], each = c.single.reduce((a, t) => a + kept(c.cost(t), by), 0);
         setKids(sum, [
           c.sum > 0 && c.n > 1 && line(`${many < c.n ? `${many} of ${c.n} tracks` : `${c.n} tracks`} one by one`, eurNb(c.sum)), p.price > 0 && line('The whole release', eurNb(p.price)),
           c.k === 'less' && line(`A buyer saves (${c.pct}\u00a0%)`, eurNb(c.save), '.ok'), c.k === 'more' && line(c.n > 1 ? 'The release costs more than its tracks' : 'More than the track alone', eurNb(-c.save), '.bad'), c.k === 'same' && c.n > 1 && line('No difference', eurNb(0)),
           c.k === 'blocked' && h('p.msg.sell-warn', h('b', 'This release is not sold whole.'), ` ${why(p, c).split(': ')[1]}. Tick ${c.off.length > 1 ? 'them' : 'it'}, or buyers only get the other tracks one by one.`),
-          (c.whole || many > 0) && h('p.msg', [c.whole && `You keep about ${eurNb(kept(p.price))} of the release.`, many > 0 && c.n > 1 && (many > 1 ? `The ${many} tracks bought one by one are ${many} payments with ${many} fees: you keep about ${eurNb(each)}.` : `Of the one track you keep about ${eurNb(each)}.`), !c.whole && c.n === 1 && `You keep about ${eurNb(each)}.`].filter(Boolean).join(' '))]);
+          (c.whole || many > 0) && h('p.msg', [c.whole && `You keep about ${eurNb(kept(p.price, by))} of the release${feeBy.length > 1 ? ' with SumUp' : ''}.`, many > 0 && c.n > 1 && (many > 1 ? (by === 'sumup' ? `Of the ${many} tracks bought one by one you keep about ${eurNb(each)}.` : `The ${many} tracks bought one by one are ${many} payments with ${many} fees: you keep about ${eurNb(each)}.`) : `Of the one track you keep about ${eurNb(each)}.`), !c.whole && c.n === 1 && `You keep about ${eurNb(each)}.`].filter(Boolean).join(' '))]);
       };
-      const pin = price(p.price, 'Price of the release ' + p.title + ', in euro', c => { p.price = c; draw(); }, async (c, was) => {
+      const pin = price(p.price, 'Price of the release ' + p.title + ', in euro', (c, low) => { p.price = c; draw(low); }, async (c, was) => {
         if (c && !was && !await offerOk(p, p.tracks)) return false;
         if (!await save({ kind: 'playlist', id: p.id, price: c ? priceText(c) : '' })) return false;
         moved(); return true; });
@@ -4458,7 +4521,7 @@ async function viewAdmin(tab, quiet) {
         x.tick = h('input', { type: 'checkbox', 'aria-label': 'For sale: ' + t.title, onchange: async e => { const on = e.target.checked;
           if ((on && !await offerOk(p, [t])) || !await save({ kind: 'track', id: t.id, sale: on })) { e.target.checked = !!t.sale; return; }
           t.sale = on; t.auto = false; draw(); moved(); } });
-        x.pin = price(t.price, 'Price of ' + t.title + ', in euro', c => { t.price = c; draw(); }, async c => { if (!await save({ kind: 'track', id: t.id, price: c ? priceText(c) : '' })) return false; moved(); return true; });
+        x.pin = price(t.price, 'Price of ' + t.title + ', in euro', (c, low) => { t.price = c; x.low = low; draw(); }, async c => { if (!await save({ kind: 'track', id: t.id, price: c ? priceText(c) : '' })) return false; moved(); return true; });
         x.el = h('div.trk', x.tick, h('span.n', String(i + 1)), h('span.ti', t.title, t.artist && t.artist !== p.artist ? h('small', t.artist) : null, !t.lossless && h('small', 'MP3 only')), x.st, x.pin);
         trks.push(x); });
       const body = open && h('div.rel-body',
@@ -4531,25 +4594,27 @@ async function viewAdmin(tab, quiet) {
     /* sales dashboard: figures, a 30-day chart, best sellers, then the orders */
     const salesEl = h('div.sales');
     /* everything that can be done with one order, in one menu: only what applies to it */
-    const askPayPal = async o => { try { const r = await api('admin/order/' + o.id, { action: 'check', capture: true }); toast(r.settle?.ok ? 'The buyer had approved: the payment is finished and the download sent' : r.paypal === 'APPROVED' ? 'Approved at PayPal, but it could not be finished: ' + (r.settle?.why || 'no reason given') : 'Not approved at PayPal, so nothing was paid'); if (r.settle?.ok) again(); } catch (x) { toast(x.message); } };
+    const payerOf = o => PAYER[o.provider] || 'PayPal';
+    const askPayer = async o => { const who = payerOf(o), su = o.provider === 'sumup'; try { const r = await api('admin/order/' + o.id, { action: 'check', capture: true });
+      toast(r.settle?.ok ? `The buyer had ${su ? 'paid' : 'approved'}: the payment is finished and the download sent` : r.paypal === (su ? 'PAID' : 'APPROVED') ? `${su ? 'Paid' : 'Approved'} at ${who}, but it could not be finished: ` + (r.settle?.why || 'no reason given') : `Not ${su ? 'paid' : 'approved'} at ${who}, so nothing was ${su ? 'charged' : 'paid'}`); if (r.settle?.ok) again(); } catch (x) { toast(x.message); } };
     const markOwn = async o => { try { await api('admin/order/' + o.id, { action: 'own', own: !o.own }); o.own = o.own ? 0 : 1; toast(o.own ? 'Marked as your own test' : 'Counted as a real sale again'); drawSales(); } catch (e) { toast(e.message); } };
     const orderActs = o => { const paid = o.status === 'paid', live = o.env === 'live', pass = o.kind === 'pass';
       const items = [['Open the order', 'The page the buyer sees', () => go('/order/' + o.token)],
         paid && [pass ? 'Send the sign-in link again' : o.kind === 'tip' ? 'Send the receipt again' : 'Send the link again', o.email ? 'To ' + o.email : 'There is no address', act(o, 'resend')],
         paid && !['tip', 'pass'].includes(o.kind) && ['Renew the download', '30 more days and fresh counts, then mail the link', act(o, 'renew')],
-        o.status === 'new' && o.paypal_id && ['live', 'sandbox'].includes(o.env) && ['Check with PayPal', 'Finish it if the buyer had approved', () => askPayPal(o)],
+        o.status === 'new' && o.paypal_id && ['live', 'sandbox'].includes(o.env) && [`Check with ${payerOf(o)}`, o.provider === 'sumup' ? 'Finish it if the buyer has paid' : 'Finish it if the buyer had approved', () => askPayer(o)],
         o.status === 'pending' && ['Mark as paid', 'Sends the download', act(o, 'paid', 'Mark as paid and send the download?')],
         live && paid && (o.own ? ['Count it as a real sale', 'It was not a test', () => markOwn(o)] : ['It was my own test', 'Left out of the figures, kept in the list', () => markOwn(o)]),
-        paid && o.kind !== 'tip' && [pass ? 'Take back the 12 months…' : 'Close the download…', 'After a refund in PayPal', act(o, 'void', pass ? `Take back the 12 months of order ${o.no}?` : `Close the download link of order ${o.no}?`)],
+        paid && o.kind !== 'tip' && [pass ? 'Take back the 12 months…' : 'Close the download…', `After a refund in ${payerOf(o)}`, act(o, 'void', pass ? `Take back the 12 months of order ${o.no}?` : `Close the download link of order ${o.no}?`)],
         !(paid && live) && ['Delete…', 'It cannot be undone', act(o, 'delete', `Delete order ${o.no}?`)]].filter(Boolean).map(([label, sub, run], i) => ({ value: String(i), label, sub, run }));
       return h('button.dd.ord-act', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Actions for order ${o.no}`, onclick: e => openList(e.currentTarget, { menu: `Order ${o.no}`, items, pick: x => x.run() }) }, 'Actions'); };
     const drawSales = () => {
       const about = b => b ? 'about ' : '', scope = S.salesScope ||= sh.orders.some(o => o.env === 'live' && !o.own && o.status === 'paid') ? 'live' : 'test', flt = S.salesShow ||= 'paid';
       // your own test purchases (real money, marked "Test purchase") count with the sandbox, never as real sales
       const real = o => o.env === 'live' && !o.own;
-      /* what PayPal kept: the fee it named when it took the payment (orders.fee), else what it usually takes, said as
-         "about". A test order never went to PayPal. */
-      const feeOf = o => o.fee != null ? o.fee : o.env === 'test' ? 0 : o.cents - kept(o.cents), guess = o => o.fee == null && o.env !== 'test';
+      /* what SumUp or PayPal kept: the fee named with the payment (orders.fee), else what it usually takes, said as
+         "about". A test order never went to either. */
+      const feeOf = o => o.fee != null ? o.fee : o.env === 'test' ? 0 : feeOn(o.cents, o.provider), guess = o => o.fee == null && o.env !== 'test';
       const mine = sh.orders.filter(o => scope === 'live' ? real(o) : !real(o)), paid = mine.filter(o => o.status === 'paid');
       const sum = a => a.reduce((n, o) => n + o.cents, 0), tips = paid.filter(o => o.kind === 'tip'), sold = paid.filter(o => !['tip', 'pass'].includes(o.kind));
       const day = t => new Date(t * 1000).toISOString().slice(0, 10), today = Date.now() / 1000, month = new Date().toISOString().slice(0, 7);
@@ -4567,6 +4632,7 @@ async function viewAdmin(tab, quiet) {
       const soldBy = linesOf(sold);
       const shown = mine.filter(o => flt === 'all' || (flt === 'paid' ? o.status === 'paid' || o.status === 'pending' : flt === 'open' ? o.status === 'new' : o.status === 'void'));
       const pickS = (name, opts, v, set) => { const el = pick(opts, v, name); el.onchange = () => { set(el.value); drawSales(); }; return el; };
+      const keepers = [...new Set(paid.filter(o => o.env !== 'test').map(payerOf))], keeper = keepers.length === 1 ? keepers[0] : keepers.length ? '' : 'PayPal', guessed = [...new Set(paid.filter(guess).map(payerOf))];
       const took = sum(paid), fees = paid.reduce((n, o) => n + feeOf(o), 0), anyGuess = paid.some(guess);
       const bal = (label, value, cls = '') => h('div' + cls, h('span.t-cap', label), h('b', value));
       const artistDash = S.site.settings.artist + ' – ', ofPl = o => sh.playlists.find(p => p.id === o.playlist_id);
@@ -4577,12 +4643,12 @@ async function viewAdmin(tab, quiet) {
           h('span.g', h('b', o.lines ? nItems(o.lines.length) : bare(o.title), ' ', [o.status === 'new' ? 'not paid' : o.status === 'void' ? 'closed' : o.status === 'pending' && 'pending', o.env === 'test' ? 'test order' : o.env === 'sandbox' && 'play money', o.own && 'your own test'].filter(Boolean).map(x => h('span.tag', x))),
             o.lines?.map(l => h('small.ord-line', `${bare(l.title)} · ${l.kind === 'release' ? 'release' : 'track'} · ${l.tier === 'lossless' ? 'lossless' : 'MP3'} · ${eurNb(l.cents)}`)),
             h('small', `${what(o)} · ${stamp(o.paid || o.created)}`), h('small', [o.email, o.name, o.country, o.no, o.dl ? `${o.dl} download${o.dl === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '))),
-          money('Paid', got ? eurNb(o.cents) : '–'), money('PayPal', got ? about(guess(o)) + eurNb(feeOf(o)) : '–'), money('You got', got ? about(guess(o)) + eurNb(o.cents - feeOf(o)) : '–', '.k'), orderActs(o)); };
+          money('Paid', got ? eurNb(o.cents) : '–'), money(payerOf(o), got ? about(guess(o)) + eurNb(feeOf(o)) : '–'), money('You got', got ? about(guess(o)) + eurNb(o.cents - feeOf(o)) : '–', '.k'), orderActs(o)); };
       setKids(salesEl,
-        h('div.shop-bar', pickS('Kind of sales', [['live', 'Real sales'], { value: 'test', label: 'Test orders', sub: 'Also PayPal’s play money, and your own tests' }], scope, v => S.salesScope = v),
+        h('div.shop-bar', pickS('Kind of sales', [['live', 'Real sales'], { value: 'test', label: 'Test orders', sub: 'Also play money, and your own tests' }], scope, v => S.salesScope = v),
           pickS('Status', [['paid', 'Paid'], ['open', 'Not finished'], ['void', 'Closed'], ['all', 'All orders']], flt, v => S.salesShow = v)),
-        h('div.sell-bal', bal('Buyers paid', eurNb(took)), h('span.op', { 'aria-hidden': 'true' }, '−'), bal('PayPal kept', about(anyGuess) + eurNb(fees)), h('span.op', { 'aria-hidden': 'true' }, '='), bal('You got', about(anyGuess) + eurNb(took - fees), '.k')),
-        anyGuess ? h('p.msg.sell-guess', `“About” is an estimate: ${String(PP_FEE.pct).replace('.', ',')}\u00a0% and ${eurNb(PP_FEE.fix)} of a payment, what PayPal usually takes. Where PayPal named its fee, the real one stands here.`) : '',
+        h('div.sell-bal', bal('Buyers paid', eurNb(took)), h('span.op', { 'aria-hidden': 'true' }, '−'), bal(keeper ? keeper + ' kept' : 'Fees', about(anyGuess) + eurNb(fees)), h('span.op', { 'aria-hidden': 'true' }, '='), bal('You got', about(anyGuess) + eurNb(took - fees), '.k')),
+        anyGuess ? h('p.msg.sell-guess', `“About” is an estimate: ${guessed.map(x => x === 'SumUp' ? `${pctText(SU_FEE.pct)} of a payment, what SumUp usually takes` : `${pctText(PP_FEE.pct)} and ${eurNb(PP_FEE.fix)} of a payment, what PayPal usually takes`).join('; ')}. Where ${guessed.join(' or ')} named its fee, the real one stands here.`) : '',
         h('div.tiles', tile('Orders', String(paid.length), scope === 'live' ? 'paid with real money' : 'tests, no real sales'),
           tile('This month', eur(sum(thisMonth)), `${thisMonth.length} order${thisMonth.length === 1 ? '' : 's'}`),
           tile('Average order', sold.length ? eur(Math.round(sum(sold) / sold.length)) : '–', sold.length ? `${soldBy.filter(o => o.tier === 'lossless').length} lossless · ${soldBy.filter(o => o.tier !== 'lossless').length} MP3` : 'no sales yet'),
@@ -4593,20 +4659,20 @@ async function viewAdmin(tab, quiet) {
           : h('p.msg', 'No sales in the last 30 days. Once people buy, each day’s takings show here as a bar.'),
         h('div.ranks', rows('Best sellers', group(soldBy, o => o.title), 'Nothing sold yet.'), rows('What people buy', group(linesOf(paid), kindOf), 'Nothing yet.'),
           rows('Countries', group(paid, o => o.country || 'unknown'), 'Nothing yet.')),
-        shown.length ? h('div.ords', h('div.ord.ord-h', h('span'), h('span', 'Order'), h('span.r', 'Paid'), h('span.r', 'PayPal'), h('span.r', 'You got'), h('span')), shown.map(orderRow))
+        shown.length ? h('div.ords', h('div.ord.ord-h', h('span'), h('span', 'Order'), h('span.r', 'Paid'), h('span.r', keeper || 'Fee'), h('span.r', 'You got'), h('span')), shown.map(orderRow))
           : h('p.msg', flt === 'paid' ? 'No paid orders here yet.' : 'Nothing in this view.'));
     };
     drawSales();
     /* a buyer who approved at PayPal and never came back: nothing was taken and nobody knew. When Sales opens, the site
-       asks PayPal about checkouts left open for ten minutes or more and finishes the approved ones (at most five a visit). */
+       asks SumUp or PayPal about checkouts left open for ten minutes or more and finishes the approved ones (at most five a visit). */
     if (tab === 'sales' && !S.salesAsked) { S.salesAsked = true;
       const open = sh.orders.filter(o => o.status === 'new' && o.paypal_id && ['live', 'sandbox'].includes(o.env) && Date.now() / 1000 - o.created > 600).slice(0, 5);
       (async () => { let done = 0; for (const o of open) { try { if ((await api('admin/order/' + o.id, { action: 'check', capture: true })).settle?.ok) done++; } catch {} }
-        if (done) { toast(`${done} payment${done === 1 ? '' : 's'} approved at PayPal ${done === 1 ? 'was' : 'were'} never finished. Finished now, download sent.`); again(); } })(); }
-    const payNow = st.shop_env === 'live' ? 'real money' : 'PayPal’s play money';
+        if (done) { toast(`${done} payment${done === 1 ? ' was' : 's were'} never finished, because the buyer did not come back. Finished now, download sent.`); again(); } })(); }
+    const payNow = moneyName(st.shop_env === 'live' ? 'live' : 'sandbox');
     /* Sell your music: one page, a path of four steps that the site ticks off itself. The step that is next is open; the
-       others are one line each under it. Payments was a page of its own and is the PayPal step. */
-    const stops = [['Prices', 'moon1'], ['Try it', 'moon2'], ['PayPal', 'moon3'], ['Open', 'moon4']].map(([t, moon], i) => { const art = h('span'), small = h('small'), el = h('button.sell-stop', { type: 'button', 'data-step': String(i), onclick: () => stepTo(i) }, art, h('b', t), small); return { t, moon, art, small, el }; });
+       others are one line each under it. Payments was a page of its own and is the third step. */
+    const stops = [['Prices', 'moon1'], ['Try it', 'moon2'], ['Payments', 'moon3'], ['Open', 'moon4']].map(([t, moon], i) => { const art = h('span'), small = h('small'), el = h('button.sell-stop', { type: 'button', 'data-step': String(i), onclick: () => stepTo(i) }, art, h('b', t), small); return { t, moon, art, small, el }; });
     const path = h('div.sell-path', { role: 'group', 'aria-label': 'The steps to an open shop' }, stops.map(x => x.el)), onBtn = h('button.btn', { type: 'button', 'data-sell': 'next', onclick: () => stepTo(+onBtn.dataset.to) }), onward = h('div.sell-foot.sell-next', onBtn);
     const moneyIn = st.shop_env === 'live' ? 'live' : 'sandbox', paid = rd[moneyIn], real = st.shop_env === 'live', tried = sh.orders.some(o => o.env === 'test');
     const firstSale = () => rels.find(p => twoWays(p, base).k !== 'none');
@@ -4624,39 +4690,54 @@ async function viewAdmin(tab, quiet) {
       onward.hidden = at > 2; if (at < 3) { onBtn.textContent = `Next: ${stops[at + 1].t}`; onBtn.dataset.to = String(at + 1); onBtn.classList.toggle('solid', done[at]); } };
     const refresh = () => { const had = document.activeElement; sellHost.replaceChildren(...sellPage()); if (sellHost.contains(had)) had.focus({ preventScroll: true }); };
     const stepLink = (i, text) => h('button.lnk', { type: 'button', onclick: () => stepTo(i) }, text);
-    /* PayPal in three parts, one open at a time: get the keys, save them, check them. The site asks PayPal each time this page loads */
+    /* prices from before the 1 € rule: never changed by themselves. One button raises them all */
+    const lowPart = () => { const list = [tooLow(base) && ['One track', base], tooLow(+st.fan_price) && ['The superfan pass', +st.fan_price], ...sh.playlists.flatMap(p => [tooLow(p.price) && [p.title, p.price], ...p.tracks.map(t => tooLow(t.price) && [t.title, t.price])])].filter(Boolean);
+      const seen = new Set(), low = list.filter(([t, c]) => !seen.has(t + c) && seen.add(t + c)); if (!low.length) return null;
+      return section(`${low.length === 1 ? 'One price is' : `${low.length} prices are`} below 1\u00a0€`, { about: waysNow.includes('paypal') ? `SumUp takes payments from 1\u00a0€, so these can only be paid with PayPal. You decide: leave them, or raise them.` : waysNow.length ? 'SumUp takes payments from 1\u00a0€, so these are not offered at the moment.' : 'Payments start at 1\u00a0€ with SumUp. With PayPal alone these can still be sold.' },
+        h('ul.sell-dots', { 'data-lows': String(low.length) }, low.slice(0, 8).map(([t, c]) => h('li', `${t}: ${eurNb(c)}`)), low.length > 8 && h('li', `and ${low.length - 8} more`)),
+        h('div.sell-foot', h('button.btn', { type: 'button', 'data-sell': 'raise', onclick: async e => { e.currentTarget.disabled = true; try { await api('admin/shop/raise', {}); toast(low.length === 1 ? 'It costs 1 € now' : 'They cost 1 € now'); again(); } catch (x) { toast(x.message); } } }, low.length === 1 ? 'Set it to 1\u00a0€' : 'Set them to 1\u00a0€'))); };
+    /* Payments: which of the two, then that one in three parts, one open at a time: get the keys, save them, check them.
+       The site asks SumUp and PayPal each time this page loads. Both can be connected side by side */
     const payPart = () => {
-      const k = (rd.keys || {}).live || 'missing', setting = !rd.live || S.ppChange, hint = /\((.+)\)/.exec(k)?.[1], no = k.startsWith('rejected');
-      const at = !setting ? 3 : S.ppAt ?? (no || k === 'unreachable' || S.ppAsked ? 2 : 0), to = i => { S.ppAt = i; refresh(); sellHost.querySelector('.sell-grp.now .sell-gh')?.focus({ preventScroll: true }); };
-      const check = h('button.btn.solid', { type: 'button', 'data-sell': 'check', onclick: async () => { check.disabled = true; check.textContent = 'Asking PayPal…'; S.ppAsked = true; S.ppChange = false; S.ppAt = null; S.sellAt = 2;
-        try { await viewAdmin(tab, true); } catch (e) { toast(e.message); check.disabled = false; check.textContent = 'Check the keys'; } } }, no || S.ppAsked ? 'Check again' : 'Check the keys');
-      const warn = (b, ...t) => h('p.msg.sell-warn', { 'data-pp': k.split(' ')[0] }, h('b', b), ' ', t);
-      const answer = rd.live ? h('p.msg', 'PayPal accepts the keys your site has now.')
-        : no ? warn('PayPal does not accept these keys.', hint ? `${hint[0].toUpperCase()}${hint.slice(1)}.` : 'Most often one of them was copied from Sandbox instead of Live, or a character is missing.', ' Copy both again and save them over the old ones.')
-        : k === 'unreachable' ? warn('PayPal could not be reached just now.', 'That says nothing about your keys. Try again in a moment.')
-        : S.ppAsked ? warn('Your site does not have both keys yet.', 'Check the two names in Cloudflare letter by letter, and that Cloudflare has deployed the change. That can take a moment.')
-        : h('p.msg', 'The site asks PayPal whether it knows the two keys. Nothing is paid.');
-      const parts = [['Get two keys at PayPal', 'PayPal', () => [h('ol.steps', ppSteps('live')), h('button.btn.solid', { type: 'button', onclick: () => to(1) }, 'I have both keys')]],
-        ['Save them in Cloudflare', 'Cloudflare', () => [h('ol.steps', cfSteps('live', LIVE_KEYS)), h('button.btn.solid', { type: 'button', onclick: () => to(2) }, 'Both are saved')]],
+      const by = S.payPick ||= keysOf('sumup', 'live').startsWith('missing') && !keysOf('paypal', 'live').startsWith('missing') ? 'paypal' : 'sumup', who = PAYER[by], su = by === 'sumup', is = joined(by, 'live');
+      const k = keysOf(by, 'live'), hint = hintOf(k), no = k.startsWith('rejected'), part = S.payAt ||= {}, asked = (S.payAsked ||= {})[by], setting = !is || S.payChange === by;
+      const at = !setting ? 3 : part[by] ?? (no || k === 'unreachable' || asked ? 2 : 0), to = i => { part[by] = i; refresh(); sellHost.querySelector('.sell-grp.now .sell-gh')?.focus({ preventScroll: true }); };
+      const choose = (b, moon, t, d) => h(`button.sell-card${b === by ? '.on' : ''}`, { type: 'button', 'aria-pressed': String(b === by), 'data-pay-pick': b, onclick: () => { S.payPick = b; refresh(); sellHost.querySelector(`[data-pay-pick=${b}]`)?.focus({ preventScroll: true }); } },
+        h('span.sell-art', admIc(moon)), h('b', t), h('span.sell-ld', d), h('span.sell-facts', sellFact('You keep of 1\u00a0€', 'about ' + eurNb(kept(100, b))), sellFact('Connected', joined(b, 'live') ? 'Yes' : joined(b, 'sandbox') ? 'Play money' : 'No')));
+      const check = h('button.btn.solid', { type: 'button', 'data-sell': 'check', onclick: async () => { check.disabled = true; check.textContent = `Asking ${who}…`; S.payAsked[by] = true; S.payChange = null; delete part[by]; S.sellAt = 2;
+        try { await viewAdmin(tab, true); } catch (e) { toast(e.message); check.disabled = false; check.textContent = 'Check the keys'; } } }, no || asked ? 'Check again' : 'Check the keys');
+      const warn = (b, ...t) => h('p.msg.sell-warn', { 'data-pp': k.split(' ')[0] }, h('b', b), ' ', t), codes = rd.codes?.live || [];
+      const answer = is ? h('p.msg', `${who} accepts the keys your site has now.`)
+        : no ? warn(`${who} does not accept these keys.`, hint ? `${hint[0].toUpperCase()}${hint.slice(1)}.` : 'Most often one of them was copied from Sandbox instead of Live, or a character is missing.', ' Copy both again and save them over the old ones.')
+        : k === 'unreachable' ? warn(`${who} could not be reached just now.`, 'That says nothing about your keys. Try again in a moment.')
+        : su && codes.length ? warn('SumUp knows your key. The merchant code is still missing.', codes.length === 1 ? `Yours is ${codes[0].code}. Save it in Cloudflare as SUMUP_MERCHANT_CODE.` : `Save the right one in Cloudflare as SUMUP_MERCHANT_CODE: ${codes.map(c => c.code + (c.name ? ` (${c.name})` : '')).join(', ')}.`)
+        : asked ? warn('Your site does not have both keys yet.', 'Check the two names in Cloudflare letter by letter, and that Cloudflare has deployed the change. That can take a moment.')
+        : h('p.msg', `The site asks ${who} whether it knows ${su ? 'the key and the code' : 'the two keys'}. Nothing is paid.`);
+      const parts = [[su ? 'Get your key at SumUp' : 'Get two keys at PayPal', who, () => [h('ol.steps', getSteps(by, 'live')), h('button.btn.solid', { type: 'button', onclick: () => to(1) }, su ? 'I have the key' : 'I have both keys')]],
+        ['Save them in Cloudflare', 'Cloudflare', () => [h('ol.steps', saveSteps(by, 'live')), h('button.btn.solid', { type: 'button', onclick: () => to(2) }, 'Both are saved')]],
         ['Check them here', 'Your shop', () => [answer, h('div.sell-foot', check, no && h('button.btn', { type: 'button', onclick: () => to(0) }, 'Show me the steps again'))]]];
+      if (su) parts[1][0] = 'Save it in Cloudflare, with your merchant code';
       const key = '<svg viewBox="0 0 28 12"><circle cx="6" cy="6" r="4.2"/><path d="M10.2 6H25M21 6v3.6M17 6v2.6"/></svg>';
       const strip = h('div.sell-strip', { 'aria-hidden': 'true' }, parts.map(([, who], i) => [i > 0 && h('span.sell-keys' + (i <= at ? '.on' : ''), { innerHTML: key + key }), h('div.sell-node' + (i < at ? '.done' : i === at ? '.now' : ''), i < at ? I('check') : h('i', String(i + 1)), h('b', who))]));
       const wholes = rels.map(p => twoWays(p, base).whole && p).filter(Boolean).sort((x, y) => x.price - y.price), table = [base > 0 && ['One track', base], ...[...new Set([wholes[0], wholes.at(-1)])].filter(Boolean).map(p => [p.title, p.price])].filter(Boolean);
-      return [section(rd.live ? 'PayPal is connected' : 'Connect PayPal', { about: `Buyers pay into your own PayPal account. Mycel takes nothing and never holds the money.${rd.live ? '' : ' To connect it, you copy two keys from PayPal into Cloudflare, once. It has to be a business account.'}` }, strip,
-          rd.live && !real && h('div.sell-foot', h('button.btn' + (paid ? '' : '.solid'), { type: 'button', 'data-sell': 'live', onclick: () => { env.value = 'live'; env.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Use real money'), h('span.msg', 'PayPal accepts your keys, but the shop still uses PayPal’s play money.')),
+      return [section(is ? `${who} is connected` : `Connect ${who}`, { about: `Buyers pay into your own ${who} account. Mycel takes nothing and never holds the money.${is ? '' : su ? ' To connect it, you copy a key from SumUp into Cloudflare, once.' : ' To connect it, you copy two keys from PayPal into Cloudflare, once. It has to be a business account.'}` },
+          h('div.sell-cards.duo', choose('sumup', 'moon4', 'SumUp, our suggestion', 'Card, Apple Pay and Google Pay. No fixed part in its fee, so small prices leave you the most.'), choose('paypal', 'moon2', 'PayPal', 'For buyers who pay with their PayPal account. You can connect both.')), strip,
+          is && !real && h('div.sell-foot', h('button.btn' + (paid ? '' : '.solid'), { type: 'button', 'data-sell': 'live', onclick: () => { env.value = 'live'; env.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Use real money'), h('span.msg', `${who} accepts your keys, but the shop still uses play money.`)),
           setting ? h('div.sell-grps', parts.map(([t, , kids], i) => h('div.sell-grp' + (i === at ? '.now' : i < at ? '.done' : ''), h('h3', h('button.sell-gh', { type: 'button', 'aria-expanded': String(i === at), onclick: () => to(i) }, h('span.sell-no', i < at ? I('check') : String(i + 1)), h('span', t))), i === at && h('div.sell-gb', kids()))))
-            : h('div.sell-foot', h('button.btn.sm', { type: 'button', onclick: () => { S.ppChange = true; to(0); } }, 'Change the keys'))),
-        table.length > 0 && section('What PayPal keeps', { about: `About ${String(PP_FEE.pct).replace('.', ',')}\u00a0% and ${eurNb(PP_FEE.fix)} of every payment. An estimate until you have sold something; Sales then shows the real fee.` }, feeTable('You sell', table)),
-        h('details.sell-more', { open: !real && rd.sandbox ? '' : null }, h('summary', 'Practise with PayPal’s play money first'),
-          h('p.msg.measure-m', 'PayPal has a sandbox: pretend buyers with pretend money. It needs a second pair of keys and the same steps again. The test order already shows you the buyer’s side, and “Only you” tries a real payment safely, so most people can skip this.'),
-          checkList(keyRow('sandbox', SB_KEYS)),
+            : h('div.sell-foot', h('button.btn.sm', { type: 'button', onclick: () => { S.payChange = by; to(0); } }, 'Change the keys')),
+          su && h('p.msg.measure-m.sell-note', 'Good to know: when a buyer disputes a card payment at their bank (a chargeback), SumUp charges you 10\u00a0€. Refunds are made in SumUp, not here.')),
+        lowPart(),
+        table.length > 0 && section(`What ${who} keeps`, { about: `${su ? `About ${pctText(SU_FEE.pct)} of every payment, nothing fixed` : `About ${pctText(PP_FEE.pct)} and ${eurNb(PP_FEE.fix)} of every payment`}. An estimate until you have sold something; Sales then shows the real fee.` }, feeTable('You sell', table, [by])),
+        h('details.sell-more', { open: !real && joined(by, 'sandbox') ? '' : null }, h('summary', `Practise with ${who}’s play money first`),
+          h('p.msg.measure-m', `${who} has a sandbox: pretend buyers with pretend money. It needs a second pair of keys and the same steps again. The test order already shows you the buyer’s side, and “Only you” tries a real payment safely, so most people can skip this.`),
+          checkList(keyRow(by, 'sandbox')),
           h('label.f', h('span', 'Money in use'), env),
-          !rd.sandbox && (rd.keys?.sandbox || 'missing') !== 'unreachable' && subSection('Connect play money', howSteps(...ppSteps('sandbox'), ...cfSteps('sandbox', SB_KEYS))))]; };
+          !joined(by, 'sandbox') && keysOf(by, 'sandbox') !== 'unreachable' && subSection('Connect play money', howSteps(...getSteps(by, 'sandbox'), ...saveSteps(by, 'sandbox'))))]; };
     /* the receipt a buyer gets, beside the one line of it the artist writes (receiptText() in the worker) */
     const receiptPart = () => { const p = firstSale(), c = p && twoWays(p, base), own = S.site.settings, paper = h('div.sell-paper', { 'aria-label': 'What a receipt looks like' });
       const line = (a, b, cls = '') => h('div.rel-line' + cls, h('span', a), h('b', b)), cents1 = p ? (c.whole ? p.price : c.cost(c.single[0])) : 150, what = p ? (c.whole ? p.title : c.single[0].title) : 'Your track';
       const drawR = () => setKids(paper, h('span.t-cap', 'Receipt'), line(`Order ${new Date().getFullYear()}-0042`, new Date().toISOString().slice(0, 10).split('-').reverse().join('.')), h('hr'), line([`${own.artist} – ${what}`, h('small', `${c?.whole === false || !p ? 'Track' : 'Release'}, MP3 320`)], eurNb(cents1)), line('Total', eurNb(cents1), '.tot'),
-        h('p.sell-tax' + (tax.value.trim() ? '' : '.empty'), tax.value.trim() || 'Your tax line will stand here'), h('hr'), h('small', 'Paid with PayPal'), h('small', `Seller: ${[own.legal_name, own.legal_address].filter(Boolean).join(', ').replace(/\s*\n\s*/g, ', ') || 'from your legal page, still empty'}`));
+        h('p.sell-tax' + (tax.value.trim() ? '' : '.empty'), tax.value.trim() || 'Your tax line will stand here'), h('hr'), h('small', `Paid with ${PAYER[feeBy[0]]}`), h('small', `Seller: ${[own.legal_name, own.legal_address].filter(Boolean).join(', ').replace(/\s*\n\s*/g, ', ') || 'from your legal page, still empty'}`));
       tax.oninput = drawR; drawR();
       return section('Receipt', { about: `${rd.mail ? 'Every buyer gets one by email.' : 'Once email is set up, every buyer gets one by email.'} The tax line also shows before they pay.` }, h('div.sell-pair', h('div', h('label.f', h('span', 'Tax line'), tax),
         h('button.btn.sm', { type: 'button', onclick: () => { tax.value = 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.'; drawR(); tax.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Use the small business line (§ 19 UStG)'),
@@ -4665,7 +4746,7 @@ async function viewAdmin(tab, quiet) {
       const steps = [
         () => [section('What one track costs', {}, h('div.sell-top', h('div.sell-fld', defCap, h('label.sell-eur', def, h('span', { 'aria-hidden': 'true' }, '€'))), h('div.sell-fld', h('span.t-cap', 'Lossless'), h('div.sell-ll', llSeg, llBox))), topSay),
           section('Your releases', { about: 'Open a release to see its tracks. Untick a track to take it out of sale; leave its price empty to use the price above.' }, h('div.shop-bar', find, show), listEl)],
-        () => section('See what a buyer gets', { about: 'A test order costs nothing and does not need PayPal.' }, h('div.sell-pair',
+        () => section('See what a buyer gets', { about: 'A test order costs nothing and needs neither SumUp nor PayPal.' }, h('div.sell-pair',
           h('div', h('ul.sell-dots', h('li', 'You land on the download page, as a buyer does after paying.'),
               h('li', ...(rd.mail ? ['The receipt comes to your own email address. Its tax line is under ', stepLink(3, 'Open'), '.'] : ['No receipt is sent: email is not set up yet.'])), h('li', 'It is marked as a test and stays out of your sales figures.')),
             !rd.mail && h('p.msg.sell-warn', h('b', 'Without email, the link exists only once.'), ' A real buyer sees it on the page they land on after paying, and nowhere else. ', h('a', { href: '/admin/email' }, 'Set up email'), '.'),
@@ -4682,17 +4763,17 @@ async function viewAdmin(tab, quiet) {
             h('span.sell-art', admIc(moon)), h('b', t), h('span.sell-ld', d), h('span.sell-facts', sellFact('Sees buy buttons', who)));
           return [section('Who can buy?', {},
             h('div.sell-cards', card('off', 'moon0', 'Nobody', 'The shop is closed. No prices, no buy buttons.', 'Nobody'),
-              card('admin', 'moonme', 'Only you', real ? 'Buy something yourself with real money, to see it work.' : 'Buy something yourself with PayPal’s play money.', 'You, signed in'),
-              card('on', 'moon4', 'Everyone', real ? 'The shop is open.' : 'The shop is open, with PayPal’s play money.', 'Everyone')),
-            st.shop !== 'off' && !paid && h('p.msg.err', { 'data-shop': 'nokeys' }, `Nobody can pay yet: PayPal is not connected for ${payNow}.`),
+              card('admin', 'moonme', 'Only you', real ? 'Buy something yourself with real money, to see it work.' : 'Buy something yourself with play money.', 'You, signed in'),
+              card('on', 'moon4', 'Everyone', real ? 'The shop is open.' : 'The shop is open, with play money.', 'Everyone')),
+            st.shop !== 'off' && !paid && h('p.msg.err', { 'data-shop': 'nokeys' }, `Nobody can pay yet: neither SumUp nor PayPal is connected for ${payNow}.`),
             h('h3.sell-h', !can ? 'Before you can open' : st.shop === 'on' ? 'All set' : 'Ready to open'),
-            h('ul.checks.measure-m', checkRow(paid, 'PayPal is connected', 'PayPal is not connected', stepLink(2, 'Connect PayPal')),
+            h('ul.checks.measure-m', checkRow(paid, `${['sumup', 'paypal'].filter(x => joined(x, moneyIn)).map(x => PAYER[x]).join(' and ')} connected`, 'Nobody can take payments yet', stepLink(2, 'Connect SumUp or PayPal')),
               checkRow(rd.legal, 'The legal page is filled in', 'The legal page is empty', ['Fill it in under ', h('a', { href: '/admin/legal' }, 'Your page → Legal page'), '.']),
               checkRow(rd.mail, 'Buyers get their receipt and link by email', 'No receipt emails yet: buyers get their download link only on the page they land on', ['You can open without it. ', ...mailHow()])),
-            st.shop === 'admin' && real && h('p.msg', 'Mark your own purchase under Sales as your own test: it then stays out of your figures. You can refund it to yourself in PayPal.'),
+            st.shop === 'admin' && real && h('p.msg', 'Mark your own purchase under Sales as your own test: it then stays out of your figures. You can refund it to yourself in SumUp or PayPal.'),
             h('label.check.sell-home', homeBuy, h('span', 'Show prices under the releases on my home page'))),
             section('The cart', {}, h('div.cart-adm', h('span.ci-art', admIc('cart')), h('div', h('label.check', cartIn, h('span', 'Visitors can collect several things and pay once')),
-              h('p.msg', `The Buy window offers “Add to cart”, and a cart button shows at the top while something is in it. PayPal’s fixed ${eurNb(PP_FEE.fix)} is then taken once, so more is left for you.`),
+              h('p.msg', `The Buy window offers “Add to cart”, and a cart button shows at the top while something is in it. PayPal’s fixed ${eurNb(PP_FEE.fix)} is then taken once, so more of a PayPal payment is left for you.`),
               h('p.msg', 'Off: every purchase is paid on its own. What visitors already collected stays in their browser.')))), receiptPart()]; },
       ];
       marks();

@@ -26,7 +26,7 @@ try {
     INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,sale,price,created,updated) VALUES ${[tr('s1', 'Harbour Lights', 'NULL'), tr('s2', 'Paper Gulls', 'NULL'), tr('s3', 'The Long Shore', 'NULL'), tr('s4', 'Salt in the Lungs', 'NULL'), tr('l1', 'Low Tide', 120), tr('l2', 'Driftwood', 120), tr('l3', 'Moon Pull', 120), tr('g1', 'Cold Frame', 100), tr('g2', 'Tape Only', 100, 0), tr('p1', 'Hidden', 100)].join()};
     INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('sh','s1',1),('sh','s2',2),('sh','s3',3),('sh','s4',4),('lt','l1',1),('lt','l2',2),('lt','l3',3),('gh','g1',1),('gh','g2',2),('best','s1',1),('best','l1',2),('priv','p1',1);`);
   writeFileSync(join(dir, 'a.bin'), 'nine byte'); for (const id of ['s1', 'l2']) for (const x of ['mp3', 'flac']) wr('r2', 'object', 'put', `my-music-site/audio/${id}.${x}`, '--file', join(dir, 'a.bin'));
-  await set({ shop: 'on', shop_track_price: '99' });
+  await set({ shop: 'on' }); sql("INSERT OR REPLACE INTO settings(k,v) VALUES('shop_track_price','99')");   // a price from before the lowest price of 1 €: it stays and is sold through PayPal
 
   /* ---- the site's answers */
   const ask = (...items) => post('shop/cart/price', { items });

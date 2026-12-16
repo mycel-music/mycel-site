@@ -262,7 +262,8 @@ try {
       console.log(`\n${engine}: set-up lists and empty states`);
       const { ctx, page } = await open('laptop', 'light', '/admin/payments');
       /* Payments was a page of its own: its address opens the PayPal step of Sell your music */
-      check(await page.locator('.sell-stop.sel').getAttribute('data-step') === '2' && /Connect PayPal/.test(await page.locator('.sec-top h2').first().innerText()), 'the old Payments address opens the PayPal step of Sell your music');
+      check(await page.locator('.sell-stop.sel').getAttribute('data-step') === '2' && /Connect SumUp/.test(await page.locator('.sec-top h2').first().innerText()), 'the old Payments address opens the Payments step of Sell your music, with SumUp first');
+      await page.locator('[data-pay-pick=paypal]').click(); await page.waitForTimeout(300);
       /* three parts, one open at a time: every step of the first two is read by opening each */
       { const part = async k => { await page.locator('.sell-gh').nth(k).evaluate(b => b.click()); await page.waitForTimeout(200); return page.locator('.sell-grp').nth(k).evaluate(x => ({ h: x.querySelector('.sell-gh').innerText, t: x.textContent, code: [...x.querySelectorAll('code')].map(c => c.textContent),
           li: [...x.querySelectorAll('ol.steps > li')].map(l => { const b = l.querySelector(':scope > b'), sp = l.querySelector(':scope > span'); return !!(b?.innerText && sp && sp.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1); }) })); };
@@ -278,7 +279,7 @@ try {
       /* Open: what opening for everyone needs, with the way to each */
       await page.locator('.sell-stop[data-step="3"]').click(); await page.waitForTimeout(600);
       { const need = await page.locator('.checks li').evaluateAll(ls => ls.map(l => ({ svg: !!l.querySelector(':scope > .i svg'), t: l.innerText })));
-        check(need.length === 3 && need.every(r => r.svg) && /PayPal is not connected/.test(need[0].t) && /legal page is empty/.test(need[1].t) && /No receipt emails yet/.test(need[2].t), 'Open: three rows say what opening for everyone needs', need.map(r => r.t.slice(0, 30)).join(' | '));
+        check(need.length === 3 && need.every(r => r.svg) && /Nobody can take payments yet/.test(need[0].t) && /legal page is empty/.test(need[1].t) && /No receipt emails yet/.test(need[2].t), 'Open: three rows say what opening for everyone needs', need.map(r => r.t.slice(0, 30)).join(' | '));
         check(await page.locator('.checks a[href="/admin/email"]').count() === 1 && await page.locator('.checks a[href="/admin/legal"]').count() === 1 && !/RESEND_API_KEY/.test(await page.locator('.checks').innerText()), 'Open: the receipt row points to Email & alerts and the legal row to the legal page');
         await page.locator('.sell-card[data-shop-set="admin"]').click(); await page.waitForSelector('#modal h2');
         check(/couldn’t buy anything yet/.test(await page.locator('#modal').innerText()), 'Open: “Only me” without PayPal is refused, with the reason');

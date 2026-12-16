@@ -72,7 +72,7 @@ const mix = o => rel({ kind: 'mix', ...o });
 
 /* the receipt: a cart lists its things and what the buyer added, one thing reads as it always did */
 { const one = re => { const m = re.exec(src); if (!m) throw new Error('not found: ' + re); return m[0]; };
-  const text = new Function('orderNo', 'euro', 'DL_MAX', one(/function receiptText[\s\S]*?\n}\n/) + one(/function cartOf.*\n/) + 'return receiptText;')(() => '2026-0001', v => (v / 100).toFixed(2), 10);
+  const text = new Function('orderNo', 'euro', 'DL_MAX', one(/function receiptText[\s\S]*?\n}\n/) + one(/function cartOf.*\n/) + one(/const payName.*\n/) + one(/const paidWith.*\n/) + 'return receiptText;')(() => '2026-0001', v => (v / 100).toFixed(2), 10);
   const s = { shop_tax_note: 'Tax line', legal_name: 'Test Artist', legal_address: 'Street 1', legal_email: 'a@example.com' }, o = { kind: 'cart', title: '2 items', cents: 800, paid: 1, created: 1, expires: 1, token: 'tok', capture_id: 'CAP1' };
   const lines = [{ kind: 'release', title: 'Test Artist – Album', tier: 'mp3', cents: 500 }, { kind: 'track', title: 'Test Artist – Song', tier: 'lossless', cents: 200 }];
   const cart = text({ ...o, lines: JSON.stringify(lines) }, s, 'https://x.test'), exact = text({ ...o, cents: 700, lines: JSON.stringify(lines) }, s, 'https://x.test'), single = text({ ...o, kind: 'track', title: 'Test Artist – Song', tier: 'mp3', cents: 150 }, s, 'https://x.test');
