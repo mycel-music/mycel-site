@@ -46,7 +46,7 @@ const MODULES = {
 };
 const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', credit_name: '', credit_url: '', bio: '', contact: '', socials: '[]', donation_url: '', donation_note: '',
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
-  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '',   // the tip card's own words and amounts (in cents, '300,500,1000'); empty: the standard ones (TIP in app.js)
+  shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', shop_cart: 'on', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '',   // the tip card's own words and amounts (in cents, '300,500,1000'); empty: the standard ones (TIP in app.js)
   fan_price: '', fan_text: '',
   look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
@@ -367,6 +367,13 @@ const MIGRATIONS = [
      any other site stays. */
   async env => {
     await env.DB.prepare("DELETE FROM settings WHERE k='adm_menu' AND v='open' AND EXISTS (SELECT 1 FROM settings WHERE k='first_steps' AND v='off')").run();
+  },
+  /* 15: one payment for several things (the cart): lines is a JSON list, one entry per thing bought. The row stays one
+     order with one number and one total (kind 'cart'). It also fills items and tier, so a site that goes back a version
+     still delivers every track. Orders of one thing have no lines. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
+    if (!have.includes('lines')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN lines TEXT').run();
   },
 ];
 let ready = null;
@@ -900,7 +907,9 @@ async function supporterOf(c, p) {
   const email = (o && o.email || w && !w.owner && w.email || '').toLowerCase();
   if (!email) return { email: '' };
   const bought = await c.first(`SELECT token, kind, tier FROM orders WHERE status='paid' AND LOWER(email)=? AND kind != 'pass' AND kind != 'tip'
-    AND (playlist_id=? OR track_id IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)) ORDER BY kind='release' DESC, paid DESC LIMIT 1`, email, p.id, p.id);
+    AND (playlist_id=? OR track_id IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)
+      OR json_valid(lines) AND EXISTS (SELECT 1 FROM json_each(lines) l WHERE json_extract(l.value, '$.playlist_id')=? OR json_extract(l.value, '$.track_id') IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)))
+    ORDER BY kind='release' DESC, paid DESC LIMIT 1`, email, p.id, p.id, p.id, p.id);
   const u = await c.first('SELECT fan_until, nick, name FROM users WHERE LOWER(email)=?', email);
   const fan = !!(u && u.fan_until > now());
   return { email, bought, fan, can: !!bought || fan, name: u && (u.nick || String(u.name || '').split(/\s+/)[0]) || (o && String(o.name || '').split(/\s+/)[0]) || '' };
@@ -1636,7 +1645,9 @@ function offerOf(p, tracks, s) {
 const plTracks = (c, pid) => c.all('SELECT t.* FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', pid);
 
 const ppKeys = (env, mode) => (mode === 'live' ? [env.PAYPAL_CLIENT_ID, env.PAYPAL_SECRET] : [env.PAYPAL_SANDBOX_CLIENT_ID, env.PAYPAL_SANDBOX_SECRET]).map(v => String(v || '').trim());
-const ppBase = mode => mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+/* PAYPAL_STANDIN: the checks (tools/upload_test) answer for PayPal's sandbox on this computer. Only an address of this
+   computer counts, and never for real money: on a site in the cloud it leads nowhere */
+const ppBase = (mode, env) => mode === 'live' ? 'https://api-m.paypal.com' : /^http:\/\/127\.0\.0\.1:\d+$/.test(env?.PAYPAL_STANDIN || '') ? env.PAYPAL_STANDIN : 'https://api-m.sandbox.paypal.com';
 /* does PayPal accept a key pair? never returns the keys, only PayPal's verdict */
 async function ppToken(base, id, secret) {
   const r = await fetch(base + '/v1/oauth2/token', { method: 'POST', body: 'grant_type=client_credentials',
@@ -1648,12 +1659,12 @@ async function ppToken(base, id, secret) {
 async function ppCheck(env, mode) {
   const [id, secret] = ppKeys(env, mode);
   if (!id || !secret) return { ok: false, error: 'missing' };
-  const res = { ...await ppToken(ppBase(mode), id, secret), id_len: id.length, secret_len: secret.length };
+  const res = { ...await ppToken(ppBase(mode, env), id, secret), id_len: id.length, secret_len: secret.length };
   if (!res.ok) {   // say what would have worked, so the mix-up is obvious
     const other = mode === 'live' ? 'sandbox' : 'live';
-    if ((await ppToken(ppBase(mode), secret, id)).ok) res.hint = 'ID and secret are swapped';
-    else if ((await ppToken(ppBase(other), id, secret)).ok) res.hint = `these are ${other} keys`;
-    else if ((await ppToken(ppBase(other), secret, id)).ok) res.hint = `these are ${other} keys, and swapped`;
+    if ((await ppToken(ppBase(mode, env), secret, id)).ok) res.hint = 'ID and secret are swapped';
+    else if ((await ppToken(ppBase(other, env), id, secret)).ok) res.hint = `these are ${other} keys`;
+    else if ((await ppToken(ppBase(other, env), secret, id)).ok) res.hint = `these are ${other} keys, and swapped`;
   }
   return res;
 }
@@ -1661,7 +1672,7 @@ async function admShopCheck(c) { return json({ sandbox: await ppCheck(c.env, 'sa
 async function paypal(c, mode, path, body, reqId) {
   const [id, secret] = ppKeys(c.env, mode);
   if (!id || !secret) throw new Err(503, 'Payments are not set up yet.');
-  const base = ppBase(mode);
+  const base = ppBase(mode, c.env);
   const tr = await fetch(base + '/v1/oauth2/token', { method: 'POST', body: 'grant_type=client_credentials',
     headers: { authorization: 'Basic ' + btoa(id + ':' + secret), 'content-type': 'application/x-www-form-urlencoded' } });
   const tok = (await tr.json().catch(() => ({}))).access_token;
@@ -1673,22 +1684,45 @@ async function paypal(c, mode, path, body, reqId) {
   return { ok: r.ok, d };
 }
 
+/* The way to the payment provider, the same for every kind of order: payMode() says which money is in use (and refuses
+   without keys), payStart() makes the payment and gives the address to send the buyer to, payTake() takes the money when
+   they are back, payLook() only asks where a payment stands. Nothing else in the shop speaks to the provider. */
+async function payMode(c) {
+  const mode = (await c.settings()).shop_env === 'live' ? 'live' : 'sandbox';
+  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
+  return mode;
+}
+async function payStart(c, o, words, back) {   // back: the page for a buyer who cancels
+  const { ok, d } = await paypal(c, o.env, '/v2/checkout/orders', { intent: 'CAPTURE',
+    purchase_units: [{ custom_id: String(o.id), description: words.slice(0, 127), amount: { currency_code: 'EUR', value: (o.cents / 100).toFixed(2) } }],
+    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
+      return_url: `${c.url.origin}/shop/return?o=${o.token}`, cancel_url: c.url.origin + back } } } }, 'new-' + o.token);
+  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
+  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
+  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
+  return url;
+}
+const payLook = async (c, o) => (await paypal(c, o.env, `/v2/checkout/orders/${o.paypal_id}`, null, 'chk-' + o.token)).d;
+
 /* what is being bought, priced on the server: { slug, track?, tier: 'mp3' | 'lossless' } */
 async function shopItem(c, b) {
   const p = await c.first('SELECT * FROM playlists WHERE slug=?', String(b.slug || ''));
   if (!p || (p.visibility !== 'public' && !await c.admin() && !(p.visibility === 'fan' && await c.fan()))) throw new Err(404, 'Nothing here.');
-  const all = await plTracks(c, p.id), offer = offerOf(p, all, await c.settings());
-  const tier = b.tier === 'lossless' ? 'lossless' : 'mp3';
-  const o = b.track ? offer?.tracks[b.track] : offer?.whole;
-  if (!o || !o[tier]) throw new Err(400, 'This is not for sale.');
-  const t = b.track ? await c.first('SELECT title, artist FROM tracks WHERE id=?', b.track) : null;
-  const artist = (t && t.artist) || p.artist || (await c.settings()).artist;
-  return { p, kind: b.track ? 'track' : 'release', track: b.track || null, tier, cents: o[tier],
-    items: b.track ? [b.track] : all.filter(x => forSale(x, p)).map(x => x.id),   // what this order buys, kept with it (orderTracks)
-    title: b.track ? `${artist} – ${t.title}` : `${artist} – ${p.title}` };
+  const it = itemOf(p, await plTracks(c, p.id), b, await c.settings());
+  if (!it) throw new Err(400, 'This is not for sale.');
+  return it;
 }
-const newOrder = (c, it, mode, status) => c.first(`INSERT INTO orders(token, status, env, kind, playlist_id, track_id, title, tier, cents, currency, dl, waiver, created, items)
-  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`, rid(18), status, mode, it.kind, it.p.id, it.track, it.title, it.tier, it.cents, 'EUR', '{}', now(), now(), it.items ? JSON.stringify(it.items) : null);
+/* one thing for sale, or null: the release p or (b.track) a track on it, in the wanted format, at today's price */
+function itemOf(p, all, b, s) {
+  const offer = offerOf(p, all, s), tier = b.tier === 'lossless' ? 'lossless' : 'mp3', o = b.track ? offer?.tracks[b.track] : offer?.whole;
+  if (!o || !o[tier]) return null;
+  const t = b.track ? all.find(x => x.id === b.track) : null, artist = (t && t.artist) || p.artist || s.artist;
+  return { p, kind: t ? 'track' : 'release', track: t ? t.id : null, tier, cents: o[tier], mp3: o.mp3, lossless: o.lossless,
+    items: t ? [t.id] : all.filter(x => forSale(x, p)).map(x => x.id),   // what this order buys, kept with it (orderTracks)
+    title: `${artist} – ${t ? t.title : p.title}` };
+}
+const newOrder = (c, it, mode, status) => c.first(`INSERT INTO orders(token, status, env, kind, playlist_id, track_id, title, tier, cents, currency, dl, waiver, created, items, lines)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`, rid(18), status, mode, it.kind, it.p.id, it.track, it.title, it.tier, it.cents, 'EUR', '{}', now(), now(), it.items ? JSON.stringify(it.items) : null, it.lines ? JSON.stringify(it.lines) : null);
 
 /* "pay more if you like": the buyer may name a price, never below ours */
 function namedPrice(v, min) {
@@ -1703,19 +1737,60 @@ async function shopOrder(c) {
   if (!await shopOpen(c)) throw new Err(403, 'The shop is closed.');
   if (!b.waiver) throw new Err(400, 'Please tick the box about immediate delivery first.');
   await guard(c, b, 12, false);
-  const it = await shopItem(c, b), mode = (await c.settings()).shop_env === 'live' ? 'live' : 'sandbox';
+  const it = await shopItem(c, b), mode = await payMode(c);
   it.cents = namedPrice(b.cents, it.cents);
-  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
-  const o = await newOrder(c, it, mode, 'new'), origin = c.url.origin;
-  const { ok, d } = await paypal(c, mode, '/v2/checkout/orders', { intent: 'CAPTURE',
-    purchase_units: [{ custom_id: String(o.id), description: `${it.title} (${it.tier === 'lossless' ? 'lossless + MP3' : 'MP3'})`.slice(0, 127),
-      amount: { currency_code: 'EUR', value: (it.cents / 100).toFixed(2) } }],
-    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
-      return_url: `${origin}/shop/return?o=${o.token}`, cancel_url: `${origin}/p/${encodeURIComponent(it.p.slug)}` } } } }, 'new-' + o.token);
-  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
-  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
-  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
-  return json({ url });
+  const o = await newOrder(c, it, mode, 'new');
+  return json({ url: await payStart(c, o, `${it.title} (${it.tier === 'lossless' ? 'lossless + MP3' : 'MP3'})`, `/p/${encodeURIComponent(it.p.slug)}`) });
+}
+
+/* ---- the cart: several things, one payment. What is in it lives in the visitor's browser; the site prices it afresh
+   every time the cart opens and again at pay, and nobody is charged a total they have not seen. A track is paid for once:
+   a whole release in the cart covers its tracks, also when a track sits on two releases. */
+const CART_MAX = 30;
+async function cartRows(c, list) {
+  if (!Array.isArray(list) || !list.length) throw new Err(400, 'The cart is empty.');
+  if (list.length > CART_MAX) throw new Err(400, `Up to ${CART_MAX} items fit in one cart.`);
+  const want = list.map(x => ({ id: String(x?.id || ''), track: x?.track ? String(x.track) : null, tier: x?.tier === 'lossless' ? 'lossless' : 'mp3' }));
+  const ids = JSON.stringify([...new Set(want.map(w => w.id))]), s = await c.settings(), admin = await c.admin();
+  const [pls, tr] = await c.batch([c.st('SELECT * FROM playlists WHERE id IN (SELECT value FROM json_each(?))', ids),   // two questions for any cart: a site on Cloudflare's free plan may ask 50 per visit
+    c.st(`SELECT pt.playlist_id AS on_pl, t.id, t.title, t.artist, t.sale, t.price, t.lossless, t.flac_size, t.mp3_size FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id
+      WHERE pt.playlist_id IN (SELECT value FROM json_each(?)) ORDER BY pt.pos`, ids)]);
+  const rows = want.map(w => {
+    const p = pls.find(x => x.id === w.id && (x.visibility === 'public' || admin)); if (!p) return { w };
+    const all = tr.filter(t => t.on_pl === p.id), it = itemOf(p, all, w, s) || itemOf(p, all, { ...w, tier: 'mp3' }, s);   // a format that is gone falls back to MP3, and the page says so
+    return it ? { w, it, all, whole: offerOf(p, all, s).whole } : { w };
+  });
+  const had = new Set();
+  for (const r of rows) if (r.it && !r.w.track) { if (had.has('r' + r.w.id)) r.covered = true; else { had.add('r' + r.w.id); r.it.items.forEach(id => had.add(id)); } }
+  for (const r of rows) if (r.it && r.w.track) { if (had.has(r.w.track)) r.covered = true; else had.add(r.w.track); }
+  return rows;
+}
+const cartSum = rows => rows.reduce((a, r) => a + (r.it && !r.covered ? r.it.cents : 0), 0);
+const cartJson = (rows, s) => ({ total: cartSum(rows), test: s.shop_env !== 'live', tax: s.shop_tax_note || '', max: CART_MAX, one_track: +s.shop_track_price || 0,
+  items: rows.map(({ w, it, all, whole, covered }) => it ? { id: w.id, track: w.track, tier: it.tier, cents: it.cents, mp3: it.mp3, lossless: it.lossless, covered: !!covered, name: w.track ? all.find(t => t.id === w.track).title : it.p.title,
+    rel: { title: it.p.title, slug: it.p.slug, cover: it.p.cover, whole } } : { id: w.id, track: w.track, gone: true }) });
+async function cartOpen(c) { const s = await c.settings(); return s.shop_cart === 'off' ? 'off' : await shopReady(c) ? '' : 'closed'; }
+async function shopCartPrice(c) {
+  const shut = await cartOpen(c); if (shut) return json({ shut });
+  return json(cartJson(await cartRows(c, (await c.body()).items), await c.settings()));
+}
+async function shopCart(c) {
+  const b = await c.body(), shut = await cartOpen(c);
+  if (shut) throw new Err(403, shut === 'off' ? 'The cart is switched off.' : 'The shop is closed.');
+  if (!b.waiver) throw new Err(400, 'Please tick the box about immediate delivery first.');
+  await guard(c, b, 12, false);
+  const rows = await cartRows(c, b.items), min = cartSum(rows);
+  if (rows.some(r => !r.it || r.covered || r.it.tier !== r.w.tier) || min !== Math.round(+b.seen)) return json({ changed: true, cart: cartJson(rows, await c.settings()) });
+  const mode = await payMode(c), cents = namedPrice(b.cents, min), it = { ...cartItem(rows.map(r => r.it)), cents };
+  const o = await newOrder(c, it, mode, 'new');
+  return json({ url: await payStart(c, o, it.title, '/cart?back=1'), order: o.token });
+}
+/* what an order of several things is made of; one thing alone is an order as it always was */
+function cartItem(its) {
+  if (its.length === 1) return its[0];
+  return { kind: 'cart', p: { id: null }, track: null, tier: its.some(i => i.tier === 'lossless') ? 'lossless' : 'mp3', cents: its.reduce((a, i) => a + i.cents, 0),
+    title: `${its.length} items: ${its.map(i => i.title).join(', ')}`.slice(0, 300), items: [...new Set(its.flatMap(i => i.items))],
+    lines: its.map(i => ({ kind: i.kind, playlist_id: i.p.id, track_id: i.track, tier: i.tier, cents: i.cents, title: i.title, items: i.items })) };
 }
 
 /* a tip ("buy me a drink"): a PayPal payment with nothing to download. The card's words are the artist's own (Admin →
@@ -1726,17 +1801,8 @@ async function shopTip(c) {
   if (!await shopOpen(c)) throw new Err(403, 'The shop is closed.');
   if (!(cents >= TIP_MIN && cents <= TIP_MAX)) throw new Err(400, 'Tips start at 1 € (up to 1000 €).');
   await guard(c, b, 12, false);
-  const mode = (await c.settings()).shop_env === 'live' ? 'live' : 'sandbox', artist = c.artist;
-  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
-  const o = await newOrder(c, { kind: 'tip', p: { id: null }, track: null, title: `Support for ${artist}`, tier: '', cents }, mode, 'new'), origin = c.url.origin;
-  const { ok, d } = await paypal(c, mode, '/v2/checkout/orders', { intent: 'CAPTURE',
-    purchase_units: [{ custom_id: String(o.id), description: o.title.slice(0, 127), amount: { currency_code: 'EUR', value: (cents / 100).toFixed(2) } }],
-    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
-      return_url: `${origin}/shop/return?o=${o.token}`, cancel_url: `${origin}/` } } } }, 'new-' + o.token);
-  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
-  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
-  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
-  return json({ url });
+  const o = await newOrder(c, { kind: 'tip', p: { id: null }, track: null, title: `Support for ${c.artist}`, tier: '', cents }, await payMode(c), 'new');
+  return json({ url: await payStart(c, o, o.title, '/') });
 }
 
 /* ---- superfan pass: one payment, 12 months, no renewal. The pass sits on a user (role "superfan" unless they are on the team) */
@@ -1747,17 +1813,8 @@ async function shopPass(c) {
   const cents = namedPrice(b.cents, ask);
   if (!b.waiver) throw new Err(400, 'Please tick the box about immediate access first.');
   await guard(c, b, 12, false);
-  const mode = s.shop_env === 'live' ? 'live' : 'sandbox';
-  if (!ppKeys(c.env, mode).every(Boolean)) throw new Err(503, 'Payments are not set up yet.');
-  const o = await newOrder(c, { kind: 'pass', p: { id: null }, track: null, title: `${s.artist} superfan pass — 12 months`, tier: '', cents }, mode, 'new'), origin = c.url.origin;
-  const { ok, d } = await paypal(c, mode, '/v2/checkout/orders', { intent: 'CAPTURE',
-    purchase_units: [{ custom_id: String(o.id), description: o.title.slice(0, 127), amount: { currency_code: 'EUR', value: (cents / 100).toFixed(2) } }],
-    payment_source: { paypal: { experience_context: { brand_name: c.artist.slice(0, 127), shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW', landing_page: 'GUEST_CHECKOUT',
-      return_url: `${origin}/shop/return?o=${o.token}`, cancel_url: `${origin}/` } } } }, 'new-' + o.token);
-  const url = ok && (d.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve')?.href;
-  if (!url) throw new Err(502, 'PayPal could not start the payment — please try again.');
-  await c.run('UPDATE orders SET paypal_id=? WHERE id=?', d.id, o.id);
-  return json({ url });
+  const o = await newOrder(c, { kind: 'pass', p: { id: null }, track: null, title: `${s.artist} superfan pass — 12 months`, tier: '', cents }, await payMode(c), 'new');
+  return json({ url: await payStart(c, o, o.title, '/') });
 }
 /* give (or lengthen) a pass for an address; a year is added on top of what is left */
 async function grantFan(c, email, name) {
@@ -1853,10 +1910,10 @@ function receiptText(o, s, origin) {
   if (o.kind === 'tip') return ['Thank you for your support — it goes straight into the music.', '', `Receipt ${orderNo(o)} · ${d(o.paid || o.created)}`, '',
     `${o.title} (voluntary payment)   ${euro(o.cents)}`, s.shop_tax_note || '', o.capture_id ? `Paid with PayPal (transaction ${o.capture_id}).` : '', '',
     'Received by:', s.legal_name, s.legal_address, s.legal_email || s.contact].filter(x => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
-  const what = `${o.title} (${o.kind === 'release' ? 'release' : 'track'}, ${o.tier === 'lossless' ? 'lossless + MP3' : 'MP3 320'})`;
-  return ['Thank you for your purchase.', '', `Order ${orderNo(o)} · ${d(o.paid || o.created)}`, '', `${what}   ${euro(o.cents)}`, `Total   ${euro(o.cents)}`,
+  const what = l => `${l.title} (${l.kind === 'release' ? 'release' : 'track'}, ${l.tier === 'lossless' ? 'lossless + MP3' : 'MP3 320'})   ${euro(l.cents)}`, lines = cartOf(o), more = lines ? o.cents - lines.reduce((a, l) => a + l.cents, 0) : 0;
+  return ['Thank you for your purchase.', '', `Order ${orderNo(o)} · ${d(o.paid || o.created)}`, '', ...(lines || [o]).map(what), ...(more > 0 ? [`Added by you   ${euro(more)}`] : []), `Total   ${euro(o.cents)}`,
     s.shop_tax_note || '', o.capture_id ? `Paid with PayPal (transaction ${o.capture_id}).` : '', '',
-    `Your download (works until ${d(o.expires)}, up to ${DL_MAX} downloads per file and format):`, `${origin}/order/${o.token}`, '',
+    `Your download${lines ? 's' : ''} (work${lines ? '' : 's'} until ${d(o.expires)}, up to ${DL_MAX} downloads per file and format):`, `${origin}/order/${o.token}`, '',
     'You asked for delivery right away and agreed that your right of withdrawal ends once the download is provided.', '',
     'Seller:', s.legal_name, s.legal_address, s.legal_email || s.contact].filter(x => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
 }
@@ -1865,7 +1922,7 @@ async function sendReceipt(c, o) {
   const s = await c.settings();
   if (o.kind === 'pass') { const u = await passOf(c, o); if (!u) return false;
     o = { ...o, email: u.email, _until: u.fan_until, _link: await signinLink(c, u.id, 7 * 1440) }; }
-  await sendMail(c, o.email, o.kind === 'pass' ? `Your ${s.artist} superfan pass` : o.kind === 'tip' ? `Thank you — your support for ${s.artist}` : `Your ${s.artist} download — order ${orderNo(o)}`, receiptText(o, s, canonBase(c)));
+  await sendMail(c, o.email, o.kind === 'pass' ? `Your ${s.artist} superfan pass` : o.kind === 'tip' ? `Thank you — your support for ${s.artist}` : `Your ${s.artist} download${cartOf(o) ? 's' : ''} — order ${orderNo(o)}`, receiptText(o, s, canonBase(c)));
   return true;
 }
 
@@ -1888,23 +1945,29 @@ function ppFee(cap, cents) {
   const f = cap?.seller_receivable_breakdown?.paypal_fee, n = f?.currency_code === 'EUR' && /^\d+(\.\d+)?$/.test(String(f.value)) ? Math.round(+f.value * 100) : NaN;
   return n >= 0 && n <= cents ? n : null;
 }
-/* capture an approved PayPal order and open the download; says why when it cannot */
-async function settle(c, o) {
+/* take the money of an approved payment: exactly the order's amount, in euros, or nothing counts. fee() is asked later, on its own */
+async function payTake(c, o) {
   const { ok, d } = await paypal(c, o.env, `/v2/checkout/orders/${o.paypal_id}/capture`, {}, 'cap-' + o.token);
   const cap = d.purchase_units?.[0]?.payments?.captures?.[0];
   const right = cap && cap.amount?.currency_code === 'EUR' && Math.round(+cap.amount.value * 100) === o.cents;
   if (!ok || !right || !['COMPLETED', 'PENDING'].includes(cap.status))
     return { ok: false, why: d.details?.[0]?.issue || d.name || (cap ? `capture ${cap.status} ${cap.amount?.value} ${cap.amount?.currency_code}` : 'no capture'), text: d.details?.[0]?.description || d.message || '' };
-  const paid = cap.status === 'COMPLETED', t = now();
-  const name = [d.payer?.name?.given_name, d.payer?.name?.surname].filter(Boolean).join(' ');
+  return { ok: true, paid: cap.status === 'COMPLETED', id: cap.id, fee: () => ppFee(cap, o.cents), email: d.payer?.email_address,
+    name: [d.payer?.name?.given_name, d.payer?.name?.surname].filter(Boolean).join(' '), country: d.payer?.address?.country_code || '' };
+}
+/* finish an approved order and open the download; says why when it cannot */
+async function settle(c, o) {
+  const got = await payTake(c, o);
+  if (!got.ok) return got;
+  const { paid, name } = got, t = now();
   await c.run('UPDATE orders SET status=?, email=?, name=?, country=?, capture_id=?, paid=?, expires=? WHERE id=?', paid ? 'paid' : 'pending',
-    softEmail(d.payer?.email_address), name, d.payer?.address?.country_code || '', cap.id, t, t + ORDER_DAYS * 86400, o.id);
+    softEmail(got.email), name, got.country, got.id, t, t + ORDER_DAYS * 86400, o.id);
   /* only for the figures in Sales, so on its own and after the payment is written: whatever goes wrong here, the buyer has paid and gets the download */
-  try { const fee = ppFee(cap, o.cents); if (fee != null) await c.run('UPDATE orders SET fee=? WHERE id=?', fee, o.id); } catch (e) { console.error('fee', e); }
+  try { const fee = got.fee(); if (fee != null) await c.run('UPDATE orders SET fee=? WHERE id=?', fee, o.id); } catch (e) { console.error('fee', e); }
   const fresh = await c.first('SELECT * FROM orders WHERE id=?', o.id);
   if (paid) await passOf(c, fresh);
   if (paid) c.ex.waitUntil(sendReceipt(c, fresh).catch(e => console.error('receipt', e)));
-  notify(c, `${o.kind === 'tip' ? 'Tip' : 'Sale'}: ${o.title} — ${euro(o.cents)}${o.env === 'live' ? '' : ' (sandbox)'}`, `${name || 'Someone'} ${o.kind === 'pass' ? `became a superfan (${euro(o.cents)})` : o.kind === 'tip' ? `sent a tip of ${euro(o.cents)}` : `bought ${o.title} (${o.tier}) for ${euro(o.cents)}`}.${paid ? '' : '\nPayPal marks the payment as pending: the download opens once you set the order to paid in Admin → Shop.'}`, 'New sale');
+  notify(c, `${o.kind === 'tip' ? 'Tip' : 'Sale'}: ${o.title} — ${euro(o.cents)}${o.env === 'live' ? '' : ' (sandbox)'}`, `${name || 'Someone'} ${o.kind === 'pass' ? `became a superfan (${euro(o.cents)})` : o.kind === 'tip' ? `sent a tip of ${euro(o.cents)}` : o.kind === 'cart' ? `bought ${o.title}, for ${euro(o.cents)}` : `bought ${o.title} (${o.tier}) for ${euro(o.cents)}`}.${paid ? '' : '\nPayPal marks the payment as pending: the download opens once you set the order to paid in Admin → Shop.'}`, 'New sale');
   return { ok: true, status: paid ? 'paid' : 'pending' };
 }
 
@@ -1932,6 +1995,23 @@ async function orderTracks(c, o) {
     : all.filter(t => forSale(t, p));
   return { p: p || { title: o.title, artist: '' }, tracks: tracks.filter(t => t.mp3_size > 0), pos: Object.fromEntries(all.map((t, i) => [t.id, i + 1])) };
 }
+/* the things in an order of several (migration 15), or null for an order of one thing */
+function cartOf(o) { try { const v = JSON.parse(o.lines || 'null'); return Array.isArray(v) && v.length ? v : null; } catch { return null; } }
+/* what an order delivers, thing by thing: { line, p, tracks, pos }. An order of one thing has one part, read as it always
+   was (orderTracks). The parts of a cart are fetched together, and a track taken off its release since is still there. */
+async function orderParts(c, o) {
+  const lines = cartOf(o);
+  if (!lines) return [{ line: o, ...await orderTracks(c, o) }];
+  const pids = JSON.stringify([...new Set(lines.map(l => l.playlist_id))]), tids = JSON.stringify([...new Set(lines.flatMap(l => l.items))]);
+  const [pls, on, tr] = await c.batch([c.st('SELECT * FROM playlists WHERE id IN (SELECT value FROM json_each(?))', pids),
+    c.st('SELECT playlist_id, track_id FROM playlist_tracks WHERE playlist_id IN (SELECT value FROM json_each(?)) ORDER BY pos', pids),
+    c.st('SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))', tids)]);
+  return lines.map(line => {
+    const order = on.filter(x => x.playlist_id === line.playlist_id).map(x => x.track_id), at = id => order.includes(id) ? order.indexOf(id) : order.length + line.items.indexOf(id);
+    return { line, p: pls.find(p => p.id === line.playlist_id) || { title: line.title, artist: '' }, pos: Object.fromEntries(order.map((id, i) => [id, i + 1])),
+      tracks: tr.filter(t => line.items.includes(t.id) && t.mp3_size > 0).sort((a, b) => at(a.id) - at(b.id)) };
+  });
+}
 async function apiOrder(c, token) {
   const o = await orderOf(c, token, false), s = await c.settings();
   const d = { no: orderNo(o), status: o.status, title: o.title, kind: o.kind, tier: o.tier, cents: o.cents, test: o.env !== 'live', created: o.created,
@@ -1941,9 +2021,10 @@ async function apiOrder(c, token) {
     d.pass = u ? { until: u.fan_until, mine: !!(me && me.id === o.user_id), email: me && me.id === o.user_id ? u.email : '' } : null;
     return json(d, 200, { 'cache-control': 'no-store' }); }
   if (o.status === 'paid' && !d.expired && o.kind !== 'tip') {
-    const { p, tracks } = await orderTracks(c, o);
-    d.playlist = { title: p.title, slug: p.slug, artist: p.artist, cover: p.cover };
-    d.tracks = tracks.map(t => ({ ...trackJson(t, false), formats: o.tier === 'lossless' ? formatsFor(t) : ['mp3'] }));
+    const parts = (await orderParts(c, o)).map(({ line, p, tracks }) => ({ kind: line.kind, title: line.title, tier: line.tier, cents: line.cents, playlist: { title: p.title, slug: p.slug, artist: p.artist, cover: p.cover },
+      tracks: tracks.map(t => ({ ...trackJson(t, false), formats: line.tier === 'lossless' ? formatsFor(t) : ['mp3'] })) }));
+    if (cartOf(o)) { d.lines = parts; d.tracks = parts.flatMap(x => x.tracks); d.extra = Math.max(0, o.cents - parts.reduce((a, x) => a + x.cents, 0)); }
+    else Object.assign(d, { playlist: parts[0].playlist, tracks: parts[0].tracks });
   }
   return json(d, 200, { 'cache-control': 'no-store' });
 }
@@ -1956,18 +2037,20 @@ async function countDl(c, o, key) {
 const orderFmt = (c, o, t) => o.tier !== 'lossless' ? 'mp3' : !t ? (['flac', ...ORIG_EXTS].includes(c.q.get('fmt')) ? c.q.get('fmt') : 'mp3')
   : ORIG_EXTS.includes(c.q.get('fmt')) || c.q.get('fmt') === 'flac' ? pickFmt(t, c.q.get('fmt')) : 'mp3';
 async function dlOrderTrack(c, token, tid) {
-  const o = await orderOf(c, token), { p, tracks } = await orderTracks(c, o);
-  const t = tracks.find(t => t.id === tid);
-  if (!t) throw new Err(404, 'not found');
-  const fmt = orderFmt(c, o, t), as = ['wav', 'aiff'].includes(c.q.get('as')) && fmt === 'flac' ? c.q.get('as') : fmt;
+  const o = await orderOf(c, token), with_ = (await orderParts(c, o)).filter(x => x.tracks.some(t => t.id === tid));
+  const part = with_.find(x => x.line.tier === 'lossless') || with_[0];   // bought twice in two formats: the better one counts
+  if (!part) throw new Err(404, 'not found');
+  const p = part.p, t = part.tracks.find(t => t.id === tid), fmt = orderFmt(c, part.line, t), as = ['wav', 'aiff'].includes(c.q.get('as')) && fmt === 'flac' ? c.q.get('as') : fmt;
   if (!c.req.headers.get('range') && !await zipPassOk(c, 'o:' + o.token)) await countDl(c, o, `${tid}:${as}`);
   return serveTagged(c, t, fmt, p, safeName(`${t.artist || p.artist || c.artist} - ${t.title}`) + '.' + fmt);
 }
-/* the bought release as one zip: MP3s, or FLAC + MP3 + cover for a lossless order */
+/* the bought release as one zip: MP3s, or FLAC + MP3 + cover for a lossless order. An order of several things has one zip
+   for each of them (?line=), with counts of their own */
 async function dlOrderZip(c, token) {
-  const o = await orderOf(c, token), { p, tracks, pos } = await orderTracks(c, o);
-  if (!tracks.length) throw new Err(404, 'Nothing to download.');
-  const fmt = orderFmt(c, o), artist = p.artist || (await c.settings()).artist;
+  const o = await orderOf(c, token), nth = cartOf(o) ? Math.max(0, parseInt(c.q.get('line')) || 0) : 0, part = (await orderParts(c, o))[nth];
+  if (!part || !part.tracks.length) throw new Err(404, 'Nothing to download.');
+  const { line, p, tracks, pos } = part, count = `zip${nth || ''}:`;
+  const fmt = orderFmt(c, line), artist = p.artist || (await c.settings()).artist;
   const entry = (t, f, dir) => ({ t, fmt: f, name: dir + safeName(`${String(pos[t.id] || 1).padStart(2, '0')} ${t.artist || artist} - ${t.title}`) });
   const lossless = fmt !== 'mp3', LL = FMT_NAME[fmt];
   let list = tracks.map(t => entry(t, 'mp3', lossless ? 'MP3/' : ''));
@@ -1976,10 +2059,10 @@ async function dlOrderZip(c, token) {
     const both = [...flac, ...list];   // a Worker may open about 50 files per request, and a zip holds 4 GB
     list = both.length <= 44 && both.reduce((n, e) => n + sizeOf(e.t, e.fmt), 0) < 3.9e9 ? both : flac;
   }
-  const filename = safeName(`${artist} - ${o.kind === 'track' ? tracks[0].title : p.title}${lossless ? ` (${LL} + MP3)` : ' (MP3)'}`) + '.zip';
-  if (c.q.has('list')) return zipList(c, 'o:' + o.token, list, p.cover, filename, () => countDl(c, o, 'zip:' + fmt), (x, z) => `/dl/order/${token}/t/${x.t.id}?fmt=${x.fmt}&z=${z}`);
+  const filename = safeName(`${artist} - ${line.kind === 'track' ? tracks[0].title : p.title}${lossless ? ` (${LL} + MP3)` : ' (MP3)'}`) + '.zip';
+  if (c.q.has('list')) return zipList(c, 'o:' + o.token, list, p.cover, filename, () => countDl(c, o, count + fmt), (x, z) => `/dl/order/${token}/t/${x.t.id}?fmt=${x.fmt}&z=${z}`);
   const tagged = await tagEntries(c, list, p, true), entries = list.map((x, i) => ({ ...tagged[i], name: x.name + '.' + x.fmt }));
-  await countDl(c, o, 'zip:' + fmt);
+  await countDl(c, o, count + fmt);
   return zipResponse(c, entries, p.cover, filename, tagged);
 }
 
@@ -1993,12 +2076,12 @@ async function admShop(c) {
   await c.run("DELETE FROM orders WHERE status='new' AND created < ?", now() - 2 * 86400);
   const [ks, kl] = await Promise.all([ppCheck(e, 'sandbox'), ppCheck(e, 'live')]);
   const key = k => k.ok ? 'ok' : k.error === 'missing' ? 'missing' : k.error === 'unreachable' ? 'unreachable' : 'rejected' + (k.hint ? ' (' + k.hint + ')' : '');
-  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, shop_lossless: s.shop_lossless, tip_after: s.tip_after, tip_title: s.tip_title, tip_text: s.tip_text, tip_amounts: s.tip_amounts, fan_price: s.fan_price, fan_text: s.fan_text },
+  return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, shop_lossless: s.shop_lossless, shop_cart: s.shop_cart, tip_after: s.tip_after, tip_title: s.tip_title, tip_text: s.tip_text, tip_amounts: s.tip_amounts, fan_price: s.fan_price, fan_text: s.fan_text },
     fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
     ready: { live: kl.ok, sandbox: ks.ok, keys: { live: key(kl), sandbox: key(ks) }, mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
     extra: llExtra(s),
     playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), auto: t.sale == null, notag: noTags(t) })) })),
-    orders: orders.map(o => ({ ...o, no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
+    orders: orders.map(o => ({ ...o, lines: cartOf(o), no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
 }
 const toCents = v => v === '' || v == null ? null : Math.max(0, Math.round(parseFloat(String(v).replace(',', '.')) * 100)) || 0;
 async function admShopItem(c) {
@@ -2012,7 +2095,8 @@ async function admShopItem(c) {
 }
 /* a paid order without PayPal, to try the download page and the receipt mail */
 async function admShopTest(c) {
-  const b = await c.body(), it = await shopItem(c, b), t = now();
+  const b = await c.body(), t = now();   // items: an order of several things, as from the cart
+  const it = b.items ? cartItem((await cartRows(c, b.items)).filter(r => r.it && !r.covered).map(r => r.it)) : await shopItem(c, b);
   const o = await newOrder(c, it, 'test', 'paid');
   await c.run('UPDATE orders SET email=?, name=?, paid=?, expires=? WHERE id=?', softEmail(b.email), 'Test order', t, t + ORDER_DAYS * 86400, o.id);
   const fresh = await c.first('SELECT * FROM orders WHERE id=?', o.id);
@@ -2028,7 +2112,7 @@ async function admOrder(c, id) {
   else if (b.action === 'paid') await c.run("UPDATE orders SET status='paid', paid=COALESCE(paid, ?), expires=? WHERE id=?", now(), now() + ORDER_DAYS * 86400, o.id);
   else if (b.action === 'check') {   // ask PayPal where this order stands; finish it if the buyer had approved
     if (!o.paypal_id || !['sandbox', 'live'].includes(o.env)) return json({ ok: true, paypal: 'none' });
-    const { d } = await paypal(c, o.env, `/v2/checkout/orders/${o.paypal_id}`, null, 'chk-' + o.token);
+    const d = await payLook(c, o);
     const res = { ok: true, paypal: d.status || d.name || 'unknown', ours: o.status, payer_is_seller: !!(d.payer?.payer_id && d.payer.payer_id === d.purchase_units?.[0]?.payee?.merchant_id) };
     if (b.capture && d.status === 'APPROVED' && o.status === 'new') Object.assign(res, { settle: await settle(c, o) });
     return json(res);
@@ -2589,6 +2673,7 @@ async function admSettings(c) {
   const b = await c.body();
   for (const k in b) if (k.startsWith('look_') && PUBLIC_SETTINGS.includes(k)) { try { b[k] = checkSetting(k, b[k]); } catch (e) { throw new Err(400, e.message); } }
   if ('home_pick' in b && !/^[\w-]{0,40}$/.test(String(b.home_pick ?? ''))) throw new Err(400, 'Choose a release, a different one on each visit, or none.');
+  if ('shop_cart' in b && !['on', 'off'].includes(b.shop_cart)) throw new Err(400, 'The cart is either on or off.');
   if ('shop_home_buy' in b && !['on', 'off'].includes(b.shop_home_buy)) throw new Err(400, 'Price buttons on the home page are either on or off.');
   if ('shop_lossless' in b && !LL_OK(b.shop_lossless = String(b.shop_lossless))) throw new Err(400, `Lossless costs the same as the MP3s, or up to ${euro(LL_MAX)} more.`);
   for (const [k, n, what] of TIP_WORDS) if (k in b && (b[k] = String(b[k] ?? '').replace(/\s+/g, ' ').trim()).length > n) throw new Err(400, `${what} has room for ${n} characters.`);
@@ -3198,6 +3283,7 @@ async function shell(c) {
     if (!p) status = 404;
     if (!p || !(p.visibility === 'public' || teaser)) index = false;
   } else if (path === '/legal') title = `Impressum & privacy — ${s.artist}`;
+  else if (path === '/cart') { title = `Your cart — ${s.artist}`; index = false; }
   else if (path === '/why' && s.why !== 'off') { title = `Why this page exists — ${s.artist}`; desc = `Everything ${s.artist} has released streams here, free and in full. Buy the download to own it. No platform in between.`; }
   else if (path.startsWith('/admin') || path === '/signin' || path.startsWith('/order/')) index = false;
   else if (path !== '/') { status = 404; index = false; }
@@ -3260,7 +3346,7 @@ async function siteStats(c) {
   const day = s => new Date(s * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
   const keys = Array.from({ length: DAYS }, (_, i) => day(t - (DAYS - 1 - i) * 86400));
   const [orders, ls, lsAll, users, subs, rels, scanAll, scanDays, scanTags] = await c.batch([
-    c.st("SELECT kind, tier, cents, COALESCE(paid, created) AS at, title, country FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0"),
+    c.st("SELECT kind, tier, cents, COALESCE(paid, created) AS at, title, country, lines FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0"),
     c.st(`SELECT l.created AS at, l.seconds, l.done, l.share, p.title AS rel, tr.title AS trk FROM listens l
       LEFT JOIN playlists p ON p.id = l.playlist_id LEFT JOIN tracks tr ON tr.id = l.track_id WHERE l.created >= ?`, since),
     c.st('SELECT COUNT(*) AS n FROM listens'),
@@ -3273,7 +3359,7 @@ async function siteStats(c) {
   const eur = cents => { const v = cents / 100; return (Number.isInteger(v) ? String(v) : v.toFixed(2)) + ' €'; };
   const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const sum = (list, kinds) => list.filter(o => !kinds || kinds.includes(o.kind)).reduce((a, o) => a + (o.cents || 0), 0);
-  const music = ['release', 'track'], recent = orders.filter(o => o.at >= since), sold = orders.filter(o => music.includes(o.kind));
+  const music = ['release', 'track', 'cart'], recent = orders.filter(o => o.at >= since), sold = orders.filter(o => music.includes(o.kind));
   const count = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, n]) => ({ label, n })); };
   const perDay = (list, val) => { const m = Object.fromEntries(keys.map(k => [k, 0])); for (const x of list) { const k = day(x.at); if (k in m) m[k] += val(x); } return keys.map(d => ({ d, n: Math.round(m[d] * 100) / 100 })); };
   const fans = users.filter(u => (u.fan_until || 0) > t && !u.own_pass).length, team = users.filter(u => u.role !== 'superfan').length;
@@ -3301,7 +3387,7 @@ async function siteStats(c) {
     tops: [
       { title: `Most played releases · ${DAYS} d`, rows: count(ls, x => x.rel || 'Other') },
       { title: `Most played tracks · ${DAYS} d`, rows: count(ls, x => x.trk || '?') },
-      { title: 'Best sellers · all time', rows: count(sold, o => clean(o.title)) },
+      { title: 'Best sellers · all time', rows: count(sold.flatMap(o => cartOf(o) || [o]), o => clean(o.title)) },
       { title: 'Buyers by country', rows: count(orders, o => o.country || '?') },
       { title: 'QR scans by sticker batch', rows: scanTags.slice(0, 6).map(x => ({ label: x.tag === 'sticker' ? 'sticker (first batch)' : x.tag, n: x.n })) },
     ],
@@ -3469,6 +3555,8 @@ const ROUTES = [
   R('GET', '/dl/order/([\\w-]+)/zip', dlOrderZip),
   R('GET', '/dl/order/([\\w-]+)/t/([\\w-]+)', dlOrderTrack),
   R('POST', '/api/shop/order', shopOrder),
+  R('POST', '/api/shop/cart', shopCart),
+  R('POST', '/api/shop/cart/price', shopCartPrice),
   R('POST', '/api/shop/tip', shopTip),
   R('POST', '/api/shop/pass', shopPass),
   R('POST', '/api/fan/email', apiFanEmail),

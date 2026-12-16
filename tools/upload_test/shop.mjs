@@ -70,5 +70,15 @@ const mix = o => rel({ kind: 'mix', ...o });
   { const x = await pay(undefined, { status: 'PENDING' }); check(x.r.ok && x.r.status === 'pending' && x.did === 'paid', 'a pending payment without a fee stays pending'); }
   { const x = await pay(fee({ currency_code: 'EUR', value: '0.45' }), { value: '1.00' }); check(!x.r.ok && x.did === '', 'a capture of another amount is still refused, fee or not'); } }
 
+/* the receipt: a cart lists its things and what the buyer added, one thing reads as it always did */
+{ const one = re => { const m = re.exec(src); if (!m) throw new Error('not found: ' + re); return m[0]; };
+  const text = new Function('orderNo', 'euro', 'DL_MAX', one(/function receiptText[\s\S]*?\n}\n/) + one(/function cartOf.*\n/) + 'return receiptText;')(() => '2026-0001', v => (v / 100).toFixed(2), 10);
+  const s = { shop_tax_note: 'Tax line', legal_name: 'Test Artist', legal_address: 'Street 1', legal_email: 'a@example.com' }, o = { kind: 'cart', title: '2 items', cents: 800, paid: 1, created: 1, expires: 1, token: 'tok', capture_id: 'CAP1' };
+  const lines = [{ kind: 'release', title: 'Test Artist – Album', tier: 'mp3', cents: 500 }, { kind: 'track', title: 'Test Artist – Song', tier: 'lossless', cents: 200 }];
+  const cart = text({ ...o, lines: JSON.stringify(lines) }, s, 'https://x.test'), exact = text({ ...o, cents: 700, lines: JSON.stringify(lines) }, s, 'https://x.test'), single = text({ ...o, kind: 'track', title: 'Test Artist – Song', tier: 'mp3', cents: 150 }, s, 'https://x.test');
+  check(/Album \(release, MP3 320\) {3}5\.00\n.*Song \(track, lossless \+ MP3\) {3}2\.00\nAdded by you {3}1\.00\nTotal {3}8\.00\nTax line/.test(cart) && /Your downloads \(work until/.test(cart) && cart.split('/order/tok').length === 2, 'receipt of a cart: each thing, what was added, the total, one link');
+  check(!/Added by you/.test(exact), 'receipt: nothing added, no such line');
+  check(/Song \(track, MP3 320\) {3}1\.50\nTotal {3}1\.50/.test(single) && /Your download \(works until/.test(single), 'receipt of one thing reads as before'); }
+
 console.log(`${n - bad} of ${n} pass`);
 process.exit(bad ? 1 : 0);
