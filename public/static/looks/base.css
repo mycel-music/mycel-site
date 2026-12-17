@@ -12,8 +12,12 @@
 .lk-on :is(.row .ops > .ic, .row .ops > .btn.buy-t, .btn.sm.buy-t) { min-height: 44px; min-width: 44px; }
 .lk-on .pill a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
 .lk-on .brand { min-height: 44px; align-items: center; }
+/* a long one-word name breaks onto a second line rather than running under the light/dark switch */
+.lk-on .brand b { min-width: 0; overflow-wrap: anywhere; }
 .lk-on #foot a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
 
+/* phones: clear air between the song's lines and the keys under them (today's look keeps its own 2 px) */
+@media (max-width: 599px) { .lk-on .pl-main { row-gap: var(--sp-3); } }
 /* from 800 px the player's left column is too narrow for six 44 px keys, the title and the time on one line: the title
    and time take a line of their own over the keys, as on a phone; from 1100 px the cover stands beside both lines.
    A design with its own player layout sets its own */

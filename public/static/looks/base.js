@@ -59,7 +59,15 @@
     const path = location.pathname, where = path === '/' ? 'home' : path.startsWith('/p/') ? 'release' : path === '/signin' ? 'signin' : path.startsWith('/admin') ? 'admin' : 'other';
     root.dataset.lookPage = where; root.classList.toggle('lk-on', pub());
     const sig = where + ':' + $$('#app > *').length + ':' + ($('.feat') ? 1 : 0) + ':' + ($('.pl-page') ? 1 : 0);
-    if (sig !== lastView) { lastView = sig; call('view', where); }
+    if (sig !== lastView) { lastView = sig; fitName(); call('view', where); }
+  }
+  /* a name with a word too long for the header is set smaller until the word fits (down to 60 %); only then does it break */
+  function fitName() {
+    const b = $('#top .brand b'); if (!b || !pub()) return;
+    b.style.fontSize = ''; b.style.overflowWrap = 'normal';
+    const over = b.scrollWidth / Math.max(1, b.clientWidth);
+    if (over > 1.01) b.style.fontSize = (parseFloat(getComputedStyle(b).fontSize) * Math.max(.6, 1 / over)).toFixed(1) + 'px';
+    b.style.overflowWrap = '';
   }
   let pending = 0;
   new MutationObserver(() => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; view(); }); })

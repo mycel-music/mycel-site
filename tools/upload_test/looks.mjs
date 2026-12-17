@@ -166,6 +166,11 @@ async function design(page, at, look, name, was, sz) {
   check(!g.low.length, `${at}: every text can be read (4.5 : 1, large text 3 : 1)`, g.low.join(' | '));
   check(!g.small.length, `${at}: every thing to tap is at least 44 px`, g.small.join(' | '));
   if (name === 'home') check(await page.locator('[data-look-own]').count() > 0 || look === 'today', `${at}: the design's own piece is drawn`);
+  if (name === 'home' && sz === 'small') {   /* a very long one-word name keeps clear of the light/dark switch */
+    const hit = await page.evaluate(() => { const b = document.querySelector('#top .brand b'), was = b.textContent; b.textContent = 'Sporelanternorchestra'; dispatchEvent(new Event('resize'));
+      const r = b.getBoundingClientRect(), hits = [...document.querySelectorAll('#top .theme, #top .find')].some(e => { const q = e.getBoundingClientRect(); return q.width && r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom; });
+      const wide = document.documentElement.scrollWidth - innerWidth, lines = Math.round(r.height / parseFloat(getComputedStyle(b).lineHeight || 1)); b.textContent = was; dispatchEvent(new Event('resize')); return { hits, wide, lines: r.height }; });
+    check(!hit.hits && hit.wide <= 1, `${at}: a very long one-word name keeps clear of the switches`, JSON.stringify(hit)); }
   if (name === 'release' && sz !== 'sideways') {
     await page.locator('.pl-page .side .btn.solid').first().click(); await page.waitForTimeout(1200);
     const a = await page.evaluate(() => { const x = document.querySelector('body > audio'); return { playing: !!x && !x.paused, t: x?.currentTime || 0, d: x?.duration || 0 }; });
@@ -174,6 +179,9 @@ async function design(page, at, look, name, was, sz) {
       const t = r('#pl-title'), w = r('#wave'), tm = r('.pl-time'), hit = (a, b) => a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       return { title: t ? Math.round(t.width) : 0, over: hit(w, tm) || hit(w, t) }; });
     check(bar.title >= 90 && !bar.over, `${at}: the player shows the title, and the seek line covers neither title nor time`, JSON.stringify(bar));
+    if (sz === 'phone' || sz === 'small') {   /* the keys keep clear of the song's lines above them (a turned key counts with its corners) */
+      const air = await page.evaluate(() => { const m = document.querySelector('.pl-meta').getBoundingClientRect(), k = document.getElementById('pl-play').getBoundingClientRect(); return Math.round((k.top - m.bottom) * 10) / 10; });
+      check(air >= 10 || air < -30, `${at}: at least 10 px between the song's lines and the play key under them`, air + ' px'); }
     /* the seek line, or where a design hides it (Signal on a phone), the round dial in its place: halfway is its bottom */
     const wave = page.locator('#wave'), dial = page.locator('#player [role=slider]').first();
     if (await wave.isVisible()) { const box = await wave.boundingBox(); await page.mouse.click(box.x + box.width * .5, box.y + box.height / 2); }
