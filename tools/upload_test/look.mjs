@@ -86,7 +86,7 @@ try {
     const badt = [(await post(me, { look_themes: many })).status, (await post(me, { look_themes: '[{"preset":"moss"}]' })).status, (await post(me, { look_themes: '[{"name":"a"},{"name":"A"}]' })).status, (await post(me, { look_custom: '[1]' })).status, (await post({ 'X-Site': '1' }, { look_themes: '[{"name":"x"}]' })).status];
     check(badt.join() === '400,400,400,400,401', 'saved themes: more than twelve, one without a name, two with one name are refused; a visitor cannot save any', badt.join());
     const pub = Object.keys(s1).filter(k => k.startsWith('look_')).sort().join();
-    check(pub === 'look_accent,look_back,look_back_v,look_dim,look_hidden,look_mine,look_order,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows)', pub);
+    check(pub === 'look_accent,look_back,look_back_v,look_design,look_dim,look_hidden,look_key,look_mine,look_order,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
     check((await raw('/back.jpg')).status === 404, 'no picture yet: /back.jpg answers 404');
   }
 

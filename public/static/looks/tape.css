@@ -1,0 +1,187 @@
+/* Tape (static/look.js, DESIGNS.tape; tape.js draws the cassette and the deck's readout). A dubbing desk: heavy
+   capitals with thick rules, the artist's name on a cassette at the head of the home page, the releases as a rack of
+   labelled cases, a release's tracks in Side A and Side B, and a dark deck for a player with keys that go down.
+   Colours are the page's tokens; the cassette alone is an object with its own plastic and paper, and its stripes are
+   turned from the accent (on the Original colours they come out as the draft's orange, red and teal). */
+
+.lk-on {
+  --tp-r: 4px;
+  --tp-s1: color-mix(in srgb, var(--acc) 45%, #e9a225); --tp-s2: color-mix(in srgb, var(--acc) 60%, #ed631b);
+  --tp-s3: var(--acc); --tp-s4: color-mix(in srgb, var(--acc) 25%, #194747);
+}
+@supports (color: oklch(from red l c h)) {
+  .lk-on { --tp-s1: oklch(from var(--acc) .76 .15 calc(h + 40)); --tp-s2: oklch(from var(--acc) .67 .19 calc(h + 10));
+    --tp-s3: oklch(from var(--acc) .55 .19 h); --tp-s4: oklch(from var(--acc) .37 .06 calc(h + 160)); }
+}
+.lk-on .tp-s1 { fill: var(--tp-s1); } .lk-on .tp-s2 { fill: var(--tp-s2); } .lk-on .tp-s3 { fill: var(--tp-s3); } .lk-on .tp-s4 { fill: var(--tp-s4); }
+
+/* ---------------------------------------------------------------- type: heavy capitals, thick rules */
+.lk-on #top .hd { border-bottom: 3px solid var(--fg); }
+.lk-on .brand b { text-transform: uppercase; font-weight: 900; font-style: italic; letter-spacing: -.045em; }
+.lk-on .pill { border: 0; background: none; border-radius: 0; padding: 0; gap: 4px; }
+.lk-on .pill a { border-radius: 0; padding: 0 12px; text-transform: uppercase; font-size: 13px; font-weight: 800; letter-spacing: .04em; }
+.lk-on .pill a:hover { background: none; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.lk-on .pill a.on { background: var(--fg); color: var(--bg); text-decoration: none; }
+.lk-on .sec-h { border-bottom: 3px solid var(--fg); }
+.lk-on .sec-h b { text-transform: uppercase; font-weight: 900; letter-spacing: .02em; font-size: clamp(19px, 2vw, 27px); }
+.lk-on .btn { border-radius: var(--tp-r); font-weight: 800; }
+.lk-on .btn:not(.sm, [href^="mailto:"]) { text-transform: uppercase; letter-spacing: .04em; font-size: 13px; }
+.lk-on .btn.solid { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.lk-on .btn.solid:hover { opacity: .9; }
+
+/* track lists: a thick rule over them, dashed between the songs */
+.lk-on .tracks { border-top: 3px solid var(--fg); }
+.lk-on .sec-b > .tracks:first-child { border-top: 0; }
+.lk-on .tracks > .row { border-bottom: 1px dashed var(--line); }
+.lk-on .tracks > .row > .n { font-weight: 700; }
+
+/* ---------------------------------------------------------------- the opening: the cassette and the words beside it */
+.lk-on .tp-deck { position: relative; filter: drop-shadow(0 13px 10px color-mix(in srgb, var(--fg) 22%, transparent)); }
+.lk-on .tp-cas { width: 100%; height: auto; overflow: visible; }
+.lk-on .tp-cas text { font-family: var(--f-head), Arial, sans-serif; }
+.lk-on [data-part~="hero"] .hero-l h1 { text-transform: uppercase; font-weight: 900; letter-spacing: -.03em; line-height: 1.02; font-size: clamp(28px, 3.3vw, 46px); max-width: 18ch; }
+.lk-on [data-part~="hero"] .crumb { text-transform: uppercase; font-weight: 700; letter-spacing: .06em; }
+.lk-on [data-part~="hero"] .next { background: none; border: 2px solid var(--fg); border-radius: var(--tp-r); font-weight: 700; }
+.lk-on [data-part~="hero"] .next .mono { font-weight: 800; }
+@media (min-width: 900px) {
+  .lk-on [data-part~="hero"] { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); column-gap: 5%; align-items: center; padding-top: var(--sp-10); }
+  .lk-on [data-part~="hero"] > .tp-deck { grid-column: 1; grid-row: 1 / span 2; }
+  .lk-on [data-part~="hero"] > .hero-l { grid-column: 2; grid-row: 1; }
+  .lk-on [data-part~="hero"] > .why-col { grid-column: 2; grid-row: 2; margin-top: var(--sp-6); }
+  .lk-on [data-part~="hero"] > .why-col .why-card { flex: none; min-height: 180px; }
+}
+/* below 900 style.css gives the hero's parts their own side margins (and lets them be rows of the page with the card
+   about /why): the cassette takes the same margins, above the words */
+@media (max-width: 899px) {
+  .lk-on [data-part~="hero"] { padding: var(--sp-6) 0 0; }
+  .lk-on .tp-deck { width: calc(100% - 2 * max(var(--pad), env(safe-area-inset-left))); max-width: min(570px, 95vh); margin: 0 auto; }
+  .lk-on [data-part~="hero"] > .hero-l { padding-top: var(--sp-8); }
+}
+
+/* ---------------------------------------------------------------- picked for you: a liner with the stripes under it */
+.lk-on .feat .f-hd { padding-bottom: var(--sp-4); border-bottom: 12px solid var(--tp-s3);
+  border-image: linear-gradient(to right, var(--tp-s3) 33.3%, var(--tp-s1) 33.3% 66.6%, var(--tp-s4) 66.6%) 1; }
+.lk-on .feat h2 { text-transform: uppercase; font-weight: 900; letter-spacing: -.035em; }
+.lk-on .feat .eyebrow { text-transform: uppercase; font-weight: 800; letter-spacing: .06em; }
+.lk-on .feat .cv { border-radius: 2px; box-shadow: 0 3px 0 color-mix(in srgb, var(--fg) 45%, var(--bg)), 0 8px 14px color-mix(in srgb, var(--fg) 20%, transparent); }
+
+/* ---------------------------------------------------------------- releases and playlists: a rack of labelled cases */
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px 22px; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card {
+  display: grid; grid-template-columns: 12px 56px minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr; column-gap: 12px; align-items: center;
+  min-height: 72px; padding: 6px 14px 6px 6px; margin-right: 14px; background: var(--bg); color: var(--fg); border: 2px solid var(--fg); border-radius: var(--tp-r);
+  box-shadow: 0 3px 0 var(--fg), 0 6px 8px color-mix(in srgb, var(--fg) 20%, transparent); transition: transform .26s; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card::before { content: ""; grid-area: 1 / 1 / 5 / 2; align-self: stretch;
+  background: repeating-linear-gradient(90deg, var(--acc) 0 3px, transparent 3px 5px); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card .cv { grid-area: 1 / 2 / 5 / 3; width: 56px; height: 56px; border-radius: 2px; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card h3 { grid-area: 2 / 3; margin: 0; text-transform: uppercase; font-weight: 900; letter-spacing: -.03em; line-height: 1.05;
+  font-size: clamp(16px, 1.45vw, 20px); overflow-wrap: anywhere; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card .meta { grid-area: 3 / 3; margin-top: 3px; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card > :not(.cv, h3, .meta) { grid-column: 3; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card:hover,
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card[data-tp-on] { transform: translateX(-8px); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card[data-tp-on] { border-color: var(--acc); box-shadow: 0 3px 0 var(--acc), 0 6px 8px color-mix(in srgb, var(--fg) 20%, transparent); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card-w { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card-w > .card { align-self: stretch; margin-right: 0; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card-w .card-buy { margin: 0; }
+.lk-on [data-part~="music"] .more-row { margin-top: var(--sp-6); }
+.lk-on [data-part~="merch"] .card .cv { border-radius: 2px; }
+.lk-on [data-part~="merch"] .card h3 { font-weight: 800; }
+
+/* ---------------------------------------------------------------- dates: the day in a box, like a ticket stub */
+.lk-on .show { grid-template-columns: 128px minmax(0, 1fr) auto; align-items: center; border-bottom: 1px dashed var(--line); }
+.lk-on .show .dt { width: fit-content; padding: 5px 9px; border: 2px solid var(--fg); border-radius: 2px; color: var(--fg); font-weight: 800; }
+.lk-on .show.past .dt { border-style: dashed; }
+.lk-on .show b { font-weight: 800; }
+@media (max-width: 599px) { .lk-on .show { grid-template-columns: 112px minmax(0, 1fr); } .lk-on .show .dt { padding: 4px 6px; } }
+
+/* ---------------------------------------------------------------- a release: the liner, then the sides */
+.lk-on [data-part~="release"] h1 { text-transform: uppercase; font-weight: 900; letter-spacing: -.04em; line-height: 1; }
+.lk-on [data-part~="release"] .head { padding-bottom: var(--sp-5); border-bottom: 12px solid var(--tp-s3);
+  border-image: linear-gradient(to right, var(--tp-s3) 33.3%, var(--tp-s1) 33.3% 66.6%, var(--tp-s4) 66.6%) 1; }
+.lk-on [data-part~="release"] .head .cv { border-radius: 2px; box-shadow: 0 3px 0 color-mix(in srgb, var(--fg) 45%, var(--bg)), 0 8px 14px color-mix(in srgb, var(--fg) 20%, transparent); }
+.lk-on [data-part~="release"] .head > .meta:not(.mono) { text-transform: uppercase; font-weight: 800; letter-spacing: .04em; }
+.lk-on .tracks:has(> .tp-sh) { border-top: 0; }
+.lk-on .tp-sh { margin: var(--sp-7) 0 0; padding-bottom: var(--sp-2); border-bottom: 3px solid var(--fg); text-transform: uppercase; font-size: 18px; font-weight: 900; letter-spacing: .03em; line-height: 1.2; }
+.lk-on .tp-sh:first-child { margin-top: 0; }
+.lk-on .tracks > .row > .n[data-tp] { font-size: 0; }
+.lk-on .tracks > .row > .n[data-tp]::after { content: attr(data-tp); content: attr(data-tp) / ""; font: 800 var(--fs-meta) var(--mono); }
+
+/* ---------------------------------------------------------------- the player: a dark deck with keys */
+.lk-on #player { --dk: var(--inv); --on-dk: var(--on-inv); --dk-mut: color-mix(in srgb, var(--on-dk) 74%, var(--dk));
+  --key: var(--bg); --on-key: var(--fg);
+  background: var(--dk); color: var(--on-dk); border-top: 4px solid color-mix(in srgb, var(--on-dk) 22%, var(--dk)); }
+:root.lk-on[data-theme="dark"] #player { --dk: var(--panel); --on-dk: var(--fg); --key: var(--fg); --on-key: var(--bg); }
+.lk-on #player #pl-title { color: var(--on-dk); font-weight: 800; }
+.lk-on #player .pl-meta a, .lk-on #player .pl-time { color: var(--dk-mut); }
+.lk-on #player .pl-time { font-weight: 700; }
+.lk-on #wave { background: var(--bg); border-radius: 2px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--on-dk) 30%, var(--dk)); }
+.lk-on #pl-cover { border-radius: 2px; }
+
+.lk-on #player .pl-ctl { gap: 5px; }
+.lk-on #player .pl-ctl button { color: var(--dk-mut); }
+.lk-on #player .pl-ctl button:hover { color: var(--on-dk); }
+.lk-on #player .pl-ctl .pl-mode.on { color: var(--on-dk); }
+.lk-on #player :is(#pl-prev, #pl-play, #pl-next) { width: 48px; height: 46px; border-radius: var(--tp-r); color: var(--on-key);
+  background: linear-gradient(var(--key), color-mix(in srgb, var(--key) 84%, var(--on-key)));
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--key) 50%, var(--dk)), 0 7px 0 color-mix(in srgb, var(--dk) 70%, #000); transition: transform .08s, box-shadow .08s; }
+.lk-on #player #pl-play { color: var(--on-acc); background: linear-gradient(var(--acc), color-mix(in srgb, var(--acc) 86%, var(--dk)));
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--acc) 55%, var(--dk)), 0 7px 0 color-mix(in srgb, var(--dk) 70%, #000); }
+.lk-on #player :is(#pl-prev, #pl-play, #pl-next):hover { color: var(--on-key); opacity: 1; }
+.lk-on #player #pl-play:hover { color: var(--on-acc); }
+.lk-on #player :is(#pl-prev, #pl-play, #pl-next):active,
+.lk-on[data-look-playing] #player #pl-play { transform: translateY(3px); box-shadow: 0 1px 0 color-mix(in srgb, var(--key) 50%, var(--dk)), 0 3px 0 color-mix(in srgb, var(--dk) 70%, #000); }
+.lk-on[data-look-playing] #player #pl-play { box-shadow: 0 1px 0 color-mix(in srgb, var(--acc) 55%, var(--dk)), 0 3px 0 color-mix(in srgb, var(--dk) 70%, #000); }
+.lk-on #player :focus-visible { outline: 2px solid var(--on-dk); outline-offset: 2px; }
+
+/* the readout: which side, and the tape counter */
+.lk-on .tp-read { display: flex; align-items: center; gap: 8px; }
+.lk-on .tp-side { display: grid; place-items: center; width: 40px; height: 44px; border: 2px solid var(--on-dk); border-radius: 3px; line-height: 1; }
+.lk-on .tp-side small { font: 800 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dk-mut); align-self: end; }
+.lk-on .tp-side b { font: 900 21px var(--f-head); color: var(--on-dk); align-self: start; }
+.lk-on .tp-count { font: 700 19px/1 var(--mono); letter-spacing: .15em; padding: 7px 4px 7px 9px; color: var(--on-dk); background: var(--dk);
+  border: 2px inset color-mix(in srgb, var(--on-dk) 35%, var(--dk)); font-variant-numeric: tabular-nums; }
+.lk-on .tp-list { display: none; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.lk-on .tp-list li { display: flex; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--on-dk); }
+.lk-on .tp-list li span { color: var(--dk-mut); min-width: 1.8em; font-weight: 700; }
+.lk-on .tp-list li b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.lk-on .tp-list li i { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; color: var(--dk-mut); }
+.lk-on .tp-list li.on b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.lk-on .tp-list li.on span { color: var(--on-dk); }
+
+/* wide: one row, the deck's parts side by side */
+@media (min-width: 800px) {
+  .lk-on #player { display: grid; grid-template-columns: minmax(110px, 200px) auto auto minmax(80px, 1fr) auto; grid-template-areas: "meta read ctl wave time";
+    align-items: center; column-gap: 16px; padding: 12px max(var(--pad), env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left)); }
+  .lk-on #player .pl-main { display: contents; }
+  .lk-on #player .pl-meta { grid-area: meta; } .lk-on #player .tp-read { grid-area: read; } .lk-on #player .pl-ctl { grid-area: ctl; }
+  .lk-on #player .pl-time { grid-area: time; } .lk-on #wave { grid-area: wave; width: 100%; height: 44px; order: 0; }
+}
+@media (min-width: 800px) and (max-width: 999px) { .lk-on .tp-count { display: none; } }
+@media (min-width: 1100px) {
+  .lk-on #player { grid-template-columns: 44px minmax(110px, 180px) auto auto minmax(160px, 1fr) auto minmax(0, 220px); grid-template-areas: "cover meta read ctl wave time list"; }
+  .lk-on #pl-cover { grid-area: cover; }
+  .lk-on .tp-list:not([hidden]) { display: block; grid-area: list; }
+}
+/* phones: the tape window over the whole width, then the song and its time, then the readout and the keys */
+@media (max-width: 799px) {
+  .lk-on #wave { width: calc(100% - 2 * var(--pad)); margin: 10px auto 0; height: 36px; }
+  .lk-on #player .pl-main { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "meta meta time" "read ctl ctl"; row-gap: 8px; padding-bottom: 14px; }
+  .lk-on #player .tp-read { grid-area: read; gap: 6px; } .lk-on #player .pl-ctl { grid-area: ctl; justify-content: flex-end; }
+  .lk-on #player .pl-meta { grid-area: meta; } .lk-on #player .pl-time { grid-area: time; }
+  .lk-on #player .pl-ctl button { width: 44px; height: 44px; }
+  .lk-on #player :is(#pl-prev, #pl-play, #pl-next) { width: 46px; height: 44px; }
+}
+@media (max-width: 799px) and (min-width: 600px) { .lk-on #player .pl-main { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "read meta ctl time"; } }
+/* narrow phones: the side beside the song's name, so the keys and switches have the whole row */
+@media (max-width: 419px) {
+  .lk-on .tp-count { display: none; }
+  .lk-on #player .pl-main { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "read meta time" "ctl ctl ctl"; column-gap: 10px; }
+  .lk-on #player .pl-ctl { gap: 3px; justify-content: space-between; }
+  .lk-on #player .pl-ctl .pl-mode, .lk-on #pl-note { width: 44px; }
+}
+@media (max-width: 359px) { .lk-on .tp-side { width: 34px; } .lk-on #player :is(#pl-prev, #pl-play, #pl-next) { width: 44px; } .lk-on #player .pl-ctl { gap: 2px; } }
+/* a short screen lying down: the player keeps to one row (from 800 px wide) and a smaller cassette */
+@media (max-height: 460px) and (min-width: 800px) { .lk-on #player { padding-top: 8px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); } }
+
+@media (prefers-reduced-motion: reduce) { .lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card { transition: none; } }

@@ -1,0 +1,144 @@
+/* Flyer (static/look.js, DESIGNS.flyer; flyer.js draws the name, the moth and the scissors). A gig bill carried home in a
+   pocket: compressed capitals, thick rules, square buttons, covers pasted up as small prints, the dates up front on a torn
+   strip of the bill, and the player as the torn-off stub at the bottom. Its colours are the page's own tokens only: the
+   strip and the stub turn the page's ink and paper round, so the artist's colours carry and text keeps its contrast. */
+
+.lk-on {
+  --fy-type: Impact, Haettenschweiler, "HelveticaNeue-CondensedBlack", "Helvetica Neue Condensed Black", "Arial Narrow Bold", "Arial Narrow", "Roboto Condensed", "Liberation Sans Narrow", sans-serif;
+  /* a torn edge, as a mask (only its shape counts, never its colour) */
+  --fy-torn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 10' preserveAspectRatio='none'%3E%3Cpath d='M0 10L0 5 4.9 2.2 11.8 1.6 18.1 3.9 21.4 5.1 24.6 4.5 28.1 1.7 33.6 7.6 37.3 2.8 44.1 8.6 50.6 4.2 59.4 1.4 67.6 3.3 71.4 1.9 76.3 7.5 80.4 5.7 87.2 4 93.5 1.5 96.9 2.6 103.9 4.4 108.8 5.7 114.5 3.4 122.3 6.6 126.8 5.6 132.9 8 140.3 3.3 149.2 1.9 154.7 7.1 158.6 4.9 161.8 6.3 169.4 5.6 177.7 3.5 184.9 5.8 191.3 4.6 199.4 8.6 205.2 6.3 208.6 6.6 215.5 8.9 223.4 3.3 228.7 6.3 231.8 4.7 235.9 1.9 239.2 7.1 243 3 248.3 8 251.8 4.6 258.1 8.1 266 7.9 270.7 4.3 275.8 8.1 284.6 2.2 288.7 2.9 293.1 4.9 299.6 3.1 302.6 4.4 307.8 5.5 316.5 6.5 322.6 5.9 329.7 1.4 338.1 7.2 346.3 7.4 351.7 4.2 355.3 6.1 358.7 1.5 362.9 2.3 368 1.4 371 2.2 374.6 3.9 377.7 8 384.4 2.2 388.9 3.8 394.1 2 402.2 8.9 408 4.9 411.5 1.8 416.6 3.1 424.6 2.3 427.7 8.6 433.9 2.2 440.1 1.2 446.3 8.8 454.5 6.6 459 3.9 463 7.2 469.2 7.2 474.2 2.8 482.1 8.9 490.2 7.4 498.1 6.9 502.5 5.1 507.6 1.2 510.8 3.2 515.3 6.5 524.1 4.6 532.7 8.9 541.4 3.9 545.7 2.8 549.9 2.6 556.7 8.2 564.7 4.8 571.6 7.4 575.1 6.3 583.6 7.3 591.1 4.8 600 5 600 10Z'/%3E%3C/svg%3E");
+}
+/* the waveform sits on the stub (ink): what has played in paper, what is to come in the quiet text colour */
+html.lk-on[data-theme] { --wave: var(--mut); --wave-on: var(--bg); }
+
+/* type: the bill's compressed capitals for names and headings; running text stays as it is */
+.lk-on :is(.sec-h b, .feat h2, [data-part~="release"] .side h1, .brand b, .card h3, .show .dt, .show b, #pl-title) {
+  font-family: var(--fy-type); font-weight: 900; text-transform: uppercase; letter-spacing: 0; font-stretch: condensed; }
+
+/* the header: between two thick rules, the sections in plain capitals */
+.lk-on #top .hd { border-bottom: 0; margin-top: var(--sp-3);
+  background: linear-gradient(var(--fg) 0 0) top / 100% 4px no-repeat, linear-gradient(var(--fg) 0 0) bottom / 100% 4px no-repeat;
+  background-origin: content-box; background-clip: content-box; padding-block: var(--sp-3); }
+.lk-on #top .hd > * { margin-block: var(--sp-2); }
+.lk-on .brand b { font-size: 26px; line-height: 1; min-width: 0; overflow-wrap: anywhere; }
+.lk-on .pill { border: 0; background: none; padding: 0; gap: var(--sp-4); }
+.lk-on .pill a { flex: 0 0 auto; padding: 0 var(--sp-1); border-radius: 0; font-size: var(--fs-text); font-weight: var(--fw-bold); text-transform: uppercase; letter-spacing: .03em; }
+.lk-on .pill a:hover { background: none; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.lk-on .pill a.on { background: none; color: var(--fg); text-decoration: underline; text-decoration-thickness: 4px; text-underline-offset: 7px; }
+
+/* square, heavy buttons; the main one in the accent, a little askew */
+.lk-on .btn { border-radius: 0; border: 2px solid var(--fg); background: transparent; font-weight: var(--fw-bold); text-transform: uppercase; letter-spacing: .03em; }
+.lk-on .btn.solid { background: var(--acc); border-color: var(--acc); color: var(--on-acc); transform: rotate(-1.5deg); }
+.lk-on .btn.solid:hover { opacity: 1; background: var(--fg); border-color: var(--fg); color: var(--bg); }
+
+/* the opening: the name as the bill's headline with the moth beside it, the tagline on a pasted strip */
+.lk-on .fy-bill { width: 100%; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: center; gap: var(--sp-4); margin: 0 0 var(--sp-5); }
+.lk-on .fy-name { display: block; width: 100%; height: auto; max-height: min(340px, 62vw);   /* a short name does not grow into a wall */
+  overflow: visible; color: var(--fg); }
+.lk-on .fy-name text { font-family: var(--fy-type); font-weight: 900; font-size: 200px; font-stretch: condensed; fill: currentColor; }
+.lk-on .fy-moth { aspect-ratio: 3 / 2; transform: rotate(8deg) scale(.94); }
+.lk-on .fy-moth canvas { width: 100%; height: 100%; }
+.lk-on[data-look-playing] .fy-moth canvas { animation: fy-flap 2.8s ease-in-out infinite; }
+@keyframes fy-flap { 50% { transform: scaleX(.93) translateY(-1.5%); } }
+.lk-on [data-part~="hero"] { padding-top: var(--sp-8); }
+.lk-on [data-part~="hero"]:not(:has(> .why-col)) { display: block; }   /* no card about /why beside it: the bill takes the whole width */
+.lk-on [data-part~="hero"]:not(:has(> .why-col)) > .hero-l { padding: 0; }
+.lk-on [data-part~="hero"] .crumb { font-weight: var(--fw-bold); text-transform: uppercase; letter-spacing: .06em; }
+.lk-on [data-part~="hero"] h1 { width: fit-content; max-width: 100%; margin: 0; padding: .32em .6em .36em; background: var(--fg); color: var(--bg);
+  font: 900 clamp(15px, 1.9vw, 22px)/1.25 var(--sans); text-transform: uppercase; letter-spacing: .01em; text-wrap: balance; transform: rotate(-1.5deg); transform-origin: 0 50%; }
+.lk-on [data-part~="hero"] .next { background: none; border: 2px dashed var(--fg); border-radius: 0; font-weight: var(--fw-bold); transform: rotate(-1deg); }
+.lk-on [data-part~="hero"] .next .mono { font-weight: var(--fw-regular); }
+@media (max-width: 599px) {
+  .lk-on .fy-bill { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .lk-on .fy-moth { order: -1; width: 64%; justify-self: end; margin: 0 calc(var(--pad) * -.3) -2% 0; transform: rotate(10deg); }
+}
+
+/* the order of the bill: the name, the release picked for you, then the dates, then the rest of the music as small
+   prints. The music block keeps its box (the menu scrolls to it); the dates take a row of its grid after the feature.
+   Sections other than these keep the order the artist gave them, after the music */
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > * { grid-column: 1; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > [data-part~="hero"] { grid-row: 1; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > #music { grid-row: 2 / span 5; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > #live { grid-row: 3; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > #music > div { grid-row: 1; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > #music > #shared { grid-row: 3; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > #music > #releases { grid-row: 4; }
+.lk-on #app:has(> [data-part~="hero"]):has(> #music):has(> #live) > #music > #playlists { grid-row: 5; }
+
+/* the release picked for you: between two thick rules, its cover pasted up with a strip of tape */
+.lk-on .feat { border-top: 4px solid var(--fg); border-bottom: 4px solid var(--fg); padding: var(--sp-6) 0 var(--sp-6); }
+.lk-on .feat .f-cv { position: relative; transform: rotate(-3deg); margin: var(--sp-2) var(--sp-2) 0; }
+.lk-on .feat h2 { font-size: clamp(34px, 5.4vw, 68px); line-height: .92; margin-bottom: var(--sp-3); }
+.lk-on .feat .eyebrow { font-weight: var(--fw-bold); text-transform: uppercase; letter-spacing: .06em; }
+.lk-on :is(.feat .f-cv, .card)::before { content: ""; position: absolute; z-index: 1; top: -9px; left: 30%; width: 40%; height: 20px; pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 62%, transparent); border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); transform: rotate(4deg); }
+.lk-on .tracks { border-top: 3px solid var(--fg); }
+.lk-on .row > .tt > b { font-weight: var(--fw-bold); }
+
+/* section headings: big capitals over a thick rule */
+.lk-on .sec-h { border-bottom: 4px solid var(--fg); padding-bottom: var(--sp-2); }
+.lk-on .sec-h b { font-size: clamp(40px, 7vw, 78px); line-height: .9; }
+.lk-on .sec-h span { font-weight: var(--fw-bold); }
+.lk-on .chev { border-width: 0 3px 3px 0; border-color: var(--fg); width: 12px; height: 12px; }
+
+/* the rest of the music, the merch: a run of small prints, each pasted up a little askew */
+.lk-on :is(#releases, #playlists, #shared, #merch) .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-10) var(--sp-5); }
+@media (min-width: 760px) { .lk-on :is(#releases, #playlists, #shared, #merch) .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-12) var(--sp-7); } }
+.lk-on .card { position: relative; display: block; }
+.lk-on .grid > :nth-child(odd) .cv, .lk-on .grid > .card:nth-child(odd) .cv { transform: rotate(-2.4deg); }
+.lk-on .grid > :nth-child(even) .cv, .lk-on .grid > .card:nth-child(even) .cv { transform: rotate(2deg); }
+.lk-on .card .cv { box-shadow: 0 2px 0 color-mix(in srgb, var(--fg) 18%, transparent); }
+.lk-on .card h3 { margin-top: var(--sp-4); font-size: clamp(20px, 2.2vw, 26px); line-height: 1; }
+.lk-on .card .meta { font-weight: var(--fw-bold); }
+
+/* the dates: a torn strip of the bill, ink and paper turned round. Inside it every token is turned, so the page's own
+   rows, buttons and past dates follow without a colour of their own */
+.lk-on #live, .lk-on #player { --fy-ink: var(--fg); --fy-paper: var(--bg); --fy-acc: var(--acc); --fy-on-acc: var(--on-acc); }
+.lk-on #live > .wrap, .lk-on #player > * {
+  --fg: var(--fy-paper); --bg: var(--fy-ink); --body: var(--fy-paper); --mut: var(--fy-paper); --dim: color-mix(in srgb, var(--fy-paper) 55%, var(--fy-ink));
+  --line: color-mix(in srgb, var(--fy-paper) 40%, var(--fy-ink)); --panel: color-mix(in srgb, var(--fy-paper) 10%, var(--fy-ink)); --sunk: var(--panel);
+  --acc: var(--fy-paper); --on-acc: var(--fy-ink); --inv: var(--fy-paper); --on-inv: var(--fy-ink);
+  --hover: color-mix(in srgb, var(--fy-paper) 10%, transparent); --bubble: color-mix(in srgb, var(--fy-paper) 10%, var(--fy-ink)); color: var(--fg); }
+.lk-on #live { position: relative; margin: var(--sp-12) 0 var(--sp-6); padding-top: var(--sp-8); padding-bottom: var(--sp-10); background: var(--fy-ink); color: var(--fy-paper); }
+.lk-on :is(#live, #player)::before, .lk-on #live::after { content: ""; position: absolute; left: 0; right: 0; height: 10px; background: var(--fy-ink); pointer-events: none;
+  -webkit-mask: var(--fy-torn) 0 0 / 600px 100% repeat-x; mask: var(--fy-torn) 0 0 / 600px 100% repeat-x; }
+.lk-on :is(#live, #player)::before { bottom: calc(100% - 1px); }
+.lk-on #live::after { top: calc(100% - 1px); transform: scaleY(-1); -webkit-mask-position: 230px 0; mask-position: 230px 0; }
+.lk-on #live { --fy-dt: clamp(26px, 3vw, 38px); }
+.lk-on .show { grid-template-columns: calc(var(--fy-dt) * 5.4) minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-6); padding: var(--sp-5) 0; border-bottom: 2px solid var(--line); }
+.lk-on .show .dt { font-size: var(--fy-dt); line-height: 1; color: var(--fg); white-space: nowrap; }
+.lk-on .show b { display: block; font-size: clamp(24px, 3vw, 36px); line-height: 1; }
+.lk-on .show span { color: var(--fg); }
+.lk-on .show.past b { font-size: clamp(20px, 2.4vw, 26px); }
+.lk-on .show :is(.btn, a.btn) { border-style: dashed; transform: rotate(-3deg); }
+.lk-on #live summary { min-height: 44px; display: flex; align-items: center; font-weight: var(--fw-bold); text-transform: uppercase; }
+@media (max-width: 599px) {
+  .lk-on .show { grid-template-columns: minmax(0, 1fr) auto; }
+  .lk-on .show .dt { grid-column: 1 / -1; }
+}
+
+/* a release page: the cover pasted up askew, the title as a headline */
+.lk-on [data-part~="release"] .head .cv { transform: rotate(-2deg); box-shadow: 8px 8px 0 var(--fg); }
+.lk-on [data-part~="release"] .side h1 { font-size: clamp(44px, 7vw, 88px); line-height: .9; margin-top: var(--sp-7); }
+.lk-on [data-part~="release"] .side .meta { font-weight: var(--fw-bold); text-transform: uppercase; }
+
+/* the footer: under a thick rule */
+.lk-on #foot .wrap { border-top: 0; color: var(--fg); background: linear-gradient(var(--fg) 0 0) top / 100% 4px no-repeat; background-origin: content-box; background-clip: content-box; }
+
+/* the player: the torn-off stub at the bottom, ink and paper turned round, the play key in the accent.
+   The scissors (flyer.js) ride the waveform where the song is; the dashed line ahead of them is the rest of the song */
+.lk-on #player { background: var(--fy-ink); color: var(--fy-paper); border-top: 0; }
+.lk-on #player .pl-ctl button { color: var(--fg); }
+.lk-on #player .pl-ctl .pl-mode:not(.on) { color: var(--dim); }
+.lk-on #player .pl-ctl .pl-mode.on::after { background: var(--fg); }
+.lk-on #pl-play { background: var(--fy-acc); color: var(--fy-on-acc); border: 2px solid var(--fg); border-radius: 0; transform: rotate(-4deg); }
+.lk-on #pl-play:hover { opacity: 1; color: var(--fy-on-acc); transform: rotate(-2deg); }
+.lk-on #pl-title { font-size: 20px; line-height: 1.1; }
+.lk-on .pl-meta a, .lk-on .pl-time { color: var(--fg); }
+.lk-on .fy-cut { position: absolute; pointer-events: none; }
+.lk-on .fy-cut .fy-line { position: absolute; top: 50%; left: var(--x, 0); right: 0; border-top: 2px dashed var(--fg); opacity: .8; }
+.lk-on .fy-sc { position: absolute; top: 50%; left: max(16px, var(--x, 0px)); width: 30px; height: 30px; transform: translate(-60%, -50%); overflow: visible; }
+.lk-on .fy-sc-o { stroke: var(--bg); stroke-width: 5; }
+.lk-on .fy-sc-i { stroke: var(--fg); stroke-width: 2; }
+

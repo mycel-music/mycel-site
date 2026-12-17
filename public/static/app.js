@@ -3818,7 +3818,7 @@ const ADM_GROUPS = [
     ['merch', 'Merch', 'Things you sell elsewhere, with a link to the shop.', 'Everyone', 'shirts records posters'],
     ['deleted', 'Deleted tracks', 'What was deleted, when and why. The sync tool won’t bring them back.', 'Only you', 'removed log sync']]],
   ['Your page', [['profile', 'Profile', 'Your name, tagline, intro, bio and links: most of the text on your page.', 'Everyone', 'site artist name bio contact socials aliases genres'],
-    ['look', 'Look', 'Colours, type and background of your page.', 'Everyone', 'theme colours colors preset accent font background picture grain design'],
+    ['look', 'Look', 'Design, colours, type and background of your page.', 'Everyone', 'theme colours colors preset accent font background picture grain design field signal flyer tape'],
     ['sections', 'Sections', 'The order of the sections on your home page, which of them show, and the “Why this page exists” page.', 'Everyone', 'why mycel form home order hide show menu music mixes live press merch bio'],
     ['legal', 'Legal page', 'The name and address the law asks for.', 'Everyone', 'impressum address privacy']]],
   ['People', [['newsletter', 'Newsletter', 'Fans who asked for news by email.', 'Only you', 'mailing list subscribers csv export'],
@@ -4532,7 +4532,7 @@ async function viewAdmin(tab, quiet) {
         f('Other names you release under — comma-separated; tracks under these count as yours (for sale, tracklists, mixes)', 'aliases', { ph: 'Alias, Duo name' }),
         f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }),
         ...(st.credit_editable ? [f('Footer credit — “Made by …” instead of “Made with Mycel” (empty = Made with Mycel)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' })] : []))],
-      look: () => lookEditor(st),
+      look: async () => [await designPicker(st), await lookEditor(st)],
       sections: async () => [section('Sections on your home page', { about: 'Their order, and which of them show. The menu at the top of your page follows this order. A section with nothing in it stays hidden by itself. Changes save at once.', form: true },
           await sectionsEditor(st)),
         section('“Picked for you”', { form: true, about: 'The release shown large at the top of your home page, with a Play button. By itself it is a different public release on each visit. You can choose one that every visitor sees, or show none. ' + saves },
@@ -4732,6 +4732,61 @@ async function sectionsEditor(st) {
   draw();
   return el;
 }
+/* Admin → Look, first section: the design of the page (static/look.js, DESIGNS; the designs are static/looks/). Each one
+   is a small live picture of the artist's own home page (/?look=<name>, which only previews). Choosing one opens it
+   large to try, scroll and play before anything is saved; Field and Signal can draw another picture there, from a new
+   key. The design that was on before is kept (look_design_was), so going back is one click. */
+async function designPicker(st) {
+  const L = S.lookLib ||= await import('/static/look.js');
+  const el = h('div.dz');
+  const now = () => L.lookOf(st).design, was = () => L.DESIGNS[st.look_design_was || 'today'] ? (st.look_design_was || 'today') : 'today';
+  const key = () => L.keyOf(st);
+  const url = (d, k = key()) => `/?look=${d}&lkey=${k}`;
+  /* the page is drawn at a laptop's size and made small, so it shows as it is, not squeezed */
+  const shot = (d, k, cls = '') => { const f = h('iframe', { src: url(d, k), tabindex: -1, loading: 'lazy', title: '', inert: true }), box = h('span.dz-shot' + cls, { 'aria-hidden': 'true' }, f);
+    new ResizeObserver(() => { f.style.transform = `scale(${box.clientWidth / 1280})`; }).observe(box);   // a live measurement: the picture follows the card's width
+    return box; };
+  const save = async patch => {
+    Object.assign(st, patch); Object.assign(S.site.settings, patch);
+    try { await api('admin/settings', patch); } catch (e) { return toast(`Not saved: ${e.message}`); }
+    /* the page in this tab still has the design it was opened with: the next public page is loaded whole */
+    document.documentElement.dataset.lookStale = '1';
+    toast(`Your page now has the design ${L.DESIGNS[now()].name}`, { label: 'See your page', run: () => location.assign('/') });
+    draw();
+  };
+  const use = (d, k) => save({ look_design: d === 'today' ? '' : d, look_design_was: now() === 'today' ? '' : now(), ...(k != null && k !== key() ? { look_key: String(k) } : {}) });
+  function tryIt(d) {
+    const D = L.DESIGNS[d]; let k = key();
+    const big = h('iframe', { src: url(d, k), title: `Your page in the design ${D.name}` });
+    const keys = h('div.dz-keys');
+    const another = D.key && h('button.btn', { type: 'button', onclick: () => {
+      const r = Array.from({ length: 4 }, () => Math.floor(Math.random() * 1e9));
+      keys.replaceChildren(h('p.msg', 'Each picture grows from a number of your own. Choose one; it is kept in your site.'),
+        h('div.dz-key-row', r.map((n, i) => h('button.dz-key', { type: 'button', 'aria-label': `Picture ${i + 1}`, onclick: e => { k = n; big.src = url(d, k); keys.querySelectorAll('.dz-key').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } },
+          shot(d, n, '.dz-top')))));
+    } }, D.key === true ? 'Draw another' : '');
+    openModal(h('h2', `Try ${D.name}`), h('p.msg', D.about + ' This is your own page: scroll it, play something. Nothing changes for visitors until you choose it.'),
+      h('div.dz-big', big), keys,
+      h('div.actions', h('button.btn.solid', { type: 'button', onclick: () => { closeModal(); use(d, k); } }, `Use ${D.name}`), another,
+        h('button.btn', { type: 'button', onclick: closeModal }, `Keep ${L.DESIGNS[now()].name}`)));
+    $('#modal .sheet')?.classList.add('dz-sheet');
+  }
+  function draw() {
+    const cur = now(), back = was();
+    el.replaceChildren(section('Design', { about: 'How your page is arranged and drawn. Your colours, below, go with every design: the light and the dark version, the accent and your own. Try a design on your own page before you choose it.' },
+      h('div.dz-list', Object.entries(L.DESIGNS).map(([d, D]) => h('button.dz-card' + (d === cur ? '.on' : ''), { type: 'button', 'data-design': d, 'aria-pressed': String(d === cur),
+        onclick: () => d === cur ? null : tryIt(d) }, shot(d, key()), h('b', D.name, d === cur && h('small', ' · on your page')), h('small', D.about)))),
+      back !== cur && h('p.dz-back', h('button.btn', { type: 'button', onclick: () => use(back) }, `Back to ${L.DESIGNS[back].name}`), h('span.msg', `Your page had ${L.DESIGNS[back].name} before.`))));
+  }
+  draw();
+  return el;
+}
+/* after the design changed in Admin → Look, a public page is loaded whole, with the new design's files */
+document.addEventListener('click', e => {
+  const a = e.target.closest('a'); if (!document.documentElement.dataset.lookStale || !a || a.origin !== location.origin || a.pathname.startsWith('/admin') || /^\/(dl|api|media)\//.test(a.pathname)) return;
+  e.preventDefault(); e.stopImmediatePropagation(); location.assign(a.href);
+}, true);
+
 async function lookEditor(st) {
   const L = S.lookLib ||= await import('/static/look.js');
   const el = h('div.look'), draft = { light: null, dark: null };   // draft: own colours that are not readable yet, so not saved

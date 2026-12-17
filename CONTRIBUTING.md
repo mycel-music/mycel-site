@@ -146,6 +146,18 @@ in every change.
   or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist
   saves (`look_themes`) and their last own mix (`look_custom`) go to the owner's browser only (`OWNER_SETTINGS` in the worker). No artist's own
   look belongs in the presets.
+- **The page's design** (Today, Field, Signal, Flyer, Tape; `DESIGNS` in `look.js`, the setting `look_design`, chosen in
+  Admin → Look with `designPicker()`) is separate from its colours, which go with every design. Today writes nothing:
+  the page is then exactly as before, pixel for pixel. Another design is a stylesheet and a script of its own,
+  `static/looks/<name>.css` and `.js`, which the worker loads only when it is chosen (`designed()`), on top of
+  `static/looks/base.css` and `base.js`. They never change what `app.js` draws: `base.js` names the page's parts
+  (`data-part`, listed at its head) and hands the design the playing position; a design arranges and restyles those
+  parts, adds only drawings of its own (`data-look-own`) and never hides text. Every rule is under `.lk-on`, so the
+  admin keeps its own look. A design's drawing grows from the artist's key (`look_key`, `keyOf()`), kept in the site.
+  `?look=<name>&lkey=<n>` previews any page in a design. After a change to any of this, to `app.js`'s public pages or
+  to a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/looks.mjs`: a made-up artist with
+  real music (`demo.mjs`), every public page in every design, light and dark, four sizes, WebKit and Chromium, with
+  Today compared pixel for pixel to pictures made before the change (`BEFORE=<folder>`; make them with `SHOTS` first).
 - **Two sessions testing at once** need different ports: `TEST_PORT=<number>` (the tests use that one and the next).
 - **After a change to the storage meter or its cost** (`r2…`, `r2Shares()` for the sizes in Releases & playlists and Storage, and `storageSection()` in `app.js`, the `.r2-` styles,
   `storage_bytes`), run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/storage.mjs`. What Cloudflare gives

@@ -1,0 +1,36 @@
+/* What every design except Today shares (static/look.js, DESIGNS; the parts are named in static/looks/base.js).
+   Loaded after style.css and before the design's own stylesheet. Everything here is under .lk-on, which base.js puts
+   on <html> for the public pages only: the admin keeps its own look in every design.
+   Values are style.css's tokens; a design changes tokens and arranges the named parts, it never writes colours of its
+   own over text (the artist's colours, made readable by look.js, are the only ones). */
+
+/* things to tap are at least 44 px everywhere */
+.lk-on { --h-ctl: 46px; --h-ctl-s: 44px; --h-ic: 44px; }
+.lk-on .theme button, .lk-on .find, .lk-on .pl-ctl button, .lk-on .back { min-width: 44px; min-height: 44px; }
+.lk-on .sec-t, .lk-on .hero .next, .lk-on .feat h2 a { min-height: 44px; }
+.lk-on .feat h2 a { display: inline-block; }
+.lk-on :is(.row .ops > .ic, .row .ops > .btn.buy-t, .btn.sm.buy-t) { min-height: 44px; min-width: 44px; }
+.lk-on .pill a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.lk-on .brand { min-height: 44px; align-items: center; }
+.lk-on #foot a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
+
+/* from 800 px the player's left column is too narrow for six 44 px keys, the title and the time on one line: the title
+   and time take a line of their own over the keys, as on a phone; from 1100 px the cover stands beside both lines.
+   A design with its own player layout sets its own */
+@media (min-width: 800px) {
+  .lk-on .pl-main { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "meta time" "ctl ctl"; row-gap: var(--sp-1); }
+  .lk-on .pl-meta { grid-area: meta; } .lk-on .pl-time { grid-area: time; }
+  .lk-on .pl-ctl { grid-area: ctl; justify-content: space-between; }
+}
+@media (min-width: 1100px) {
+  .lk-on .pl-main { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "cover meta time" "cover ctl ctl"; }
+  .lk-on #pl-cover { grid-area: cover; }
+}
+
+/* a design's own pieces (data-look-own): drawings never take a tap or a reader's attention */
+.lk-on [data-look-own] canvas, .lk-on [data-look-own] svg.lk-art { display: block; pointer-events: none; }
+.lk-on .lk-vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lk-on *, .lk-on *::before, .lk-on *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

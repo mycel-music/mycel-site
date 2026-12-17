@@ -27,6 +27,24 @@ export const TYPES = {
   swiss: ['Swiss', 'Helvetica, as it was', 'var(--sans)'], editorial: ['Editorial', 'Georgia headings', 'var(--serif)'], typewriter: ['Typewriter', 'Mono headings', 'var(--mono)'],
 };
 export const BACKS = ['none', 'grain', 'picture'];
+/* The page's design (Admin → Your page → Look, above the colours): Today is the page as it always was and writes nothing.
+   The others are a stylesheet and a small script each, static/looks/<name>.css and .js, loaded only when chosen, on top of
+   static/looks/base.js (the named parts of the page, the playing position). tones: the look's own colours [background,
+   text, accent] for the light version; they stand in for Original and Ember while the artist has not picked others, so
+   another preset, accent or own colours always win. key: the look draws a picture of its own from a number of the
+   artist's (look_key), kept in the site, so no two artists get the same picture and it never needs the hub. */
+export const DESIGNS = {
+  today: { name: 'Today', about: 'Quiet paper and ink: your page as it has always been.' },
+  field: { name: 'Field', about: 'Your own stretch of land at the head of the page. The sun crosses it as a song plays.', key: true },
+  signal: { name: 'Signal', about: 'A listening station: the playing song leads, drawn as a figure of its own, with a round time dial.', key: true, tones: ['#edfbff', '#111833', '#095fe2'] },
+  flyer: { name: 'Flyer', about: 'A gig bill: big type, a cut-out moth, the dates up front and scissors on the seek line.', tones: ['#e1ff51', '#15151a', '#c3132d'] },
+  tape: { name: 'Tape', about: 'A dubbing desk: your name on a cassette that winds as the music plays, the songs in sides.', tones: ['#e8e5db', '#202124', '#c83613'] },
+};
+/* a look's own colours for the dark version, made from its light ones: the text colour deepened to the background, the
+   paper lightened to the text, the accent lifted */
+const toneOf = (t, mode) => mode === 'light' ? t : [mix(lum(t[0]) < .28 ? t[0] : t[1], '#000000', .53), mix(t[0], '#ffffff', .76), mix(t[2], '#ffffff', .3)];
+/* the key a site has before its artist drew another: made from its name, so it stays the same without being saved */
+export const keyOf = (st = {}) => /^\d{1,9}$/.test(st.look_key || '') ? +st.look_key : [...String(st.artist || '')].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0, 7) % 1e9;
 /* the home page's sections that can be moved and hidden, in the order they have had so far */
 export const SECTIONS = [['music', 'Music'], ['mixes', 'Mixes'], ['live', 'Live'], ['press', 'Press'], ['merch', 'Merch'], ['bio', 'Bio']];
 export const MIN_TEXT = 4.5, MIN_ACCENT = 3;
@@ -62,7 +80,7 @@ export function lookOf(st = {}) {
     preset: PRESETS[st.look_preset] ? st.look_preset : 'original', accent: ACCENTS[st.look_accent] ? st.look_accent : 'ember',
     mine: { light: own(mine.light), dark: own(mine.dark) },
     back: BACKS.includes(st.look_back) ? st.look_back : 'none', backV: /^\d{1,16}$/.test(st.look_back_v || '') ? st.look_back_v : '',
-    type: TYPES[st.look_type] ? st.look_type : 'swiss',
+    type: TYPES[st.look_type] ? st.look_type : 'swiss', design: DESIGNS[st.look_design] ? st.look_design : 'today',
     dim: Math.min(DIM[1], Math.max(DIM[0], Math.round(+st.look_dim) || DIM[2])),   // how much of the picture shows, in percent
     order: [...first, ...keys.filter(k => !first.includes(k))], hidden: [...new Set(list(st.look_hidden))],
   };
@@ -74,24 +92,29 @@ export const sectionsOf = st => { const l = lookOf(st); return l.order.filter(k 
 
 /* The three colours a mode starts from, and whether they are the artist's own */
 export function basics(look, mode) {
-  const p = PRESETS[look.preset][mode], m = look.mine[mode] || {};
-  return { bg: m.bg || p[0], fg: m.fg || p[2], acc: m.acc || ACCENTS[look.accent][mode === 'dark' ? 2 : 1], ownBase: !!(m.bg || m.fg), ownAcc: !!m.acc };
+  const p = PRESETS[look.preset][mode], m = look.mine[mode] || {}, t = toneSet(look, mode), ta = t && look.accent === 'ember';
+  return { bg: m.bg || (t ? t[0] : p[0]), fg: m.fg || (t ? t[1] : p[2]), acc: m.acc || (ta ? t[2] : ACCENTS[look.accent][mode === 'dark' ? 2 : 1]), ownBase: !!(m.bg || m.fg || t), ownAcc: !!m.acc };
 }
+/* the look's own colours, while the artist keeps Original */
+const toneSet = (look, mode) => look.preset === 'original' && DESIGNS[look.design]?.tones ? toneOf(DESIGNS[look.design].tones, mode) : null;
 /* Every colour token of one mode. Whatever was saved, the text and the accent come out readable.
    asIs: for the editor's preview, which shows colours as they were picked, readable or not. */
 export function palette(look, mode, asIs) {
   const p = PRESETS[look.preset][mode], b = basics(look, mode), bg = b.bg, light = isLight(bg);
-  const fg = asIs ? b.fg : fixed(b.fg, bg, MIN_TEXT), acc = asIs ? b.acc : fixed(b.acc, bg, MIN_ACCENT);
+  /* a design other than Today also writes its quiet text, the accent and the superfan colour in text's contrast (4.5 : 1):
+     the designs use them for words. Today keeps the colours it always had */
+  const strict = !asIs && look.design && look.design !== 'today';
+  const fg = asIs ? b.fg : fixed(b.fg, bg, MIN_TEXT), acc = asIs ? b.acc : fixed(b.acc, bg, strict ? MIN_TEXT : MIN_ACCENT);
   const panel = b.ownBase ? mix(bg, fg, .05) : p[1];
   const on = c => contrast(c, '#ffffff') >= contrast(c, '#111111') ? '#ffffff' : '#111111';
   const quiet = c => { let x = fixed(c, bg, MIN_TEXT); if (contrast(x, panel) < MIN_TEXT) x = fixed(x, panel, MIN_TEXT); return x; };
-  const ex = fixed(EX[light ? 'light' : 'dark'], bg, MIN_ACCENT);
+  const ex = fixed(EX[light ? 'light' : 'dark'], bg, strict ? MIN_TEXT : MIN_ACCENT);
   return { bg, panel, sunk: mix(bg, '#000000', light ? .04 : .28), 'art-bg': light ? mix(bg, '#000000', .06) : mix(bg, '#ffffff', .025),
-    fg, body: mix(fg, bg, .13), mut: b.ownBase ? quiet(mix(fg, bg, .38)) : p[3], dim: mix(fg, bg, .6), line: b.ownBase ? mix(bg, fg, .18) : p[4],
+    fg, body: mix(fg, bg, .13), mut: b.ownBase ? quiet(mix(fg, bg, .38)) : strict ? quiet(p[3]) : p[3], dim: mix(fg, bg, .6), line: b.ownBase ? mix(bg, fg, .18) : p[4],
     acc, 'on-acc': on(acc), inv: fg, 'on-inv': light ? panel : bg, ex, 'on-ex': on(ex), wave: mix(bg, fg, .16), 'wave-on': fg, light };
 }
 /* is this mode still the stylesheet's own? Then nothing is written for its colours */
-const asShipped = (look, mode) => look.preset === 'original' && look.accent === 'ember' && !look.mine[mode];
+const asShipped = (look, mode) => look.preset === 'original' && look.accent === 'ember' && !look.mine[mode] && look.design === 'today';
 /* the fine texture of "Grain": noise in the text's colour, as a picture the size of a tile */
 const grain = dark => { const v = dark ? 1 : 0;
   return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 .55 -.16'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E")`; };
@@ -105,7 +128,7 @@ export function lookCss(look) {
     const set = [], shipped = asShipped(look, mode);
     if (!shipped) { const p = palette(look, mode);
       /* Original with another accent keeps every other colour of the stylesheet */
-      if (look.preset === 'original' && !basics(look, mode).ownBase) set.push(`--acc:${p.acc}`, `--on-acc:${p['on-acc']}`);
+      if (look.preset === 'original' && !basics(look, mode).ownBase && look.design === 'today') set.push(`--acc:${p.acc}`, `--on-acc:${p['on-acc']}`);
       else { for (const k in p) if (k !== 'light') set.push(`--${k}:${p[k]}`);
         set.push(`--chev:${chev(p.mut)}`, `color-scheme:${p.light ? 'light' : 'dark'}`); } }
     if (look.back === 'grain') set.push(`--grain:${grain(shipped ? mode === 'dark' : !palette(look, mode).light)}`);
@@ -159,6 +182,8 @@ export function checkSetting(key, value) {
   if (key === 'look_preset') return PRESETS[v] ? v : bad('Unknown preset.');
   if (key === 'look_accent') return ACCENTS[v] ? v : bad('Unknown accent.');
   if (key === 'look_type') return TYPES[v] ? v : bad('Unknown type.');
+  if (key === 'look_design' || key === 'look_design_was') return !v || DESIGNS[v] ? (v === 'today' ? '' : v) : bad('Unknown look.');
+  if (key === 'look_key') return /^\d{0,9}$/.test(v) ? v : bad('The key of a picture is a whole number.');
   if (key === 'look_back') return BACKS.includes(v) ? v : bad('Unknown background.');
   if (key === 'look_back_v') return /^\d{0,16}$/.test(v) ? v : bad('Bad picture version.');
   if (key === 'look_order' || key === 'look_hidden') return list();

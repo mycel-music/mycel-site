@@ -22,7 +22,7 @@
  * does a handful of queries (batched where possible) and only pipes audio bytes, never touches them.
  */
 import TEMPLATE from '../templates/index.html';
-import { lookOf, lookCss, themeColors, sectionsOf, checkSetting } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
+import { lookOf, lookCss, themeColors, sectionsOf, checkSetting, DESIGNS, keyOf } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
 import { PLACE_FIELDS, countryCode, placeOf } from '../public/static/places.js';   // where a mix was recorded: one file for the Worker and the page
 import SEED from '../seed.json';
 import UPDATES from '../updates.json';
@@ -48,7 +48,7 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '',   // the tip card's own words and amounts (in cents, '300,500,1000'); empty: the standard ones (TIP in app.js)
   fan_price: '', fan_text: '',
-  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '',   // Admin → Your page → Look (static/look.js)
+  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '', look_design: '', look_key: '', look_design_was: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
   site_url: '',   // the main address (Admin → Set-up → Domain); fills itself, see ownAddress()
@@ -65,7 +65,7 @@ const PUBLIC_SETTINGS = Object.keys(DEFAULTS);
 const CREDIT_KEYS = ['credit_name', 'credit_url'];
 const creditOn = env => env.FOOTER_CREDIT === 'editable';
 const withCredit = (env, settings) => { if (creditOn(env)) settings.credit_editable = true; else for (const k of CREDIT_KEYS) delete settings[k]; return settings; };
-const OWNER_SETTINGS = ['look_custom', 'look_themes', 'keep_originals', 'first_steps', 'adm_menu'];   // saved with the others, sent to the owner's browser only
+const OWNER_SETTINGS = ['look_custom', 'look_themes', 'look_design_was', 'keep_originals', 'first_steps', 'adm_menu'];   // saved with the others, sent to the owner's browser only
 const COOKIE = 'site_s';   // the session cookie
 const P_FIELDS = ['title', 'slug', 'kind', 'artist', 'label', 'catno', 'date', 'notes', 'links', 'visibility', 'download', 'stems', 'soon', 'blurb', 'mood', 'tracklist', 'credit', ...PLACE_FIELDS];
 const T_FIELDS = ['title', 'artist', 'remixer', 'bpm', 'key', 'isrc', 'year', 'genre', 'notes', 'lyrics', 'links', 'stage'];
@@ -3165,6 +3165,12 @@ async function crawlerView(c, s, base, p) {
   return { ld: ldScript(ld), html };
 }
 
+/* A design other than Today (static/looks/): its name on <html>, its stylesheet after style.css and its script, with what
+   they share (base.css, base.js), before app.js. Today writes nothing, so the page stays exactly as it was. */
+const designed = (html, d, key) => d === 'today' ? html : html.replace('<html lang="en">', `<html lang="en" data-look="${d}" data-look-key="${+key}">`)
+  .replace('<link rel="stylesheet" href="/static/style.css">', `<link rel="stylesheet" href="/static/style.css">\n<link rel="stylesheet" href="/static/looks/base.css">\n<link rel="stylesheet" href="/static/looks/${d}.css">`)
+  .replace('<script src="/static/app.js"></script>', `<script src="/static/looks/base.js"></script>\n<script src="/static/looks/${d}.js"></script>\n<script src="/static/app.js"></script>`);
+
 async function shell(c) {
   const s = await c.settings(), base = canonBase(c), path = c.url.pathname;
   const onCanon = isCanon(c);
@@ -3214,8 +3220,10 @@ async function shell(c) {
   // Cloudflare Web Analytics: cookie-free, no personal profiles; only when a token is set in Admin → Activity → Visitors
   const beacon = /^[\w-]{10,64}$/.test(s.analytics_token || '') ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${s.analytics_token}"}'></script>` : '';
   /* the look: its colours are in the page itself, after the stylesheet, so no visitor sees the standard colours first */
-  const look = lookOf(s), css = lookCss(look), [tl, td] = themeColors(look);
-  return new Response(TEMPLATE.replace("'#e9e8e0':'#121311'", `'${tl}':'${td}'`).replace('</head>', `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', head).replace('<main id="app"></main>', `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', `<title>${esc(title)}</title>`).replace('content="Mycel"', `content="${esc(s.artist)}"`).replace('</body>', beacon + '</body>'),
+  /* ?look= (with ?lkey=, a key not drawn yet): the owner's previews in Admin → Look show the page in another design */
+  const tryLook = DESIGNS[c.q.get('look')] ? c.q.get('look') : null, tryKey = /^\d{1,9}$/.test(c.q.get('lkey') || '') ? c.q.get('lkey') : null;
+  const look = lookOf(tryLook ? { ...s, look_design: tryLook } : s), css = lookCss(look), [tl, td] = themeColors(look);
+  return new Response(designed(TEMPLATE, look.design, tryKey || keyOf(s)).replace("'#e9e8e0':'#121311'", `'${tl}':'${td}'`).replace('</head>', `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', head).replace('<main id="app"></main>', `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', `<title>${esc(title)}</title>`).replace('content="Mycel"', `content="${esc(s.artist)}"`).replace('</body>', beacon + '</body>'),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
 }
 

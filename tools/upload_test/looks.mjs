@@ -1,0 +1,247 @@
+/* The artist looks (Admin → Your page → Look; static/looks/): on a local site with a made-up artist and real music
+   (demo.mjs), every public page in every look, light and dark, phone and laptop, in WebKit and Chromium.
+   PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/looks.mjs
+     SHOTS=<folder>    also saves pictures of every page
+     ONLY=today,field  only these looks (today is the look every site starts with); ENGINES=webkit only that browser
+     BEFORE=<folder>   pictures of today's look made before a change: every one must be the same, pixel for pixel
+     SERVE=1           only make the site and keep it running, to look at it by hand */
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { inflateSync, deflateSync, crc32 } from 'node:zlib';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startSite } from './site.mjs';
+import { seedDemo, SHARE } from './demo.mjs';
+
+const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
+const dir = mkdtempSync(join(tmpdir(), 'mycel-looks-')), shots = process.env.SHOTS, before = process.env.BEFORE;
+if (shots) mkdirSync(shots, { recursive: true });
+let n = 0, bad = 0;
+const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
+
+const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape'].filter(l => !process.env.ONLY || process.env.ONLY.split(',').includes(l));
+const PAGES = [['home', '/'], ['release', '/p/under-the-orchard'], ['single', '/p/hyphae'], ['playlist', '/p/night-walks'], ['mix', '/p/cellar-session'],
+  ['locked', '/p/spore-prints'], ['private', `/p/greenhouse-demos?k=${SHARE}`], ['signin', '/signin']];
+const SIZES = [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]];
+/* the designs are also looked at on the smallest phone, a phone held sideways and a tablet (home and a release) */
+const MORE = [['small', { width: 320, height: 568 }], ['sideways', { width: 844, height: 390 }], ['tablet', { width: 960, height: 720 }]];
+
+const site = await startSite(dir, { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret' } });
+try {
+  await seedDemo(site, dir);
+  /* the same page on every visit: the release at the top is chosen, not drawn, and /why's moving picture is away */
+  await site.api('POST', '/api/admin/settings', { home_pick: 'pl-under-the-orchard', why: 'off' });
+  if (process.env.SERVE) {
+    console.log(`\n  The site runs at ${site.front}  (admin password ${site.secrets.ADMIN_PASSWORD}). Ctrl-C ends it.`);
+    await new Promise(() => {});
+  }
+  for (const engine of (process.env.ENGINES || 'webkit,chromium').split(',')) {
+    const browser = await pw[engine].launch();
+    for (const look of LOOKS) {
+      if (look !== 'today') check(!(await site.api('POST', '/api/admin/settings', { look_design: look })).error, `${look}: chosen`);
+      else await site.api('POST', '/api/admin/settings', { look_design: '' }).catch(() => {});
+      for (const [sz, vp] of [...SIZES, ...(look === 'today' ? [] : MORE)]) for (const theme of ['light', 'dark']) {
+        if (MORE.some(m => m[0] === sz) && theme === 'dark') continue;
+        const at = `${engine} ${look} ${sz} ${theme}`;
+        const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, hasTouch: sz === 'phone', reducedMotion: 'reduce' });
+        /* the page's clock stands at 3 p.m. today: the private page greets by the hour of the day ("Good afternoon") */
+        const three = new Date(); three.setHours(15, 0, 0, 0); await ctx.clock.setFixedTime(three);
+        await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
+        const page = await ctx.newPage(), errs = [], outside = [];
+        page.on('pageerror', e => errs.push(String(e)));
+        page.on('request', r => { if (!r.url().startsWith(site.front) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) outside.push(r.url()); });
+        for (const [name, path] of PAGES) {
+          if (MORE.some(m => m[0] === sz) && !['home', 'release'].includes(name)) continue;
+          /* what today's page shows, to compare: every text it has must still be there, and seen, in a design */
+          let was = null;
+          if (look !== 'today') { await page.goto(site.front + path + (path.includes('?') ? '&' : '?') + 'look=today'); await page.waitForLoadState('networkidle'); await page.waitForTimeout(300); was = await page.evaluate(texts); }
+          await page.goto(site.front + path); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
+          if (look !== 'today') await design(page, `${at} ${name}`, look, name, was, sz);
+          const file = `${engine}-${look}-${sz}-${theme}-${name}.png`;
+          const pic = await page.screenshot({ fullPage: true });   // one picture: the one kept is the one compared
+          if (shots) writeFileSync(join(shots, file), pic);
+          if (look === 'today' && before) {
+            const old = join(before, file);
+            if (!existsSync(old)) check(false, `${at} ${name}: a picture from before`, old);
+            else {
+              /* blurred pictures (a locked release's cover, filter: blur) are left out: WebKit draws a blur a little differently from
+                 run to run. Proof: two runs of the unchanged old version, on 15 and 16 Dec 2026, differed in exactly that cover's box
+                 and nowhere else. Every other pixel must be the same, and the pixels left out are counted in the result */
+              const blur = await page.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => getComputedStyle(e).filter.includes('blur'))
+                .map(e => e.getBoundingClientRect()).filter(r => r.width && r.height).map(r => [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY].map(Math.round)));
+              const d = same(pic, readFileSync(old), join(shots || tmpdir(), 'diff-' + file), blur);
+              check(d === true || /^0 pixels/.test(d), `${at} ${name}: today's look is the same as before, pixel for pixel`, d === true ? '' : d); }
+          }
+        }
+        check(!errs.length, `${at}: no errors`, errs.join(' | '));
+        check(!outside.length, `${at}: nothing asked from another website`, outside.join(' '));
+        await ctx.close();
+      }
+    }
+    await admin(browser, engine);
+    await browser.close();
+  }
+} finally { if (!process.env.SERVE) { await site.stop(); rmSync(dir, { recursive: true, force: true }); } }
+console.log(`\n${n - bad} of ${n} checks passed`);
+process.exit(bad ? 1 : 0);
+
+/* Admin → Look: the designs as live pictures, trying one, choosing it, going back in one click, drawing another picture */
+async function admin(browser, engine) {
+  await site.api('POST', '/api/admin/settings', { look_design: '', look_design_was: '', look_key: '' });
+  for (const [sz, vp] of SIZES) {
+    const at = `${engine} admin ${sz}`, ctx = await browser.newContext({ viewport: vp, hasTouch: sz === 'phone' });
+    await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
+    const page = await ctx.newPage(), errs = []; page.on('pageerror', e => errs.push(String(e)));
+    await page.goto(site.front + '/admin/look'); await page.waitForSelector('.dz-card'); await page.waitForTimeout(1500);
+    const cards = await page.locator('.dz-card').evaluateAll(cs => cs.map(c => [c.dataset.design, c.getAttribute('aria-pressed'), c.querySelector('iframe')?.getAttribute('src')]));
+    check(cards.map(c => c[0]).join() === 'today,field,signal,flyer,tape' && cards[0][1] === 'true' && cards.every(c => c[2]?.startsWith('/?look=' + c[0])), `${at}: five designs, each a picture of the artist's own page, Today on`, JSON.stringify(cards));
+    check(await page.locator('.look-presets').count() === 1, `${at}: the colours are under them`);
+    if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-look.png`) });
+    await page.locator('.dz-card[data-design="field"]').click(); await page.waitForSelector('.dz-sheet iframe');
+    check((await site.api('GET', '/api/site')).settings.look_design === '', `${at}: trying a design saves nothing`);
+    await page.locator('.dz-sheet .btn', { hasText: 'Draw another' }).click(); await page.waitForTimeout(400);
+    check(await page.locator('.dz-key').count() === 4, `${at}: Draw another shows four pictures to choose from`);
+    await page.locator('.dz-key').nth(2).click();
+    const k = (await page.locator('.dz-sheet .dz-big iframe').getAttribute('src')).match(/lkey=(\d+)/)[1];
+    if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-try.png`) });
+    await page.locator('.dz-sheet .btn.solid').click(); await page.waitForTimeout(800);
+    let st = (await site.api('GET', '/api/site')).settings;
+    check(st.look_design === 'field' && st.look_key === k && st.look_design_was === '', `${at}: Use saves the design and the picture chosen`, JSON.stringify([st.look_design, st.look_key, k]));
+    const html = await (await fetch(site.front + '/')).text();
+    check(html.includes('data-look="field"') && html.includes(`data-look-key="${k}"`), `${at}: the page now has it`);
+    await page.locator('.dz-back .btn').click(); await page.waitForTimeout(800);
+    st = (await site.api('GET', '/api/site')).settings;
+    check(st.look_design === '' && st.look_design_was === 'field' && await page.locator('.dz-card.on').getAttribute('data-design') === 'today', `${at}: Back to Today is one click`, JSON.stringify([st.look_design, st.look_design_was]));
+    check(!(await (await fetch(site.front + '/')).text()).includes('data-look'), `${at}: and the page is as it always was`);
+    check(!errs.length, `${at}: no errors`, errs.join(' | '));
+    await ctx.close();
+  }
+}
+
+/* the texts a page shows, each once: what is in the header, the page and the footer and has a size on the screen */
+function texts() {
+  const seen = new Set();
+  for (const root of document.querySelectorAll('#top, #app, #foot')) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) { const t = n.textContent.replace(/\s+/g, ' ').trim(), el = n.parentElement;
+      if (t.length < 2 || !el || el.closest('[data-look-own], script, style, .fx, details:not([open]) > :not(summary), .closed .sec-b')) continue;
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el); if (r.width && r.height && cs.visibility !== 'hidden') seen.add(t); }
+  }
+  return [...seen];
+}
+/* the checks for a design on one page */
+async function design(page, at, look, name, was, sz) {
+  const g = await page.evaluate(([look, was]) => {
+    const vis = el => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && +cs.opacity > .05; };
+    const num = c => { if (c.startsWith('color(srgb')) { const v = c.slice(11).split(/[\s/)]+/).filter(Boolean).map(Number); return [v[0] * 255, v[1] * 255, v[2] * 255, v[3] ?? 1]; }
+      const v = (c.match(/[\d.]+/g) || []).map(Number); return [v[0], v[1], v[2], v[3] ?? 1]; };
+    const lum = c => { const [r, g, b] = c.slice(0, 3).map(v => v / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+    const over = (a, b) => [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
+    const back = el => { let c = [255, 255, 255, 0], layers = [];
+      for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.backgroundImage !== 'none' && !e.matches('html, body')) return null; const b = num(cs.backgroundColor); if (b[3] > 0) { layers.push(b); if (b[3] >= 1) break; } }
+      layers.push(num(getComputedStyle(document.documentElement).backgroundColor)); c = layers.pop(); while (layers.length) c = over(layers.pop(), c); return c; };
+    const low = [];
+    for (const el of document.querySelectorAll('#top *, #app *, #foot *, #player *')) {
+      if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 1) || !vis(el) || el.closest('[disabled], [aria-disabled="true"], .off, .fog-list, .locked .tracks, .fx, img')) continue;
+      const cs = getComputedStyle(el), b = back(el); if (!b) continue;
+      const c = over(num(cs.color), b), r = (Math.max(lum(c), lum(b)) + .05) / (Math.min(lum(c), lum(b)) + .05), big = parseFloat(cs.fontSize) >= 24 || (parseFloat(cs.fontSize) >= 18.6 && +cs.fontWeight >= 600);
+      if (r < (big ? 3 : 4.5)) low.push(`${el.tagName.toLowerCase()}.${el.className} "${el.textContent.trim().slice(0, 24)}" ${r.toFixed(2)}`);
+    }
+    const small = [...document.querySelectorAll('#top a, #top button, #app a, #app button, #app input, #app [role=slider], #player button, #player [role=slider], #foot a')]
+      .filter(el => vis(el) && !el.closest('p, .msg, small, .meta, .credit, label.inline, .notes') && el.type !== 'checkbox' && el.type !== 'hidden' && !el.closest('[inert]'))
+      .map(el => [el, el.getBoundingClientRect()]).filter(([, r]) => r.width < 43.5 || r.height < 43.5).map(([el, r]) => `${el.tagName.toLowerCase()}.${el.className} "${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 18)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+    const now = new Set(), missing = [];
+    const w = []; for (const root of document.querySelectorAll('#top, #app, #foot')) { const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n; (n = tw.nextNode());) { const el = n.parentElement, t = n.textContent.replace(/\s+/g, ' ').trim();
+      if (el && t && vis(el)) now.add(t); } }
+    /* a list folded under "Show more" fills whole rows, so a design with more columns may fold one more card: it is there, one tap away */
+    const folded = new Set(); for (const sec of document.querySelectorAll('section:not(.all):has(.more-all)')) { const tw = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+      for (let n; (n = tw.nextNode());) folded.add(n.textContent.replace(/\s+/g, ' ').trim()); }
+    for (const t of was || []) if (!now.has(t) && !folded.has(t)) missing.push(t);
+    return { look: document.documentElement.dataset.look, css: [...document.styleSheets].some(x => (x.href || '').endsWith(`/looks/${look}.css`)), wide: document.documentElement.scrollWidth - innerWidth,
+      low: [...new Set(low)].slice(0, 8), small: [...new Set(small)].slice(0, 8), missing: missing.slice(0, 8) };
+  }, [look, was]);
+  check(g.look === look && g.css, `${at}: the page has the design ${look} and its stylesheet`, JSON.stringify(g));
+  check(g.wide <= 1, `${at}: nothing reaches out sideways`, `${g.wide} px`);
+  check(!g.missing.length, `${at}: every text of today's page is there, and seen`, g.missing.join(' | '));
+  check(!g.low.length, `${at}: every text can be read (4.5 : 1, large text 3 : 1)`, g.low.join(' | '));
+  check(!g.small.length, `${at}: every thing to tap is at least 44 px`, g.small.join(' | '));
+  if (name === 'home') check(await page.locator('[data-look-own]').count() > 0 || look === 'today', `${at}: the design's own piece is drawn`);
+  if (name === 'release' && sz !== 'sideways') {
+    await page.locator('.pl-page .side .btn.solid').first().click(); await page.waitForTimeout(1200);
+    const a = await page.evaluate(() => { const x = document.querySelector('body > audio'); return { playing: !!x && !x.paused, t: x?.currentTime || 0, d: x?.duration || 0 }; });
+    check(a.playing && a.d > 0, `${at}: Play plays`, JSON.stringify(a));
+    const bar = await page.evaluate(() => { const r = s => { const e = document.querySelector(s); const b = e && e.getBoundingClientRect(); return b && b.width ? b : null; };
+      const t = r('#pl-title'), w = r('#wave'), tm = r('.pl-time'), hit = (a, b) => a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      return { title: t ? Math.round(t.width) : 0, over: hit(w, tm) || hit(w, t) }; });
+    check(bar.title >= 90 && !bar.over, `${at}: the player shows the title, and the seek line covers neither title nor time`, JSON.stringify(bar));
+    /* the seek line, or where a design hides it (Signal on a phone), the round dial in its place: halfway is its bottom */
+    const wave = page.locator('#wave'), dial = page.locator('#player [role=slider]').first();
+    if (await wave.isVisible()) { const box = await wave.boundingBox(); await page.mouse.click(box.x + box.width * .5, box.y + box.height / 2); }
+    else if (await dial.isVisible()) { const box = await dial.boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height * .92); }
+    await page.waitForTimeout(400);
+    const t = await page.evaluate(() => { const x = document.querySelector('body > audio'); return x.currentTime / x.duration; });
+    check(Math.abs(t - .5) < .08, `${at}: a click halfway along the seek line goes halfway into the song`, t.toFixed(2));
+    await page.evaluate(() => document.querySelector('body > audio').pause());
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(300);
+    const end = await page.evaluate(() => { const f = [...document.querySelectorAll('#foot a, #foot span')].filter(x => x.getBoundingClientRect().height).pop(), pl = document.getElementById('player');
+      return { last: f ? f.getBoundingClientRect().bottom : 0, player: pl && !pl.hidden ? pl.getBoundingClientRect().top : innerHeight }; });
+    check(end.last <= end.player + .5, `${at}: the player never covers the last words of the page`, JSON.stringify(end));
+    const buy = page.locator('.pl-page .side .btn', { hasText: /^Buy/ }).first();
+    if (await buy.count()) { await buy.click(); await page.waitForTimeout(700); check(await page.locator('.dlg.buy').isVisible().catch(() => false), `${at}: Buy opens the Buy window`); await page.keyboard.press('Escape'); }
+  }
+  /* the drawings: Field's sun, Signal's figure and Tape's reels follow the song; Field and Signal grow from the key */
+  if (name === 'home' && sz === 'phone') {
+    /* the drawing itself: a canvas where the design has one (Signal's play box beside it holds an SVG icon, not a drawing) */
+    const withCanvas = page.locator('[data-look-own]').filter({ has: page.locator('canvas') });
+    const own = (await withCanvas.count() ? withCanvas : page.locator('[data-look-own]').filter({ has: page.locator('svg') })).first();
+    if (['field', 'signal', 'tape'].includes(look) && await own.count()) {
+      await page.locator('.feat .btn.solid').first().click(); await page.waitForTimeout(1000);
+      const at1 = async p => { await page.evaluate(p => { const a = document.querySelector('body > audio'); a.pause(); a.currentTime = a.duration * p; }, p); await page.waitForTimeout(500); await own.scrollIntoViewIfNeeded(); return own.screenshot(); };
+      check(Buffer.compare(await at1(.1), await at1(.9)) !== 0, `${at}: the drawing follows the song`);
+    }
+    if (['field', 'signal'].includes(look)) {
+      const pic = async k => { await page.goto(`${page.url().split('?')[0]}?look=${look}&lkey=${k}`); await page.waitForLoadState('networkidle'); await page.waitForTimeout(600);
+        const o = page.locator('[data-look-own]').filter({ has: page.locator('canvas') }).first(); await o.scrollIntoViewIfNeeded(); return o.screenshot(); };
+      check(Buffer.compare(await pic(11), await pic(12)) !== 0, `${at}: another key draws another picture`);
+    }
+  }
+  if (name === 'locked') check(await page.getByRole('button', { name: /superfan/i }).first().isVisible().catch(() => false), `${at}: a locked release says how to open it`);
+}
+
+/* the page as it is now against a picture from before: the same size and every pixel the same */
+/* two pictures compared pixel by pixel, decoded here and not in a browser (a canvas may round colours); where they differ,
+   a copy of the new picture with every differing pixel in red is written to `mark` */
+function same(a, b, mark, skip = []) {
+  const [x, y] = [png(a), png(b)];
+  if (x.w !== y.w || x.h !== y.h) return `size ${x.w}x${x.h}, before ${y.w}x${y.h}`;
+  let box = null, k = 0, left = 0; const out = Buffer.from(x.px);
+  for (let i = 0; i < x.px.length; i += 4) if (x.px.readUInt32BE(i) !== y.px.readUInt32BE(i)) {
+    const px = i / 4 % x.w, py = Math.floor(i / 4 / x.w);
+    if (skip.some(([l, t, r, btm]) => px >= l && px < r && py >= t && py < btm)) { left++; continue; }
+    k++; out.writeUInt32BE(0xff0000ff, i);
+    box = box ? [Math.min(box[0], px), Math.min(box[1], py), Math.max(box[2], px), Math.max(box[3], py)] : [px, py, px, py]; }
+  if (!box) return left ? `0 pixels differ (${left} inside blurred pictures left out)` : true;
+  writeFileSync(mark, toPng(x.w, x.h, out));
+  return `${k} pixels differ, within ${box.join(',')}, marked in ${mark}`;
+}
+/* PNG as Playwright writes it (8 bit, RGB or RGBA, not interlaced) to RGBA, and back */
+function png(buf) {
+  let o = 8, w = 0, h = 0, ct = 0; const idat = [];
+  while (o < buf.length) { const n = buf.readUInt32BE(o), t = buf.toString('latin1', o + 4, o + 8), d = buf.subarray(o + 8, o + 8 + n);
+    if (t === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); ct = d[9]; if (d[8] !== 8 || d[12]) throw new Error('png: 8 bit, not interlaced only'); }
+    else if (t === 'IDAT') idat.push(d); o += 12 + n; }
+  const bpp = ct === 6 ? 4 : 3, row = w * bpp, raw = inflateSync(Buffer.concat(idat)), px = Buffer.alloc(w * h * 4), cur = Buffer.alloc(row), prev = Buffer.alloc(row);
+  for (let r = 0; r < h; r++) { const f = raw[r * (row + 1)], src = raw.subarray(r * (row + 1) + 1, (r + 1) * (row + 1));
+    for (let i = 0; i < row; i++) { const l = i >= bpp ? cur[i - bpp] : 0, u = prev[i], ul = i >= bpp ? prev[i - bpp] : 0;
+      const pa = Math.abs(u - ul), pb = Math.abs(l - ul), pc = Math.abs(l + u - 2 * ul);
+      cur[i] = (src[i] + [0, l, u, (l + u) >> 1, pa <= pb && pa <= pc ? l : pb <= pc ? u : ul][f]) & 255; }
+    for (let c = 0; c < w; c++) { const q = (r * w + c) * 4; px[q] = cur[c * bpp]; px[q + 1] = cur[c * bpp + 1]; px[q + 2] = cur[c * bpp + 2]; px[q + 3] = bpp === 4 ? cur[c * bpp + 3] : 255; }
+    cur.copy(prev); }
+  return { w, h, px };
+}
+function toPng(w, h, px) {
+  const chunk = (t, d) => { const l = Buffer.alloc(4), c = Buffer.alloc(4); l.writeUInt32BE(d.length); c.writeUInt32BE(crc32(Buffer.concat([Buffer.from(t, 'latin1'), d])) >>> 0); return Buffer.concat([l, Buffer.from(t, 'latin1'), d, c]); };
+  const hd = Buffer.alloc(13); hd.writeUInt32BE(w, 0); hd.writeUInt32BE(h, 4); hd[8] = 8; hd[9] = 6;
+  const raw = Buffer.alloc(h * (w * 4 + 1)); for (let r = 0; r < h; r++) px.copy(raw, r * (w * 4 + 1) + 1, r * w * 4, (r + 1) * w * 4);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', hd), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
