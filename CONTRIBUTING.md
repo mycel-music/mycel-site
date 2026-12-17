@@ -233,6 +233,10 @@ in every change.
 - **Sell only as a whole**: `whole_only` on a release (migration 17); `inWhole()` and `mayWhole()` in the worker decide
   what the whole holds. After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/wholeonly.mjs`; it starts
   the version before from git (`OLD_REF`, default `c140a21`).
+- **Mail a buyer is promised**: the pages say that a link or receipt comes by email only when the site can send mail
+  (`settings.mail`, from `mailer()`), and the order page names a receipt only once it went out: `orders.mailed`
+  (migration 18) holds when, 0 when sending failed. `MAIL_STANDIN` stands in for Resend in the checks, like
+  `PAYPAL_STANDIN`. After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/ordermail.mjs`.
 - **MP3 only**: a track without a lossless file comes as MP3 whatever format is chosen, and the page says so (`mp3Slot()`,
   `mp3Note()`). After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/mp3only.mjs`.
 - **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload

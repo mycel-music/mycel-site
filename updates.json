@@ -10,7 +10,7 @@
         "The default text of the tip card and your privacy page name whoever takes the payments on your site.",
         "A track that is here as MP3 only now says so at its download arrow when a visitor has chosen WAV, AIFF or FLAC. Under the format you see which tracks those are, with a button to upload the lossless file.",
         "Money → Prices has one new choice per release: Sell only as a whole. The whole keeps its price and its tracks are not sold one by one, also with a standard track price. Worth a look offers it where the tracks together cost less, and Prices says at once when taking a track off sale took the whole release off sale too. Every release stays as it was until you choose it.",
-        "The promo and mailing list forms now say what the site really does: approved promo contacts download promo releases after leaving feedback, and nobody is emailed on approval."
+        "The promo and mailing list forms now say what the site really does: approved promo contacts download promo releases after leaving feedback, and nobody is emailed on approval.", "Without email set up, a buyer is no longer promised a mail: the Buy window and the cart ask them to keep their download page’s link. The order page names a receipt only once it went out, and after a payment that did not go through it has a button back to the cart or the release."
       ]
     },
     {

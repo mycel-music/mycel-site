@@ -45,7 +45,7 @@ try {
   /* ---- this version on the same database */
   site = await startSite(dir, { ...VARS, state });
   console.log('\nafter the update');
-  check(sql("SELECT v FROM settings WHERE k='schema'")[0].v === '17' && sql('SELECT COUNT(*) n FROM playlists WHERE whole_only IS NOT NULL')[0].n === 0, 'the update only adds the column: no release is “only as a whole”');
+  check(+sql("SELECT v FROM settings WHERE k='schema'")[0].v >= 17 && sql('SELECT COUNT(*) n FROM playlists WHERE whole_only IS NOT NULL')[0].n === 0, 'the update only adds the column: no release is “only as a whole”');
   const now = {}; for (const s of SLUGS) now[s] = JSON.stringify((({ whole, tracks }) => ({ whole, tracks }))(await offer(s) || {}));
   check(SLUGS.every(s => now[s] === before[s]) && JSON.stringify(await home()) === homeBefore, 'every release is sold exactly as before, on its page and on the home page', SLUGS.map(s => now[s] === before[s] ? '' : `${s}: ${before[s]} → ${now[s]}`).join(' '));
 
