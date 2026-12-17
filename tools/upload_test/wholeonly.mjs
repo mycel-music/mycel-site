@@ -110,7 +110,16 @@ try {
       await ctx.clearCookies();
       await page.goto(`${site.front}/p/pier`); await page.waitForSelector('.row'); await page.waitForTimeout(300);
       check(await page.locator('.row .buy-t').count() === 0 && await page.locator('[data-buy*="pier:pier"]').count() === 0, `${at}: the release page: no buy button at any part`);
+      await page.evaluate(() => { const at = Date.now(); localStorage.setItem('site.cart', JSON.stringify([{ id: 'pier', track: 'pier1', tier: 'mp3', cents: 150, name: 'Part Two', rel: 'Night at the Pier', at }, { id: 'duo', track: 'duo0', tier: 'mp3', cents: 150, name: 'Upstream', rel: 'Two Rivers', at }])); });
       await press(page.locator('.actions .btn', { hasText: 'Buy' })); await page.waitForSelector('.dlg.buy'); await page.waitForTimeout(250);
+      await page.waitForFunction(() => /no longer for sale/.test(document.querySelector('.buy-cart')?.innerText || ''), null, { timeout: 5000 }).catch(() => {});
+      { const t = (await text(page.locator('.buy-cart'))).replace(/\s+/g, ' '); check(/In your cart: 1 item, 1,50 € · 1 no longer for sale/.test(t), `${at}: the Buy window’s cart line counts and adds up only what is still for sale`, t); }
+      check(await page.evaluate(() => JSON.parse(localStorage.getItem('site.cart')).map(x => !!x.gone).join()) === 'true,false', `${at}: and remembers which one has gone, as the cart page does`);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+      await page.evaluate(() => localStorage.setItem('site.cart', JSON.stringify([{ id: 'pier', track: 'pier1', tier: 'mp3', cents: 150, name: 'Part Two', rel: 'Night at the Pier', at: Date.now() }])));
+      await press(page.locator('.actions .btn', { hasText: 'Buy' })); await page.waitForSelector('.dlg.buy'); await page.waitForTimeout(250);
+      await page.waitForFunction(() => /no longer for sale/.test(document.querySelector('.buy-cart')?.innerText || ''), null, { timeout: 5000 }).catch(() => {});
+      { const t = (await text(page.locator('.buy-cart'))).replace(/\s+/g, ' '); check(/In your cart: 1 item no longer for sale/.test(t) && !/1,50 €/.test(t), `${at}: with nothing left for sale it adds up nothing`, t); }
       { const t = await text(page.locator('#modal')), fm = await text(page.locator('#modal .buy-fmts')); check(/4 tracks/.test(t) && /8,00 €/.test(fm) && !/Part /.test(t) && await page.locator('#modal .dd').count() === 0, `${at}: the Buy window offers only the whole: no choice of a part`, t.slice(0, 300)); }
       await shot('buy-window'); await page.keyboard.press('Escape'); await page.waitForTimeout(200);
       await page.goto(`${site.front}/p/pier?play=pier1`); await page.waitForSelector('.row'); await page.waitForTimeout(300);

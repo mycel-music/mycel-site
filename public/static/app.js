@@ -2909,6 +2909,14 @@ function openBuy(p, t) {
   const what = select({ value: t ? t.id : first ? first.id : '' }, [o.whole && { value: '', label: `The whole release, ${o.whole.count} track${o.whole.count === 1 ? '' : 's'}`, sub: eurNb(o.whole.mp3), img: coverOf(p, true) }, ...sellable.map(x => ({ value: x.id, label: x.title, sub: eurNb(o.tracks[x.id].mp3) }))]);
   const name = h('b'), sub = h('small'), fmts = h('div.buy-fmts', { role: 'radiogroup', 'aria-label': 'Format' }), ok = h('input', { type: 'checkbox' }), pf = priceField(0);
   const cart = cartOn() ? cartList() : null, note = h('p.buy-note', { role: 'status' }), btns = h('div.dlg-btns');
+  /* what the cart holds, counted and added up only where it is still for sale: first as this browser knows it, then as the site
+     says (the same question as the cart page's, which also keeps what has gone, so the cart page shows it at once) */
+  const cartLine = h('span'), cartSay = (n, cents, gone) => setKids(cartLine, n ? `In your cart: ${nItems(n)}, ${eurNb(cents)}${gone ? ` · ${gone} no longer for sale` : ''}` : `In your cart: ${nItems(gone)} no longer for sale`);
+  if (cart?.length) { const keep = cart.filter(x => !x.gone); cartSay(keep.length, cartSum(cart), cart.length - keep.length);
+    api('shop/cart/price', { items: cart.map(({ id, track, tier }) => ({ id, track, tier })) }).then(x => { if (x.shut || !x.items) return;
+      const gone = x.items.filter(r => r.gone).length; cartSay(x.items.filter(r => !r.gone && !r.covered).length, x.total, gone);
+      const now = cartList(); if (gone && JSON.stringify(now.map(cartKey)) === JSON.stringify(cart.map(cartKey))) cartSet(now.map((it, i) => x.items[i]?.gone ? { ...it, gone: true } : it));
+    }).catch(() => {}); }
   let tier = 'mp3';
   const item = () => what.value ? o.tracks[what.value] : o.whole;
   const box = payBox({ cents: () => pf.cents(), ready: () => pf.cents() == null ? `The lowest price is ${eur(pf.min)}.` : !ok.checked ? 'Please tick the box above first.' : '',
@@ -2947,7 +2955,7 @@ function openBuy(p, t) {
     h('div.name-price', h('label.f', h('span', 'Your price, €'), pf.el), pf.note),
     h('p.msg', o.tax || 'This is the final price.'),
     h('label.check', ok, h('span', 'I want the download right away and agree that my right of withdrawal ends once the download is provided.')),
-    box.field, box.low, note, cart?.length > 0 && h('div.buy-cart', I('cart'), h('span', `In your cart: ${nItems(cart.length)}, ${eurNb(cartSum(cart))}`), h('a', { href: '/cart', onclick: () => closeModal() }, 'Open cart')),
+    box.field, box.low, note, cart?.length > 0 && h('div.buy-cart', I('cart'), cartLine, h('a', { href: '/cart', onclick: () => closeModal() }, 'Open cart')),
     msg, pays, btns, buyTerms(), cart?.length > 0 && h('p.consent', 'The tick is only needed to pay here; the cart asks once for everything.')));
   const cancel = h('button.btn', { type: 'button', onclick: closeModal }, 'Cancel');
   const lay = () => { setKids(btns, cancel, ...(many ? [only, add] : [cart && add, !box.card && box.btns])); if (box.card) pays.hidden = many; };   // with a card there are two ways to pay: they stand one above the other, over the row
