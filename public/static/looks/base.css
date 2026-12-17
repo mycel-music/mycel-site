@@ -12,6 +12,26 @@
 .lk-on :is(.row .ops > .ic, .row .ops > .btn.buy-t, .btn.sm.buy-t) { min-height: 44px; min-width: 44px; }
 .lk-on .pill a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
 .lk-on .brand { min-height: 44px; align-items: center; }
+/* phones and tablets: the menu shares its row with the cart, so its words share the room evenly and all stay in view */
+@media (max-width: 799px) {
+  .lk-on .hd:has(> .cart-w) .pill { gap: 0; justify-content: space-between; }
+  .lk-on .hd:has(> .cart-w) .pill a { flex: 1 0 auto; padding-inline: 6px; }
+}
+/* the smallest phones: five words of 44 px and the cart do not fit one row, so the cart goes up beside the switches and the
+   menu has its row to itself */
+@media (max-width: 359px) {
+  .lk-on .hd:has(> .cart-w) { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "brand side cart" "nav nav nav"; column-gap: var(--sp-2); }
+}
+@media (max-width: 359px) {   /* the light/dark switch is one key, the one for the other mode: the name keeps its room */
+  .lk-on #top .theme { padding: 0; border: 0; background: none; }
+  .lk-on #top .theme button[aria-pressed="true"] { display: none; }
+}
+@media (max-width: 359px) {   /* and the menu's words share their row evenly, close together, each still 44 px wide */
+  .lk-on #top .pill { gap: 0; justify-content: space-between; }
+  .lk-on #top .pill a { flex: 1 0 auto; padding-inline: 2px; }
+}
+/* the cart's links: a release's name in a cart row, "Open cart" in the Buy window. The tap area grows, the lines stay where they were */
+.lk-on :is(.ci .g a, .buy-cart a) { display: inline-block; padding-block: 13px; margin-block: -13px; }
 /* a long one-word name breaks onto a second line rather than running under the light/dark switch */
 .lk-on .brand b { min-width: 0; overflow-wrap: anywhere; }
 .lk-on #foot a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }

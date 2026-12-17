@@ -906,7 +906,7 @@ function preview(list, n, what) {
     items.forEach((x, i) => x.classList.toggle('fx', i >= k));
     toggle.parentElement && (toggle.parentElement.hidden = items.length <= k);
   };
-  if (window.ResizeObserver) new ResizeObserver(() => list.isConnected && fit()).observe(list);
+  if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(() => list.isConnected && fit())).observe(list);   // the next frame: changing the list's height inside the observer is a loop WebKit reports as an error
   const toggle = h('button.btn.more-all', { type: 'button', onclick: () => {
     const sec = list.closest('section'), all = sec.classList.toggle('all');
     setSec(sec.id, all ? 'all' : ''); label(); syncRows();

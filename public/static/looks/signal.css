@@ -19,7 +19,7 @@
 .lk-on .btn.solid { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
 
 /* headings: thin and tight */
-.lk-on :is(.sec-h b, .feat h2, .side h1, .side h2) { font-weight: 380; letter-spacing: -.055em; }
+.lk-on :is(.sec-h b, .dlg > h2, .feat h2, .side h1, .side h2) { font-weight: 380; letter-spacing: -.055em; }
 .lk-on .sec-h { border-bottom-color: var(--fg); }
 
 /* ------------------------------------------------------------ the opening: words left, the figure right */

@@ -43,7 +43,7 @@
 
 /* sections: quiet headings and a ruled list for the music */
 .lk-on .sec-h { border-bottom-color: var(--fg); }
-.lk-on .sec-h b { font-weight: var(--fw-medium); }
+.lk-on :is(.sec-h b, .dlg > h2) { font-weight: var(--fw-medium); }
 .lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .grid > * { border-bottom: 1px solid var(--line); }
 .lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto auto;

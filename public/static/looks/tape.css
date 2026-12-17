@@ -23,7 +23,7 @@
 .lk-on .pill a:hover { background: none; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
 .lk-on .pill a.on { background: var(--fg); color: var(--bg); text-decoration: none; }
 .lk-on .sec-h { border-bottom: 3px solid var(--fg); }
-.lk-on .sec-h b { text-transform: uppercase; font-weight: 900; letter-spacing: .02em; font-size: clamp(19px, 2vw, 27px); }
+.lk-on :is(.sec-h b, .dlg > h2) { text-transform: uppercase; font-weight: 900; letter-spacing: .02em; font-size: clamp(19px, 2vw, 27px); }
 .lk-on .btn { border-radius: var(--tp-r); font-weight: 800; }
 .lk-on .btn:not(.sm, [href^="mailto:"]) { text-transform: uppercase; letter-spacing: .04em; font-size: 13px; }
 .lk-on .btn.solid { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }

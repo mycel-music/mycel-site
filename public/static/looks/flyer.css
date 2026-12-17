@@ -12,7 +12,7 @@
 html.lk-on[data-theme] { --wave: var(--mut); --wave-on: var(--bg); }
 
 /* type: the bill's compressed capitals for names and headings; running text stays as it is */
-.lk-on :is(.sec-h b, .feat h2, [data-part~="release"] .side h1, .brand b, .card h3, .show .dt, .show b, #pl-title) {
+.lk-on :is(.sec-h b, .dlg > h2, .feat h2, [data-part~="release"] .side h1, .brand b, .card h3, .show .dt, .show b, #pl-title) {
   font-family: var(--fy-type); font-weight: 900; text-transform: uppercase; letter-spacing: 0; font-stretch: condensed; }
 
 /* the header: between two thick rules, the sections in plain capitals */

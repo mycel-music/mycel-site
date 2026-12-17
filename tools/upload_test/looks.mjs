@@ -1,5 +1,7 @@
 /* The artist looks (Admin → Your page → Look; static/looks/): on a local site with a made-up artist and real music
-   (demo.mjs), every public page in every look, light and dark, phone and laptop, in WebKit and Chromium.
+   (demo.mjs), every public page in every look, light and dark, phone and laptop, in WebKit and Chromium: the cart (two
+   things in it on every page), the Buy window and the download page of an order paid through the stand-in for PayPal
+   (paypal.mjs) included. The dates and the page's clock are fixed, so pictures of today's look compare across days.
    PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/looks.mjs
      SHOTS=<folder>    also saves pictures of every page
      ONLY=today,field  only these looks (today is the look every site starts with); ENGINES=webkit only that browser
@@ -11,6 +13,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startSite } from './site.mjs';
+import { startPaypal } from './paypal.mjs';
 import { seedDemo, SHARE } from './demo.mjs';
 
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT ? resolve(process.env.PLAYWRIGHT) : 'playwright-core');
@@ -20,17 +23,26 @@ let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
 
 const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape'].filter(l => !process.env.ONLY || process.env.ONLY.split(',').includes(l));
-const PAGES = [['home', '/'], ['release', '/p/under-the-orchard'], ['single', '/p/hyphae'], ['playlist', '/p/night-walks'], ['mix', '/p/cellar-session'],
+/* what the cart holds on every page: the whole first release and one track of the second */
+const CART = [{ id: 'pl-under-the-orchard', track: null, tier: 'mp3', cents: 800, name: 'Under the Orchard', rel: 'Under the Orchard' },
+  { id: 'pl-damp-light', track: 'demo0006', tier: 'mp3', cents: 150, name: 'Damp Light', rel: 'Damp Light' }];
+let ORDER = '';   // a paid order of the made-up artist, for its download page
+const PAGES = [['home', '/'], ['cart', '/cart'], ['order', '/order/'], ['release', '/p/under-the-orchard'], ['single', '/p/hyphae'], ['playlist', '/p/night-walks'], ['mix', '/p/cellar-session'],
   ['locked', '/p/spore-prints'], ['private', `/p/greenhouse-demos?k=${SHARE}`], ['signin', '/signin']];
 const SIZES = [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]];
 /* the designs are also looked at on the smallest phone, a phone held sideways and a tablet (home and a release) */
 const MORE = [['small', { width: 320, height: 568 }], ['sideways', { width: 844, height: 390 }], ['tablet', { width: 960, height: 720 }]];
 
-const site = await startSite(dir, { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret' } });
+const pp = await startPaypal((+process.env.TEST_PORT || 8797) + 3), site = await startSite(dir, { vars: pp.vars });
 try {
   await seedDemo(site, dir);
   /* the same page on every visit: the release at the top is chosen, not drawn, and /why's moving picture is away */
   await site.api('POST', '/api/admin/settings', { home_pick: 'pl-under-the-orchard', why: 'off' });
+  /* a cart paid through the stand-in for PayPal (paypal.mjs): a whole release and one track */
+  { const r = await (await fetch(site.front + '/api/shop/cart', { method: 'POST', headers: { 'X-Site': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ items: CART.map(({ id, track, tier }) => ({ id, track: track || undefined, tier })), waiver: true, seen: 950, cents: 950 }) })).json();
+    const o = Object.values(pp.orders).at(-1); if (!r.order || !o) throw new Error('no test order: ' + JSON.stringify(r));
+    await fetch(`${o.back}&token=${o.id}&PayerID=x`, { redirect: 'manual' }); ORDER = r.order; }
   if (process.env.SERVE) {
     console.log(`\n  The site runs at ${site.front}  (admin password ${site.secrets.ADMIN_PASSWORD}). Ctrl-C ends it.`);
     await new Promise(() => {});
@@ -46,11 +58,13 @@ try {
         const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, hasTouch: sz === 'phone', reducedMotion: 'reduce' });
         /* the page's clock stands at 3 p.m. today: the private page greets by the hour of the day ("Good afternoon") */
         const three = new Date(); three.setHours(15, 0, 0, 0); await ctx.clock.setFixedTime(three);
-        await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
+        await ctx.addInitScript(([t, cart]) => { try { localStorage.setItem('site.theme', JSON.stringify(t)); localStorage.setItem('site.cart', JSON.stringify(cart)); } catch {} },
+          [theme, CART.map(x => ({ ...x, at: three.getTime() }))]);   // every page has the same two things in the cart
         const page = await ctx.newPage(), errs = [], outside = [];
         page.on('pageerror', e => errs.push(String(e)));
         page.on('request', r => { if (!r.url().startsWith(site.front) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) outside.push(r.url()); });
-        for (const [name, path] of PAGES) {
+        for (const [name, p] of PAGES) {
+          const path = name === 'order' ? p + ORDER : p;
           if (MORE.some(m => m[0] === sz) && !['home', 'release'].includes(name)) continue;
           /* what today's page shows, to compare: every text it has must still be there, and seen, in a design */
           let was = null;
@@ -58,6 +72,9 @@ try {
           await page.goto(site.front + path); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
           if (look !== 'today') await design(page, `${at} ${name}`, look, name, was, sz);
           const file = `${engine}-${look}-${sz}-${theme}-${name}.png`;
+          /* every picture loaded and decoded, so the picture is never caught while a cover is still coming in */
+          await page.evaluate(() => Promise.all([...document.images].map(i => (i.loading = 'eager', i.complete ? i.decode().catch(() => 0) : new Promise(r => { i.onload = i.onerror = r; }).then(() => i.decode().catch(() => 0))))));
+          await page.waitForTimeout(150);
           const pic = await page.screenshot({ fullPage: true });   // one picture: the one kept is the one compared
           if (shots) writeFileSync(join(shots, file), pic);
           if (look === 'today' && before) {
@@ -141,13 +158,13 @@ async function design(page, at, look, name, was, sz) {
       for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.backgroundImage !== 'none' && !e.matches('html, body')) return null; const b = num(cs.backgroundColor); if (b[3] > 0) { layers.push(b); if (b[3] >= 1) break; } }
       layers.push(num(getComputedStyle(document.documentElement).backgroundColor)); c = layers.pop(); while (layers.length) c = over(layers.pop(), c); return c; };
     const low = [];
-    for (const el of document.querySelectorAll('#top *, #app *, #foot *, #player *')) {
+    for (const el of document.querySelectorAll('#top *, #app *, #foot *, #player *, #modal *')) {
       if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 1) || !vis(el) || el.closest('[disabled], [aria-disabled="true"], .off, .fog-list, .locked .tracks, .fx, img')) continue;
       const cs = getComputedStyle(el), b = back(el); if (!b) continue;
       const c = over(num(cs.color), b), r = (Math.max(lum(c), lum(b)) + .05) / (Math.min(lum(c), lum(b)) + .05), big = parseFloat(cs.fontSize) >= 24 || (parseFloat(cs.fontSize) >= 18.6 && +cs.fontWeight >= 600);
       if (r < (big ? 3 : 4.5)) low.push(`${el.tagName.toLowerCase()}.${el.className} "${el.textContent.trim().slice(0, 24)}" ${r.toFixed(2)}`);
     }
-    const small = [...document.querySelectorAll('#top a, #top button, #app a, #app button, #app input, #app [role=slider], #player button, #player [role=slider], #foot a')]
+    const small = [...document.querySelectorAll('#top a, #top button, #app a, #app button, #app input, #app [role=slider], #player button, #player [role=slider], #foot a, #modal a, #modal button, #modal input:not([type=radio])')]
       .filter(el => vis(el) && !el.closest('p, .msg, small, .meta, .credit, label.inline, .notes') && el.type !== 'checkbox' && el.type !== 'hidden' && !el.closest('[inert]'))
       .map(el => [el, el.getBoundingClientRect()]).filter(([, r]) => r.width < 43.5 || r.height < 43.5).map(([el, r]) => `${el.tagName.toLowerCase()}.${el.className} "${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 18)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     const now = new Set(), missing = [];
@@ -166,6 +183,10 @@ async function design(page, at, look, name, was, sz) {
   check(!g.low.length, `${at}: every text can be read (4.5 : 1, large text 3 : 1)`, g.low.join(' | '));
   check(!g.small.length, `${at}: every thing to tap is at least 44 px`, g.small.join(' | '));
   if (name === 'home') check(await page.locator('[data-look-own]').count() > 0 || look === 'today', `${at}: the design's own piece is drawn`);
+  {   /* every word of the menu is whole in view, beside the cart */
+    const cut = await page.evaluate(() => { const nav = document.querySelector('#top .pill'); if (!nav || !nav.offsetWidth) return [];
+      const n = nav.getBoundingClientRect(); return [...nav.querySelectorAll('a')].filter(a => { const r = a.getBoundingClientRect(); return r.left < n.left - .5 || r.right > n.right + .5; }).map(a => a.textContent.trim()); });
+    check(!cut.length, `${at}: every word of the menu is whole in view`, cut.join(' | ')); }
   if (name === 'home' && sz === 'small') {   /* a very long one-word name keeps clear of the light/dark switch */
     const hit = await page.evaluate(() => { const b = document.querySelector('#top .brand b'), was = b.textContent; b.textContent = 'Sporelanternorchestra'; dispatchEvent(new Event('resize'));
       const r = b.getBoundingClientRect(), hits = [...document.querySelectorAll('#top .theme, #top .find')].some(e => { const q = e.getBoundingClientRect(); return q.width && r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom; });
@@ -195,7 +216,10 @@ async function design(page, at, look, name, was, sz) {
       return { last: f ? f.getBoundingClientRect().bottom : 0, player: pl && !pl.hidden ? pl.getBoundingClientRect().top : innerHeight }; });
     check(end.last <= end.player + .5, `${at}: the player never covers the last words of the page`, JSON.stringify(end));
     const buy = page.locator('.pl-page .side .btn', { hasText: /^Buy/ }).first();
-    if (await buy.count()) { await buy.click(); await page.waitForTimeout(700); check(await page.locator('.dlg.buy').isVisible().catch(() => false), `${at}: Buy opens the Buy window`); await page.keyboard.press('Escape'); }
+    if (await buy.count()) { await buy.click(); await page.waitForTimeout(700); check(await page.locator('.dlg.buy').isVisible().catch(() => false), `${at}: Buy opens the Buy window`);
+      if (shots) await page.screenshot({ path: join(shots, `${at.replace(/ (release)$/, '').split(' ').join('-')}-buy.png`) });
+      if (look !== 'today') await design(page, `${at}, Buy window`, look, 'buy', null, sz);
+      await page.keyboard.press('Escape'); }
   }
   /* the drawings: Field's sun, Signal's figure and Tape's reels follow the song; Field and Signal grow from the key */
   if (name === 'home' && sz === 'phone') {

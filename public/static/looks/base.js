@@ -65,10 +65,22 @@
   function fitName() {
     const b = $('#top .brand b'); if (!b || !pub()) return;
     b.style.fontSize = ''; b.style.overflowWrap = 'normal';
-    const over = b.scrollWidth / Math.max(1, b.clientWidth);
-    if (over > 1.01) b.style.fontSize = (parseFloat(getComputedStyle(b).fontSize) * Math.max(.6, 1 / over)).toFixed(1) + 'px';
+    const full = parseFloat(getComputedStyle(b).fontSize);
+    for (let i = 0, fs = full; i < 4; i++) {   // measured again after each step: the type's width is not quite in proportion
+      const rg = document.createRange(); rg.selectNodeContents(b);   // the text's own width, with its fractions
+      const over = rg.getBoundingClientRect().width / Math.max(1, b.getBoundingClientRect().width); if (over <= 1 || fs <= full * .6) break;
+      fs = Math.max(full * .6, fs / over - .5); b.style.fontSize = fs.toFixed(1) + 'px'; }
     b.style.overflowWrap = '';
   }
+  /* and again when the header changes, as when the cart's button arrives beside the switches (the next frame: no loop) */
+  let fitting = 0, hdW = 0;
+  if ('ResizeObserver' in window) new ResizeObserver(es => { const w = Math.round(es[0].contentRect.width); if (w === hdW || fitting) return; hdW = w;
+    fitting = requestAnimationFrame(() => { fitting = 0; fitName(); }); }).observe(document.getElementById('top') || root);
+  new MutationObserver(() => { if (!fitting) fitting = requestAnimationFrame(() => { fitting = 0; fitName(); }); })
+    .observe(document.getElementById("top") || root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
+  /* where the switch shows one key (the smallest phones), the key pressed goes away: the focus moves to the one that stays */
+  document.addEventListener('click', e => { const k = e.target.closest?.('.theme button'); if (!k) return;
+    requestAnimationFrame(() => { if (k.offsetParent) return; const o = [...k.parentElement.querySelectorAll('button')].find(x => x.offsetParent); if (o) o.focus({ preventScroll: true }); }); });
   let pending = 0;
   new MutationObserver(() => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; view(); }); })
     .observe(document.body, { childList: true, subtree: true });

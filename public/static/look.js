@@ -107,9 +107,12 @@ export function palette(look, mode, asIs) {
   const fg = asIs ? b.fg : fixed(b.fg, bg, MIN_TEXT), acc = asIs ? b.acc : fixed(b.acc, bg, strict ? MIN_TEXT : MIN_ACCENT);
   const panel = b.ownBase ? mix(bg, fg, .05) : p[1];
   const on = c => contrast(c, '#ffffff') >= contrast(c, '#111111') ? '#ffffff' : '#111111';
-  const quiet = c => { let x = fixed(c, bg, MIN_TEXT); if (contrast(x, panel) < MIN_TEXT) x = fixed(x, panel, MIN_TEXT); return x; };
+  /* a design also sets quiet words on the sunk panel and on a background tinted a little towards the text (Field's player):
+     those are checked too */
+  const sunk = mix(bg, '#000000', light ? .04 : .28), under = strict ? [panel, sunk, mix(bg, fg, .08)] : [panel];
+  const quiet = c => { let x = fixed(c, bg, MIN_TEXT); for (const u of under) if (contrast(x, u) < MIN_TEXT) x = fixed(x, u, MIN_TEXT); return x; };
   const ex = fixed(EX[light ? 'light' : 'dark'], bg, strict ? MIN_TEXT : MIN_ACCENT);
-  return { bg, panel, sunk: mix(bg, '#000000', light ? .04 : .28), 'art-bg': light ? mix(bg, '#000000', .06) : mix(bg, '#ffffff', .025),
+  return { bg, panel, sunk, 'art-bg': light ? mix(bg, '#000000', .06) : mix(bg, '#ffffff', .025),
     fg, body: mix(fg, bg, .13), mut: b.ownBase ? quiet(mix(fg, bg, .38)) : strict ? quiet(p[3]) : p[3], dim: mix(fg, bg, .6), line: b.ownBase ? mix(bg, fg, .18) : p[4],
     acc, 'on-acc': on(acc), inv: fg, 'on-inv': light ? panel : bg, ex, 'on-ex': on(ex), wave: mix(bg, fg, .16), 'wave-on': fg, light };
 }
