@@ -1758,7 +1758,7 @@ async function payMode(c, b, cents, mailFree) {
   if (by === 'paypal') return { env: await payEnv(c), by, email: '' };
   if (cents < PRICE_MIN) throw new Err(400, `Card payments start at ${euro(PRICE_MIN)}.`);
   const email = softEmail(b.email);
-  if (!email && (!mailFree || String(b.email || '').trim())) throw new Err(400, 'Please type your email address: your download link goes there.');
+  if (!email && (!mailFree || String(b.email || '').trim())) throw new Err(400, mailer(c.env) ? 'Please type your email address: your download link goes there.' : 'Please type your email address, so the artist can reach you about this order.');
   return { env: await payEnv(c), by, email };
 }
 /* SumUp's checkout: paid on its own page. Its page has a button back to us, but nobody has to press it, so SumUp also

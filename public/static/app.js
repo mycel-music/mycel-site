@@ -2877,14 +2877,16 @@ function priceField(min) {
 function payBox(o) {
   const ways = payBy(), card = ways.includes('sumup'), msg = h('div.msg.err.pay-msg', { role: 'status' });
   const mail = card && h('input', { type: 'email', name: 'email', autocomplete: 'email', placeholder: 'name@example.com' });
-  const field = card && h('label.f.pay-mail', h('span', o.mailFree ? 'Your email, if you want a receipt' : ways.length > 1 ? 'Your email, if you pay by card' : o.mail || 'Your email, for the download link'), mail);
+  /* without a mail service nothing is sent to it: the address is kept with the order, so that the artist can write if something goes wrong */
+  const sends = S.site.settings.mail, reach = 'so the artist can reach you about this order';
+  const field = card && h('label.f.pay-mail', h('span', o.mailFree ? (sends ? 'Your email, if you want a receipt' : `Your email, if you like, ${reach}`) : ways.length > 1 ? `Your email, if you pay by card${sends ? '' : `, ${reach}`}` : o.mail || (sends ? 'Your email, for the download link' : `Your email, ${reach}`)), mail);
   const low = card && h('p.msg.pay-low', { hidden: true }, 'Card payments start at 1\u00a0€.');
   const say = (t, err = true) => { msg.className = 'msg pay-msg' + (err ? ' err' : ''); msg.textContent = t; };
   const lock = on => btns.forEach(b => { b.disabled = on; });
   const run = async by => {
     const no = o.ready(); if (no) return say(no);
     const email = mail ? mail.value.trim() : '';
-    if (by === 'sumup' && !(o.mailFree && !email) && (!email || !mail.checkValidity())) { say(o.mailFree ? 'That doesn’t look like an email address. You can also leave it empty.' : 'Please type your email address: your download link goes there.'); return mail.focus(); }
+    if (by === 'sumup' && !(o.mailFree && !email) && (!email || !mail.checkValidity())) { say(o.mailFree ? 'That doesn’t look like an email address. You can also leave it empty.' : sends ? 'Please type your email address: your download link goes there.' : `Please type your email address, ${reach}.`); return mail.focus(); }
     lock(true); say(`Taking you to ${PAYER[by]}…`, false);
     try { const r = await o.go({ by, ...(by === 'sumup' && email ? { email } : {}) }); if (r?.url) location.href = r.url; else { lock(false); say(''); } }
     catch (e) { lock(false); say(e.message); } };

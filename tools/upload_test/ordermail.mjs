@@ -80,6 +80,14 @@ try {
     await page.goto(site.front + '/cart'); await page.waitForSelector('.cart-sum .consent');
     const ct = await page.locator('.cart-sum .consent').first().innerText();
     check(!/email/i.test(ct) && /keep that page’s link/i.test(ct), `${L}: the cart says the same`, ct);
+    const lab = await page.locator('.cart-sum .pay-mail span').first().textContent();
+    check(lab === 'Your email, if you pay by card, so the artist can reach you about this order', `${L}: the email field says what the address is for`, lab);
+    /* a purchase through the cart, as a buyer makes it: paid, the cart is empty, also without mail */
+    await calm(); await page.locator('.cart-sum label.check input').check(); await page.locator('.cart-sum input[name=email]').fill(MAIL);
+    await press(page.locator('.cart-sum [data-pay=sumup]')); await page.waitForURL(/\/card\//); await page.click('#pay'); await page.click('#back');
+    await page.waitForSelector('.order .o-item, .order .panel h4'); await page.waitForTimeout(500);
+    const left = await page.evaluate(() => JSON.parse(localStorage.getItem('site.cart') || '[]').length);
+    check(/thank you/i.test(await page.locator('.order').innerText()) && left === 0, `${L}: paid through the cart: the order page opens and the cart is empty`, String(left));
     /* the paid order page */
     const t = await orderText(page, paidNo.tok);
     check(/keep the link/.test(t) && !/receipt|email/i.test(t.replace(/Questions\?.*$/, '')), `${L}: the paid order page names no receipt`, t);
@@ -110,6 +118,8 @@ try {
     await openBuy(page);
     const bw = await page.locator('.dlg.buy .consent').first().innerText();
     check(/also goes to your email address/.test(bw), `${L}: with mail, the Buy window says the link also goes by email`, bw);
+    const lab = await page.locator('.dlg.buy .pay-mail span').first().textContent();
+    check(lab === 'Your email, if you pay by card', `${L}: with mail, the email field keeps its label`, lab);
     const t = await orderText(page, sent.tok);
     check(/A receipt with this link went to b…@example\.com\./.test(t), `${L}: the order page says the receipt went to the buyer`, t);
     await shot(page, `mail-paid-${sn}`);
