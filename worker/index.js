@@ -381,6 +381,12 @@ const MIGRATIONS = [
     const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
     if (!have.includes('provider')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN provider TEXT').run();
   },
+  /* 17: a release the artist sells only as a whole (Admin → Money → Prices): its tracks have no price of their own, also
+     with a standard track price. Empty on every release from before, so each stays as it was. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(playlists)').all()).results.map(r => r.name);
+    if (!have.includes('whole_only')) await env.DB.prepare('ALTER TABLE playlists ADD COLUMN whole_only INT').run();
+  },
 ];
 let ready = null;
 function init(env) {
@@ -1634,6 +1640,12 @@ function autoSale(t, p, s) {   // yours: your track, or the release artist's own
   return new RegExp(`\\b(?:${me})\\b`, 'i').test(who) || (!!p.artist && who === p.artist && !/^(various|va\b|v\.a\.)/i.test(p.artist));
 }
 const forSale = (t, p) => t.mp3_size > 0 && (t.sale == null ? autoSale(t, p, SITE) : !!t.sale);
+/* may this track go out in the whole release? Ticked, or the artist's own: a track taken off sale only to sell the whole
+   counts, somebody else's remix does not (it is not the artist's to sell) */
+const mayWhole = (t, p) => t.mp3_size > 0 && (!!t.sale || autoSale(t, p, SITE));
+/* what the whole release holds when it is sold: with "Sell only as a whole" (whole_only) every track that may go out in
+   it, else every track for sale */
+const inWhole = (t, p) => p.whole_only ? mayWhole(t, p) : forSale(t, p);
 const softEmail = e => { try { return e ? normEmail(e) : ''; } catch { return ''; } };
 const hasLossless = t => !!(t.lossless && t.flac_size);
 const FMT_NAME = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3' };
@@ -1650,9 +1662,9 @@ function offerOf(p, tracks, s, low = true) {
   const base = +s.shop_track_price || 0, items = {}, extra = llExtra(s);
   for (const t of tracks) {
     const cents = t.price > 0 ? t.price : base;
-    if (forSale(t, p) && cents >= (low ? 1 : PRICE_MIN)) items[t.id] = { mp3: cents, lossless: hasLossless(t) ? cents + extra : null };
+    if (!p.whole_only && forSale(t, p) && cents >= (low ? 1 : PRICE_MIN)) items[t.id] = { mp3: cents, lossless: hasLossless(t) ? cents + extra : null };
   }
-  const whole = p.price >= (low ? 1 : PRICE_MIN) && tracks.length && tracks.every(t => forSale(t, p))
+  const whole = p.price >= (low ? 1 : PRICE_MIN) && tracks.length && tracks.every(t => inWhole(t, p))
     ? { mp3: p.price, lossless: tracks.some(hasLossless) ? p.price + extra : null, count: tracks.length } : null;
   return whole || Object.keys(items).length ? { currency: 'EUR', whole, tracks: items, test: s.shop_env !== 'live', tax: s.shop_tax_note || '' } : null;
 }
@@ -1799,7 +1811,7 @@ function itemOf(p, all, b, s, low) {
   if (!o || !o[tier]) return null;
   const t = b.track ? all.find(x => x.id === b.track) : null, artist = (t && t.artist) || p.artist || s.artist;
   return { p, kind: t ? 'track' : 'release', track: t ? t.id : null, tier, cents: o[tier], mp3: o.mp3, lossless: o.lossless,
-    items: t ? [t.id] : all.filter(x => forSale(x, p)).map(x => x.id),   // what this order buys, kept with it (orderTracks)
+    items: t ? [t.id] : all.filter(x => inWhole(x, p)).map(x => x.id),   // what this order buys, kept with it (orderTracks)
     title: `${artist} – ${t ? t.title : p.title}` };
 }
 const newOrder = (c, it, pay, status) => c.first(`INSERT INTO orders(token, status, env, kind, playlist_id, track_id, title, tier, cents, currency, dl, waiver, created, items, lines, provider, email)
@@ -2158,7 +2170,7 @@ async function dlOrderZip(c, token) {
 
 async function admShop(c) {
   const [pls, tracks, orders] = await c.batch([
-    c.st("SELECT id, slug, title, kind, artist, visibility, cover, price, date FROM playlists ORDER BY COALESCE(NULLIF(date,''),'0') DESC, created DESC"),
+    c.st("SELECT id, slug, title, kind, artist, visibility, cover, price, date, whole_only FROM playlists ORDER BY COALESCE(NULLIF(date,''),'0') DESC, created DESC"),
     c.st('SELECT pt.playlist_id, t.id, t.title, t.artist, t.sale, t.price, t.lossless, t.flac_size, t.mp3_size, t.mp3_at, t.flac_at FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id ORDER BY pt.pos'),
     c.st('SELECT * FROM orders ORDER BY id DESC LIMIT 300')]);
   const s = await c.settings(), e = c.env;
@@ -2175,7 +2187,7 @@ async function admShop(c) {
     /* live, sandbox: somebody can take this money. keys: what PayPal and SumUp say about theirs */
     ready: { live: kl.ok || ul.ok, sandbox: ks.ok || us.ok, keys: { live: key(kl), sandbox: key(ks) }, sumup: { live: key(ul), sandbox: key(us) }, codes: { live: ul.codes || [], sandbox: us.codes || [] }, by: await payWays(c), mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
     extra: llExtra(s),
-    playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), auto: t.sale == null, notag: noTags(t) })) })),
+    playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), whole_ok: mayWhole(t, p), auto: t.sale == null, notag: noTags(t) })) })),
     orders: orders.map(o => ({ ...o, lines: cartOf(o), no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
 }
 const toCents = v => v === '' || v == null ? null : Math.max(0, Math.round(parseFloat(String(v).replace(',', '.')) * 100)) || 0;
@@ -2191,6 +2203,7 @@ async function admShopItem(c) {
   const b = await c.body(), tbl = b.kind === 'track' ? 'tracks' : 'playlists', set = {};
   if ('price' in b) { set.price = toCents(b.price); if (tooLow(set.price) && set.price !== (await c.first(`SELECT price FROM ${tbl} WHERE id=?`, String(b.id || '')))?.price) throw new Err(400, PRICE_LOW); }
   if ('sale' in b && tbl === 'tracks') set.sale = b.sale == null ? null : b.sale ? 1 : 0;
+  if ('whole_only' in b && tbl === 'playlists') set.whole_only = b.whole_only ? 1 : 0;   // "Sell only as a whole"
   if ('tags_ok' in b && tbl === 'playlists') set.tags_ok = b.tags_ok ? 1 : 0;   // no longer shown ("Tags OK" is worked out in Shop); older laptop tools still send it
   if (!Object.keys(set).length) throw new Err(400, 'nothing to change');
   await c.run(`UPDATE ${tbl} SET ${Object.keys(set).map(k => k + '=?').join(', ')} WHERE id=?`, ...Object.values(set), String(b.id || ''));

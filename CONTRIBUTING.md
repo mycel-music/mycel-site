@@ -230,6 +230,9 @@ in every change.
   when it is saved and a lower card payment when it starts. A price from before the rule stays until the artist changes
   it: PayPal still sells it, and without PayPal it is not offered (`lowOk()`). After a change to any of this run
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/cards.mjs`, which has stand-ins for both, and `cart.mjs`.
+- **Sell only as a whole**: `whole_only` on a release (migration 17); `inWhole()` and `mayWhole()` in the worker decide
+  what the whole holds. After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/wholeonly.mjs`; it starts
+  the version before from git (`OLD_REF`, default `c140a21`).
 - **MP3 only**: a track without a lossless file comes as MP3 whatever format is chosen, and the page says so (`mp3Slot()`,
   `mp3Note()`). After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/mp3only.mjs`.
 - **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload

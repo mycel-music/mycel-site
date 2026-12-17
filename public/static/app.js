@@ -302,10 +302,10 @@ function openApply(pre = {}) {
     e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
     try {
       await api('apply', { name: f.name.value, email: f.email.value, role: f.role.value, links: f.links.value, note: f.note.value, website: hp.value, ts: await hc.token() });
-      form.replaceWith(h('div', h('p', `Thank you — your application is with ${ART()}.`), h('p.mut', 'You’ll get promo links by email once it’s approved.')));
+      form.replaceWith(h('div', h('p', `Thank you — your application is with ${ART()}.`), h('p.mut', 'Once it is approved, leave feedback with this address on a promo release, and its download opens. No email is sent when you are approved.')));
     } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
   } },
-    h('p.mut', 'For DJs, radio, press and labels. Approved contacts get new releases ahead of time, with downloads.'),
+    h('p.mut', 'For DJs, radio, press and labels. Approved contacts can download promo releases after leaving feedback.'),
     h('div.two', h('label.f', h('span', 'Name'), f.name), h('label.f', h('span', 'Email'), f.email)),
     h('label.f', h('span', 'You are'), f.role), h('label.f', h('span', 'Links'), f.links), h('label.f', h('span', 'Note'), f.note), hp,
     h('p.consent', 'Your details are stored to review your application and send you promos. ', h('a', { href: '/legal#privacy' }, 'Privacy')),
@@ -326,7 +326,7 @@ function mailingList() {
     } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
   } },
     h('div.inline', email, h('button.btn.solid', { type: 'submit' }, 'Subscribe')), hp, hc.el, msg,
-    h('p.consent', 'New releases and dates, a few times a year. Unsubscribe with one click in every email. ', h('a', { href: '/legal#privacy' }, 'Privacy')));
+    h('p.consent', 'New releases and dates, a few times a year. You can leave the list at any time. ', h('a', { href: '/legal#privacy' }, 'Privacy')));
   return form;
 }
 const ytApi = () => window.YT?.Player ? Promise.resolve() : new Promise(res => { const prev = window.onYouTubeIframeAPIReady; window.onYouTubeIframeAPIReady = () => { prev?.(); res(); }; script('https://www.youtube.com/iframe_api'); });
@@ -984,7 +984,7 @@ async function viewHome() {
       h('div', st.bio && h('p.bio', st.bio), st.contact && h('div.contact', h('span.label', 'Booking & all enquiries'),
         st.contact_name && h('p.who', st.contact_name), h('a.btn.solid', { href: 'mailto:' + st.contact }, st.contact))),
       st.socials.length ? h('div', h('span.label', 'Elsewhere'), linkBtns(st.socials)) : null)) : null },
-      sec('list', 'Mailing list', 0, h('div.split', h('div', mailingList()), modOn('promo') && h('div', h('span.label', 'For DJs, radio and press'), h('p.mut.small', 'Get new releases ahead of time, with downloads.'), h('button.btn', { onclick: () => openApply() }, 'Apply for promos'))))),
+      sec('list', 'Mailing list', 0, h('div.split', h('div', mailingList()), modOn('promo') && h('div', h('span.label', 'For DJs, radio and press'), h('p.mut.small', 'Download promo releases after leaving feedback.'), h('button.btn', { onclick: () => openApply() }, 'Apply for promos'))))),
     !s.playlists.length && h('div.wrap', h('p.empty', s.admin ? 'Nothing here yet — open Admin to add music.' : 'Nothing here yet.'))].filter(Boolean));
   let p = null;
   for (let f = feat, tries = 0; f && !p && tries < 4; tries++) {   // a private link can have run out: then pick again
@@ -2852,10 +2852,14 @@ const losslessExtra = s => s.shop_lossless === 'same' ? 0 : /^[1-9]\d*$/.test(s.
    k: none (not for sale), blocked (it has a price, but a track on it is not for sale), single (tracks only), only (whole
    only), part (whole, and some of its tracks), less / same / more (the whole costs less than its tracks, …) */
 function twoWays(p, base) {
-  const n = p.tracks.length, cost = t => t.price || base, on = p.tracks.filter(t => t.sale), off = p.tracks.filter(t => !t.sale), fan = p.visibility === 'fan';
-  const single = fan ? [] : on.filter(t => cost(t) > 0), whole = !fan && n > 0 && !off.length && p.price > 0, sum = single.reduce((a, t) => a + cost(t), 0), save = sum - p.price;
+  /* wo: "Sell only as a whole" (whole_only); may: the track may go out in the whole (whole_ok: the artist's own, or ticked) */
+  const n = p.tracks.length, cost = t => t.price || base, wo = !!p.whole_only, may = t => t.sale || t.whole_ok, fan = p.visibility === 'fan';
+  const on = p.tracks.filter(t => wo ? may(t) : t.sale), off = p.tracks.filter(t => !(wo ? may(t) : t.sale));
+  const single = fan || wo ? [] : on.filter(t => cost(t) > 0), whole = !fan && n > 0 && !off.length && p.price > 0, sum = single.reduce((a, t) => a + cost(t), 0), save = sum - p.price;
   const k = !whole && !single.length ? 'none' : !whole ? (p.price > 0 ? 'blocked' : 'single') : !single.length ? 'only' : single.length < n ? 'part' : save > 0 ? 'less' : save < 0 ? 'more' : 'same';
-  return { k, n, on, off, fan, single, whole, cost, sum, save, pct: sum ? Math.round(Math.abs(save) / sum * 100) : 0, look: k === 'blocked' || k === 'more' };
+  /* "Sell only as a whole" is offered where it would sell the whole: its tracks together cost less, or they keep it off sale */
+  const offerWo = !fan && !wo && n > 0 && p.price > 0 && p.tracks.every(may) && (k === 'more' || !whole);
+  return { k, n, on, off, fan, wo, may, offerWo, single, whole, cost, sum, save, pct: sum ? Math.round(Math.abs(save) / sum * 100) : 0, look: k === 'blocked' || k === 'more' || offerWo };
 }
 /* "name your price": starts at our price, written with a comma like every other price; cents() is null while what is typed is below it */
 function priceField(min) {
@@ -3201,7 +3205,7 @@ function viewLegal() {
       H('Embedded players'), P('Mixes and videos from SoundCloud, Mixcloud and YouTube load only when you press play on one of them. From then on, that provider receives your IP address and may set cookies. YouTube is embedded in its privacy-enhanced mode. ',
         A('https://soundcloud.com/pages/privacy', 'SoundCloud'), ' · ', A('https://www.mixcloud.com/privacy/', 'Mixcloud'), ' · ', A('https://policies.google.com/privacy', 'YouTube/Google'), '.'),
       st.analytics_token ? [H('Visitor statistics'), P('Cloudflare Web Analytics counts page views without cookies and without building profiles of visitors.')] : null,
-      H('Mailing list'), P('If you subscribe, your email address, the time and your confirmation are stored. You only get mails after confirming the link we send (double opt-in), and every mail has a one-click unsubscribe link. Mails are sent through Resend (Resend, Inc., USA, under the EU–US Data Privacy Framework). ', A('https://resend.com/legal/privacy-policy', 'Resend privacy policy'), '.'),
+      H('Mailing list'), P('If you subscribe, your email address, the time and your confirmation are stored. You only get news after confirming the link we send (double opt-in). The news itself comes from the artist’s own mail program or newsletter service; each address on the list has its own link to leave it, and you can also write to ask. The confirmation mail is sent through Resend (Resend, Inc., USA, under the EU–US Data Privacy Framework). ', A('https://resend.com/legal/privacy-policy', 'Resend privacy policy'), '.'),
       H('Protection against bots'), P('Forms are protected by Cloudflare Turnstile, which checks technical browser signals instead of puzzles and sets no tracking cookies. To stop floods of submissions, a daily-changing hash of your IP address is kept for at most 24 hours.'),
       H('Notifications'), P('When you send feedback or a request, the site owner gets an email (through Cloudflare) and may get a push notification that contains no personal data.'),
       H('Your rights'), P('You can ask for access to, correction or deletion of your data, restrict or object to its use, and receive it in a portable form. You can also complain to a data protection authority — in Berlin: ',
@@ -4512,21 +4516,33 @@ async function viewAdmin(tab, quiet) {
     const relNode = p => {
       const open = openSet.has(p.id), issues = offerIssues(p, p.tracks), bars = h('div.rel-bars'), tg = h('span.rel-tag'), sum = h('div.rel-sum'), test1 = h('button.btn.sm', { type: 'button', title: 'A paid order without PayPal, to see the download page', onclick: () => { const c = twoWays(p, base); test(p, c.whole ? null : c.single[0]); } }, 'Test order');
       const cap = h('span.t-cap'), trks = [];
+      /* "Sell only as a whole": one plain choice per release, shown where it applies or once chosen, and always with the tracks open */
+      const woBox = h('input', { type: 'checkbox', onchange: async e => { const on = e.target.checked;
+        if ((on && !twoWays(p, base).whole && !await offerOk(p, p.tracks)) || !await save({ kind: 'playlist', id: p.id, whole_only: on })) { e.target.checked = !!p.whole_only; return; }
+        p.whole_only = on ? 1 : 0; p._lost = false; draw(); moved(); toast(on ? `“${p.title}” is sold only as a whole now` : `The tracks of “${p.title}” can be bought one by one again`); } });
+      const wo = h('label.rel-wo', woBox, h('span', h('b', 'Sell only as a whole'), h('small', 'Its tracks are not sold one by one, whatever their price.')));
+      /* said on the spot, where the reason would stand: the track just taken off sale took the whole off sale too */
+      const lost = (c, inner) => { const say = [`Taking “${p._lost}” off sale took the whole release off sale too: it is sold whole only while every track is for sale.`, c.offerWo && ' To sell it whole anyway, choose “Sell only as a whole”.'];
+        return inner ? h('span', { role: 'status' }, say) : h('p.rel-say.blocked', { role: 'status' }, say); };
       const draw = low => {   // low: what is being typed there is below the lowest price
         if (p.kind === 'mix') for (const t of p.tracks) if (t.auto) t.sale = !!(p.price || t.price);   // as autoSale() in the worker: a price puts a mix on sale
         const c = twoWays(p, base), more = losslessExtra(st), max = Math.max(c.sum, p.price || 0), w = v => `flex:0 0 ${v / max * 100}%`, bar = (name, segs, v) => h('div.rel-bar', h('span.t-cap', name), h('div.rel-track', segs), h('b', eurNb(v)));
         cap.textContent = more ? 'Release, MP3 €' : 'Release, €'; pin.placeholder = '—';
         setKids(tg, h('span.tag' + (c.whole ? '.hot' : c.k === 'none' ? '.off' : ''), c.whole ? 'On sale' : c.k === 'none' ? 'Not for sale' : 'Tracks only'));
-        setKids(bars, low === true && h('p.rel-say.more', { role: 'status' }, h('b', PRICE_LOW)), c.k === 'none' ? h('p.rel-say', why(p, c) + '.') : [
+        if (c.whole) p._lost = false;
+        woBox.checked = c.wo; wo.hidden = !(c.wo || c.offerWo || (open && c.n > 1 && !c.fan));
+        setKids(bars, low === true && h('p.rel-say.more', { role: 'status' }, h('b', PRICE_LOW)),
+          c.k === 'none' ? (p._lost ? lost(c) : h('p.rel-say', why(p, c) + '.')) : [
           c.sum > 0 && bar('One by one', h('div.segs', { style: w(c.sum) }, c.single.map(t => h('i', { style: `flex:${c.cost(t)}`, title: `${t.title}: ${eurNb(c.cost(t))}` }))), c.sum),
           p.price > 0 && bar('Release', [h('div.segs.whole' + (c.whole ? '' : '.off'), { style: w(p.price) }, h('i')), c.k === 'less' && h('span.gap', { style: w(c.save) })], p.price),
           h('p.rel-say.' + c.k, c.k === 'less' ? [h('b', `${eurNb(c.save)} less`), ` for a buyer who takes all ${c.n}`]
             : c.k === 'more' ? [h('b', `${eurNb(-c.save)} more`), c.n > 1 ? ' than its tracks one by one' : ' than its one track']
-            : c.k === 'same' ? (c.n > 1 ? 'Both ways cost the same' : 'One track, one price') : c.k === 'only' ? 'Sold as a whole only: its tracks have no price'
-            : c.k === 'part' ? `Sold whole; one by one, only ${c.single.length} of ${c.n} tracks have a price` : c.k === 'blocked' ? why(p, c) : `${nTracks(c.single.length)}${c.single.length < c.n ? ` of ${c.n}` : ''}, sold one by one`)]);
+            : c.k === 'same' ? (c.n > 1 ? 'Both ways cost the same' : 'One track, one price') : c.k === 'only' ? (c.wo ? 'Sold only as a whole, as you chose' : 'Sold as a whole only: its tracks have no price')
+            : c.k === 'part' ? `Sold whole; one by one, only ${c.single.length} of ${c.n} tracks have a price` : c.k === 'blocked' ? (p._lost ? lost(c, true) : why(p, c)) : `${nTracks(c.single.length)}${c.single.length < c.n ? ` of ${c.n}` : ''}, sold one by one`)], wo);
         if (!open) return;
         test1.hidden = c.k === 'none';
-        for (const x of trks) { x.el.classList.toggle('off', !x.t.sale); x.tick.checked = !!x.t.sale; x.pin.placeholder = base ? priceText(base) : '—'; x.st.textContent = x.low ? 'from 1\u00a0€' : !x.t.sale ? 'not for sale' : c.cost(x.t) ? '' : 'no price'; }
+        for (const x of trks) { const in_ = c.wo ? c.may(x.t) : x.t.sale; x.el.classList.toggle('off', !in_); x.tick.checked = !!in_; x.tick.disabled = c.wo && in_; x.pin.disabled = c.wo; x.pin.placeholder = c.wo ? '—' : base ? priceText(base) : '—';
+          x.st.textContent = c.wo ? (in_ ? 'in the whole' : 'not for sale') : x.low ? 'from 1\u00a0€' : !x.t.sale ? 'not for sale' : c.cost(x.t) ? '' : 'no price'; }
         const line = (a, b, cls = '') => h('div.rel-line' + cls, h('span', a), h('b', b)), many = c.single.length, by = feeBy[0], each = c.single.reduce((a, t) => a + kept(c.cost(t), by), 0);
         setKids(sum, [
           c.sum > 0 && c.n > 1 && line(`${many < c.n ? `${many} of ${c.n} tracks` : `${c.n} tracks`} one by one`, eurNb(c.sum)), p.price > 0 && line('The whole release', eurNb(p.price)),
@@ -4541,7 +4557,9 @@ async function viewAdmin(tab, quiet) {
       if (open) p.tracks.forEach((t, i) => { const x = { t, st: h('span.trk-st') };
         x.tick = h('input', { type: 'checkbox', 'aria-label': 'For sale: ' + t.title, onchange: async e => { const on = e.target.checked;
           if ((on && !await offerOk(p, [t])) || !await save({ kind: 'track', id: t.id, sale: on })) { e.target.checked = !!t.sale; return; }
-          t.sale = on; t.auto = false; draw(); moved(); } });
+          const had = twoWays(p, base).whole; t.sale = on; t.auto = false; if (on) t.whole_ok = true;
+          if (had && !twoWays(p, base).whole) p._lost = t.title;   // said on the spot: taking a track off sale took the whole off sale too
+          draw(); moved(); } });
         x.pin = price(t.price, 'Price of ' + t.title + ', in euro', (c, low) => { t.price = c; x.low = low; draw(); }, async c => { if (!await save({ kind: 'track', id: t.id, price: c ? priceText(c) : '' })) return false; moved(); return true; });
         x.el = h('div.trk', x.tick, h('span.n', String(i + 1)), h('span.ti', t.title, t.artist && t.artist !== p.artist ? h('small', t.artist) : null, !t.lossless && h('small', 'MP3 only')), x.st, x.pin);
         trks.push(x); });
@@ -4560,7 +4578,7 @@ async function viewAdmin(tab, quiet) {
     };
     const rels = sh.playlists.filter(p => p.tracks.length);
     const find = h('input', { type: 'search', placeholder: 'Find a release or track', value: S.shopFind || '' });
-    const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], { value: 'look', label: 'Worth a look', sub: 'The price of the whole looks wrong' }, ['public', 'Public only']], S.shopShow, 'Show releases');
+    const show = pick([['all', 'All releases'], ['sale', 'On sale'], ['none', 'Not for sale yet'], { value: 'look', label: 'Worth a look', sub: 'The whole looks wrong, or could be sold on its own' }, ['public', 'Public only']], S.shopShow, 'Show releases');
     const listEl = h('div.shop-list'), countEl = h('p.msg');
     const moved = () => { count(); marks(); };   // after a saved price or tick: the summary and the path
     const count = () => { const ways = rels.map(p => ({ p, ...twoWays(p, base) })), n = ways.filter(c => c.whole).length, m = ways.filter(c => !c.whole && c.single.length).length;

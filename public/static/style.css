@@ -1287,6 +1287,8 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .rel-say { margin: 0; font-size: var(--fs-small); color: var(--mut); } .rel-bar ~ .rel-say { margin-left: 104px; }
 .rel-say b { font-weight: var(--fw-semi); white-space: nowrap; } .rel-say.less b { color: var(--ok); } .rel-say.more b, .rel-say.blocked { color: var(--acc); }
 .rel-body { margin-top: var(--sp-3); padding-left: var(--sp-5); border-left: 1px solid var(--dim); }
+.rel-wo { display: flex; gap: var(--sp-2); align-items: flex-start; margin-top: var(--sp-2); font-size: var(--fs-small); cursor: pointer; } .rel-bar ~ .rel-wo { margin-left: 104px; }
+.rel-wo input { margin-top: 3px; } .rel-wo span { display: grid; } .rel-wo small { color: var(--mut); }
 .rel-tools { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; padding: 0 0 var(--sp-2); }
 .rel-sum { border-top: 1px solid var(--fg); padding-top: var(--sp-2); }
 .rel-line { display: flex; justify-content: space-between; gap: var(--sp-4); padding: var(--sp-1) var(--sp-2) var(--sp-1) 0; font-size: var(--fs-text); color: var(--body); }
@@ -1307,7 +1309,7 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 @media (max-width: 699px) {
   .rel-head { grid-template-columns: 56px minmax(0, 1fr); } .rel-head .rel-tag { width: max-content; } .rel-price { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); } .rel-price input.price { width: 96px; }
   .rel-tag { grid-column: 1; grid-row: 2; } .rel-price { grid-column: 2; grid-row: 2; }
-  .rel-bar .t-cap { white-space: nowrap; } .rel-bar { grid-template-columns: 80px minmax(0, 1fr) 60px; gap: var(--sp-2); } .rel-bar ~ .rel-say { margin-left: 0; }
+  .rel-bar .t-cap { white-space: nowrap; } .rel-bar { grid-template-columns: 80px minmax(0, 1fr) 60px; gap: var(--sp-2); } .rel-bar ~ .rel-say, .rel-bar ~ .rel-wo { margin-left: 0; }
   .rel-body { padding-left: var(--sp-3); }
   .trk { grid-template-columns: 20px 20px minmax(0, 1fr) 84px; } .trk-st, .trk-h > :nth-child(4) { display: none; }
   .shop-bar { flex-wrap: wrap; }
