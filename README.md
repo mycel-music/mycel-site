@@ -79,7 +79,7 @@ The code is never edited for an artist. That keeps every site on the same code, 
 |---|---|---|
 | Name, tagline, aliases, genres, bio, links, legal details | D1 settings | Admin → Your page (Profile, Legal page) |
 | Module switches: superfan pass, team, promo pool, chat and notes, QR stickers | D1 settings | Admin → Set-up → Features |
-| Shop (off / only you / everyone), prices, PayPal sandbox or live | D1 settings | Admin → Money → Sell your music |
+| Shop (off / only you / everyone), prices, real or play money | D1 settings | Admin → Money → Sell your music |
 | Icons, link-preview image, QR sticker files | R2 `brand/` | `tools/icons.py` + `tools/mycel.py brand` |
 | Main address (the one search engines list) | D1 settings | fills itself on the first visit through the site's own domain; Admin → Set-up → Domain |
 | Worker name, D1 + R2 names | `wrangler.jsonc` | once, by the Deploy button |
@@ -116,7 +116,7 @@ is the same four steps:
 Then, in any order:
 
 - **Settings:** log in at `/admin`: Your page (name, bio, links, legal details, the look), Set-up → Features, then
-  Money → Sell your music for prices and PayPal.
+  Money → Sell your music for prices and for SumUp (cards, Apple Pay, Google Pay) and PayPal.
 - **Domain:** in the Cloudflare dashboard, Compute → Workers & Pages → the site → the Domains tab, and add a custom
   domain there. Nothing is edited in the config. Open the site once through the new address and it becomes the main one
   (Admin → Set-up → Domain shows and changes it). The workers.dev address and links sent from it keep working. The

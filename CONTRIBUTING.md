@@ -219,6 +219,34 @@ in every change.
   its keys (`tools/upload_test/homebuy.mjs`).
   The price buttons in the home page's lists are an option that starts off (`shop_home_buy`, `buyPill()` in `app.js`); after a
   change to them or to `card()`, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/homebuy.mjs`.
+- **The cart** (`/cart`, setting `shop_cart`, on from the start): the browser keeps only which things are in it
+  (`site.cart` in localStorage) and what they cost when they were put in, to be able to say that a price changed. The worker works out every price
+  again, when the cart opens and when somebody pays (`cartRows()`, `cartSum()`); a total the buyer has not seen is never
+  charged. What one thing is and costs comes from `itemOf()`, for the cart and for buying one thing straight away. A cart
+  with one thing in it becomes an ordinary order. One with several has the kind `cart` and its things in `orders.lines`
+  (migration 15); `cartOf()` and `orderParts()` read them, and each thing keeps its own format, tracks and zip. Orders
+  with one thing are still read by `orderTracks()` alone. The moon (`moonCard()`) shows what reaches the artist after
+  the fee, from the same `kept()` as Prices. After a change run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/cart.mjs`, `shop.mjs`, `homebuy.mjs` and `sell.mjs`.
+- **Paying goes through three functions** in the worker, whoever takes the money: `payStart()`, `payTake()` and
+  `payLook()`. No download opens unless `payTake()` says that exactly this amount was paid. `tools/upload_test/paypal.mjs`
+  stands in for PayPal in the checks (`PAYPAL_STANDIN`, which takes no address but 127.0.0.1). It proves our code, not PayPal's answers.
+- **Card payments go through SumUp**, beside PayPal or alone (`payWays()`: whoever has both secrets for the money in use).
+  Secrets: `SUMUP_API_KEY` and `SUMUP_MERCHANT_CODE`, for play money `SUMUP_SANDBOX_API_KEY` and
+  `SUMUP_SANDBOX_MERCHANT_CODE`. They never leave the worker: no setting, no answer, no log holds them. A key says by itself
+  whether it is a test account's, so `suCheck()` refuses a test key for real money and the other way round. `orders.provider`
+  (migration 16) says who took an order; empty means PayPal. SumUp's call to `/shop/sumup` is never believed: `payTake()`
+  asks SumUp whether exactly this order was paid. An address a buyer typed is not proof of who they are, so a pass signs in
+  only to an account that this order made. On the pages `payBox()` is the one place with the buttons that pay.
+- **Nothing costs less than 1 €** (`PRICE_MIN`, the same in the worker and in app.js). The worker refuses a lower price
+  when it is saved and a lower card payment when it starts. A price from before the rule stays until the artist changes
+  it: PayPal still sells it, and without PayPal it is not offered (`lowOk()`). After a change to any of this run
+  `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/cards.mjs`, which has stand-ins for both, and `cart.mjs`.
+- **Sell only as a whole**: `whole_only` on a release (migration 17); `inWhole()` and `mayWhole()` in the worker decide
+  what the whole holds. After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/wholeonly.mjs`; it starts
+  the version before from git (`OLD_REF`, default `c140a21`).
+- **MP3 only**: a track without a lossless file comes as MP3 whatever format is chosen, and the page says so (`mp3Slot()`,
+  `mp3Note()`). After a change run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/mp3only.mjs`.
 - **Replace audio** (`replaceAudio()` in a track's Details) uses Add music's engine with its `replace` option; it has no upload
   code of its own. After a change to it, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/replace.mjs`.
 - **Where a mix was recorded** (`static/places.js`, one file for the worker and the page, like `look.js`): `event`, `venue`,

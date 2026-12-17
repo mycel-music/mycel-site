@@ -2,6 +2,40 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-16.3",
+      "lines": [
+        "Buyers can pay by card, Apple Pay or Google Pay. The money goes through SumUp into your own SumUp account, beside PayPal or instead of it. The steps are under Money → Sell your music → Payments.",
+        "SumUp’s fee has no fixed part, so small prices leave you more: of 1 € about 0,97 € with SumUp, about 0,58 € with PayPal. These are estimates; Sales shows the real fee once you have sold something.",
+        "The lowest price is now 1 €, for a track, a release and the superfan pass. Prices you set lower before stay as they are and sell through PayPal only. The Payments step lists them, with one button that sets them to 1 €.",
+        "The default text of the tip card and your privacy page name whoever takes the payments on your site.",
+        "A track that is here as MP3 only now says so at its download arrow when a visitor has chosen WAV, AIFF or FLAC. Under the format you see which tracks those are, with a button to upload the lossless file.",
+        "Money → Prices has one new choice per release: Sell only as a whole. The whole keeps its price and its tracks are not sold one by one, also with a standard track price. Worth a look offers it where the tracks together cost less, and Prices says at once when taking a track off sale took the whole release off sale too. Every release stays as it was until you choose it.",
+        "The promo and mailing list forms now say what the site really does: approved promo contacts download promo releases after leaving feedback, and nobody is emailed on approval."
+      ]
+    },
+    {
+      "version": "2026-12-16.2",
+      "lines": [
+        "Visitors can collect several tracks and releases in a cart and pay once. The Buy window has “Add to cart”, and a cart button stands at the top while something is in it.",
+        "One payment instead of several leaves you more, because PayPal’s fixed 0,39 € is taken once. The cart shows buyers about how much of their money reaches you.",
+        "The cart offers the whole release when its single tracks cost as much or more, and never charges a price the buyer hasn’t seen.",
+        "After paying, the buyer gets one page with everything on it, and one receipt that lists each thing. Sales shows what was in each order.",
+        "It is on for every site. The switch is under Money → Sell your music → Open."
+      ]
+    },
+    {
+      "version": "2026-12-16.1",
+      "date": "2026-12-16",
+      "lines": [
+        "Prices shows each release with its tracks, one by one and as a whole, so you see at a glance which way costs a buyer less.",
+        "Lossless can cost the same as MP3, the usual 1,00 € more, or any amount you choose.",
+        "PayPal is set up in three short parts. Sales shows what buyers paid, what PayPal kept and what is left for you, for each order too.",
+        "Tips and donations have one page with a live card: write your own headline, text and amounts and see them at once.",
+        "The Buy window opens at the price that was tapped, for a whole release, a single track or a mix.",
+        "The admin menu starts folded. One button shows every page or folds them again, and remembers it. Password managers now save your admin password without asking for a name."
+      ]
+    },
+    {
       "version": "2026-12-15.3",
       "date": "2026-12-15",
       "lines": [

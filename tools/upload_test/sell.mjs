@@ -35,7 +35,8 @@ try {
     order('o3', 'paid', 'live', 'tip', null, null, 'Support for Test Artist', '', 500, 'sam@example.com', 'NL', 3, 54), order('o4', 'paid', 'live', 'track', 'ng', 'ng1', 'Test Artist – Moth Hour', 'lossless', 199, 'jo@example.com', 'DE', 2, 45),
     order('o5', 'paid', 'live', 'release', 'ng', null, 'Test Artist – Night Garden', 'mp3', 199, 'me@example.com', 'DE', 1, 45, 1), order('o6', 'void', 'live', 'track', 'lt', 'lt0', 'Test Artist – Low Tide', 'mp3', 99, 'ana@example.com', 'ES', 12, 42)].join()};`);
   const set = b => site.api('POST', '/api/admin/settings', b);
-  await set({ artist: 'Test Artist', shop: 'admin', shop_track_price: '99', legal_name: 'Vorname Nachname', legal_address: 'Straße 1\n12345 Musterstadt' });
+  const was99 = () => run("INSERT OR REPLACE INTO settings(k,v) VALUES('shop_track_price','99')");   // a price from before the lowest price of 1 €
+  was99(); await set({ artist: 'Test Artist', shop: 'admin', legal_name: 'Vorname Nachname', legal_address: 'Straße 1\n12345 Musterstadt' });
 
   /* ---------- the server refuses what the pages would not send */
   console.log('\nsettings');
@@ -53,7 +54,7 @@ try {
     const browser = await pw[engine].launch();
     for (const [sz, vp] of [['laptop', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]]) for (const theme of ['dark', 'light']) {
       const at = `${engine} ${sz} ${theme}`; console.log('\n' + at);
-      await set({ shop: 'admin', shop_env: 'live', shop_track_price: '99', shop_lossless: 'extra', shop_tax_note: '', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '', donation_url: 'https://ko-fi.com/test-artist', donation_note: 'Pay what you like, then take the download.' });
+      was99(); await set({ shop: 'admin', shop_env: 'live', shop_lossless: 'extra', shop_tax_note: '', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '', donation_url: 'https://ko-fi.com/test-artist', donation_note: 'Pay what you like, then take the download.' });
       run("UPDATE playlists SET price=199 WHERE id='ng'; UPDATE tracks SET sale=0 WHERE id='fn1';");
       const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 2, hasTouch: sz === 'phone' });
       await ctx.addInitScript(t => { try { localStorage.setItem('site.theme', JSON.stringify(t)); } catch {} }, theme);
@@ -105,7 +106,7 @@ try {
 
       /* ---------- Try it, PayPal in three parts, Open */
       await step(1); await tidy('try');
-      await step(2);
+      await step(2); await press(page.locator('[data-pay-pick=paypal]')); await wait(200);
       { const g = () => page.locator('.sell-grp').evaluateAll(es => es.map(e => [e.classList.contains('now'), e.querySelectorAll('ol.steps > li').length].join(':')).join(' '));
         check(await g() === 'true:4 false:0 false:0', 'PayPal: three parts, the first open with its four steps', await g()); await tidy('paypal-1');
         await press(page.locator('.sell-gb .btn.solid')); await wait(150); check(await g() === 'false:0 true:6 false:0', 'the second part follows, with six steps', await g());
