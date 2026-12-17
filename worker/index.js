@@ -387,6 +387,11 @@ const MIGRATIONS = [
     const have = (await env.DB.prepare('PRAGMA table_info(playlists)').all()).results.map(r => r.name);
     if (!have.includes('whole_only')) await env.DB.prepare('ALTER TABLE playlists ADD COLUMN whole_only INT').run();
   },
+  /* 18: when the receipt of an order went out, so its page says so only when it did. Empty on every order from before. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
+    if (!have.includes('mailed')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN mailed REAL').run();
+  },
 ];
 let ready = null;
 function init(env) {
@@ -502,7 +507,7 @@ const mailName = n => /^[\w .'-]+$/.test(n) ? n : `"${String(n).replace(/["\\\r\
 const mailer = env => !!(env.RESEND_API_KEY && env.MAIL_FROM);
 async function sendMail(c, to, subject, text) {
   const env = c.env;
-  const r = await fetch('https://api.resend.com/emails', { method: 'POST',
+  const r = await fetch((standIn(env.MAIL_STANDIN) || 'https://api.resend.com') + '/emails', { method: 'POST',   // MAIL_STANDIN: the checks, like PayPal's
     headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ from: `${mailName(c.artist)} <${env.MAIL_FROM}>`, to: [to], subject, text }) });
   if (!r.ok) throw new Error('resend ' + r.status + ' ' + (await r.text()).slice(0, 200));
@@ -666,6 +671,7 @@ async function apiSite(c) {
   const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.filter(k => admin || !OWNER_SETTINGS.includes(k)).map(k => [k, s[k]])));
   if (!admin && settings.shop === 'on' && !await shopReady(c)) settings.shop = 'off';   // open, but the money in use has no keys: a visitor is offered nothing that would fail (tip ask, pass, buy texts)
   settings.pay_by = await payWays(c);   // who takes the money: the buttons under a purchase
+  settings.mail = mailer(c.env);   // whether the site can send mail: a purchase promises the link by email only then
   settings.fan_low = !!(+s.fan_price && +s.fan_price < PRICE_MIN && !settings.pay_by.includes('paypal'));   // a pass from before the 1 € rule, and nobody to take it
   settings.socials = JSON.parse(settings.socials || '[]');
   const mb = await c.member(), fan = await c.fan(), team = mb && mb.role !== FAN_ROLE;
@@ -1752,7 +1758,7 @@ async function payMode(c, b, cents, mailFree) {
   if (by === 'paypal') return { env: await payEnv(c), by, email: '' };
   if (cents < PRICE_MIN) throw new Err(400, `Card payments start at ${euro(PRICE_MIN)}.`);
   const email = softEmail(b.email);
-  if (!email && (!mailFree || String(b.email || '').trim())) throw new Err(400, 'Please type your email address: your download link goes there.');
+  if (!email && (!mailFree || String(b.email || '').trim())) throw new Err(400, mailer(c.env) ? 'Please type your email address: your download link goes there.' : 'Please type your email address, so the artist can reach you about this order.');
   return { env: await payEnv(c), by, email };
 }
 /* SumUp's checkout: paid on its own page. Its page has a button back to us, but nobody has to press it, so SumUp also
@@ -2015,7 +2021,10 @@ async function sendReceipt(c, o) {
   const s = await c.settings();
   if (o.kind === 'pass') { const u = await passOf(c, o); if (!u) return false;
     o = { ...o, email: u.email, _until: u.fan_until, _link: await signinLink(c, u.id, 7 * 1440) }; }
-  await sendMail(c, o.email, o.kind === 'pass' ? `Your ${s.artist} superfan pass` : o.kind === 'tip' ? `Thank you — your support for ${s.artist}` : `Your ${s.artist} download${cartOf(o) ? 's' : ''} — order ${orderNo(o)}`, receiptText(o, s, canonBase(c)));
+  try { await sendMail(c, o.email, o.kind === 'pass' ? `Your ${s.artist} superfan pass` : o.kind === 'tip' ? `Thank you — your support for ${s.artist}` : `Your ${s.artist} download${cartOf(o) ? 's' : ''} — order ${orderNo(o)}`, receiptText(o, s, canonBase(c))); }
+  catch (e) { await c.run('UPDATE orders SET mailed=0 WHERE id=?', o.id).catch(() => {}); throw e; }
+  /* the order page says a receipt went out only once it has: mailed is its time, 0 when it failed, empty before it is tried */
+  await c.run('UPDATE orders SET mailed=? WHERE id=?', now(), o.id);
   return true;
 }
 
@@ -2117,7 +2126,9 @@ async function apiOrder(c, token) {
   let o = await orderOf(c, token, false); const s = await c.settings();
   if (c.q.has('ask') && o.provider === 'sumup' && o.status === 'new' && o.paypal_id && (await settle(c, o)).ok) o = await orderOf(c, token, false);   // the page waits for SumUp's word
   const d = { no: orderNo(o), status: o.status, title: o.title, kind: o.kind, tier: o.tier, cents: o.cents, test: o.env !== 'live', by: o.env === 'test' ? '' : o.provider || 'paypal', created: o.created,
-    paid: o.paid, expires: o.expires, expired: !!(o.expires && o.expires < now()), email: o.email ? o.email.replace(/^(.).*(@.*)$/, '$1…$2') : '', max: DL_MAX, contact: s.legal_email || s.contact };
+    paid: o.paid, expires: o.expires, expired: !!(o.expires && o.expires < now()), email: o.email ? o.email.replace(/^(.).*(@.*)$/, '$1…$2') : '', max: DL_MAX, contact: s.legal_email || s.contact,
+    mail: mailer(c.env), mailed: o.mailed > 0, mailing: o.mailed == null };   // mail: the site can send it; mailed: this order's receipt went out; mailing: not tried yet
+  if (o.status !== 'paid' && !cartOf(o) && o.playlist_id) d.slug = (await c.first('SELECT slug FROM playlists WHERE id=?', o.playlist_id))?.slug || '';   // a payment not completed: back to the release
   if (o.kind === 'pass') { d.expired = false;
     const u = o.user_id ? await c.first('SELECT email, fan_until FROM users WHERE id=?', o.user_id) : null, me = await c.member();
     d.pass = u ? { until: u.fan_until, mine: !!(me && me.id === o.user_id), email: me && me.id === o.user_id ? u.email : '' } : null;

@@ -1272,6 +1272,7 @@ input.exp { width: auto !important; height: 30px; padding: var(--sp-0) var(--sp-
 .steps b, .steps span { display: block; }
 .steps b { color: var(--fg); font-weight: var(--fw-medium); }
 .steps code { font-size: var(--fs-cap); overflow-wrap: anywhere; }
+.steps .step-if { margin-top: var(--sp-2); }   /* a second sentence in a step: what to do if something stops you */
 /* the check before you offer: each line jumps to its field */
 .offer-checks .linkish { color: inherit; text-align: left; }
 /* a field reached from that list, marked for a moment */

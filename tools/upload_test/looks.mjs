@@ -27,8 +27,11 @@ const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape'].filter(l => !process
 const CART = [{ id: 'pl-under-the-orchard', track: null, tier: 'mp3', cents: 800, name: 'Under the Orchard', rel: 'Under the Orchard' },
   { id: 'pl-damp-light', track: 'demo0006', tier: 'mp3', cents: 150, name: 'Damp Light', rel: 'Damp Light' }];
 let ORDER = '';   // a paid order of the made-up artist, for its download page
+/* orders whose payment was not completed: each page has one way on, the button named here */
+const UNPAID = { cart: ['Back to your cart'], release: ['Back to the release'], tip: ['Back to the music'] };
 const PAGES = [['home', '/'], ['cart', '/cart'], ['order', '/order/'], ['release', '/p/under-the-orchard'], ['single', '/p/hyphae'], ['playlist', '/p/night-walks'], ['mix', '/p/cellar-session'],
-  ['locked', '/p/spore-prints'], ['private', `/p/greenhouse-demos?k=${SHARE}`], ['signin', '/signin']];
+  ['locked', '/p/spore-prints'], ['private', `/p/greenhouse-demos?k=${SHARE}`], ['signin', '/signin'],
+  ...Object.keys(UNPAID).map(k => ['unpaid-' + k, '/order/'])];
 const SIZES = [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]];
 /* the designs are also looked at on the smallest phone, a phone held sideways and a tablet (home and a release) */
 const MORE = [['small', { width: 320, height: 568 }], ['sideways', { width: 844, height: 390 }], ['tablet', { width: 960, height: 720 }]];
@@ -43,8 +46,13 @@ try {
       body: JSON.stringify({ items: CART.map(({ id, track, tier }) => ({ id, track: track || undefined, tier })), waiver: true, seen: 950, cents: 950 }) })).json();
     const o = Object.values(pp.orders).at(-1); if (!r.order || !o) throw new Error('no test order: ' + JSON.stringify(r));
     await fetch(`${o.back}&token=${o.id}&PayerID=x`, { redirect: 'manual' }); ORDER = r.order; }
+  /* three payments begun at the stand-in for PayPal and never completed: a cart, a release and a tip */
+  for (const [k, path, b] of [['cart', 'cart', { items: CART.map(({ id, track, tier }) => ({ id, track: track || undefined, tier })), seen: 950, cents: 950 }],
+      ['release', 'order', { slug: 'under-the-orchard', tier: 'mp3', cents: 800 }], ['tip', 'tip', { cents: 300 }]]) {
+    const r = await (await fetch(site.front + '/api/shop/' + path, { method: 'POST', headers: { 'X-Site': '1', 'content-type': 'application/json' }, body: JSON.stringify({ waiver: true, ...b }) })).json();
+    if (!r.order) throw new Error(`no unpaid ${k} order: ` + JSON.stringify(r)); UNPAID[k].push(r.order); }
   if (process.env.SERVE) {
-    console.log(`\n  The site runs at ${site.front}  (admin password ${site.secrets.ADMIN_PASSWORD}). Ctrl-C ends it.`);
+    console.log(`\n  The site runs at ${site.front}  (admin password ${site.secrets.ADMIN_PASSWORD}). Ctrl-C ends it.`, ORDER, JSON.stringify(UNPAID));
     await new Promise(() => {});
   }
   for (const engine of (process.env.ENGINES || 'webkit,chromium').split(',')) {
@@ -64,13 +72,17 @@ try {
         page.on('pageerror', e => errs.push(String(e)));
         page.on('request', r => { if (!r.url().startsWith(site.front) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) outside.push(r.url()); });
         for (const [name, p] of PAGES) {
-          const path = name === 'order' ? p + ORDER : p;
-          if (MORE.some(m => m[0] === sz) && !['home', 'release'].includes(name)) continue;
+          const unpaid = UNPAID[name.replace(/^unpaid-/, '')] && name.startsWith('unpaid-') && UNPAID[name.slice(7)];
+          const path = name === 'order' ? p + ORDER : unpaid ? p + unpaid[1] : p;
+          if (MORE.some(m => m[0] === sz) && !(['home', 'release'].includes(name) || (sz === 'small' && unpaid))) continue;
           /* what today's page shows, to compare: every text it has must still be there, and seen, in a design */
           let was = null;
           if (look !== 'today') { await page.goto(site.front + path + (path.includes('?') ? '&' : '?') + 'look=today'); await page.waitForLoadState('networkidle'); await page.waitForTimeout(300); was = await page.evaluate(texts); }
           await page.goto(site.front + path); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
           if (look !== 'today') await design(page, `${at} ${name}`, look, name, was, sz);
+          /* today's look keeps the cart's own button (42 px), so the 44 px is asked of the designs */
+          if (unpaid) check(await page.evaluate(([t, min]) => [...document.querySelectorAll('#app .order a.btn')].some(a => a.textContent.trim() === t && a.scrollWidth <= a.clientWidth + 1 && a.offsetHeight >= min), [unpaid[0], look === 'today' ? 0 : 44]),
+            `${at} ${name}: “${unpaid[0]}” is there and whole${look === 'today' ? '' : ', at least 44 px tall'}`);
           const file = `${engine}-${look}-${sz}-${theme}-${name}.png`;
           /* every picture loaded and decoded, so the picture is never caught while a cover is still coming in */
           await page.evaluate(() => Promise.all([...document.images].map(i => (i.loading = 'eager', i.complete ? i.decode().catch(() => 0) : new Promise(r => { i.onload = i.onerror = r; }).then(() => i.decode().catch(() => 0))))));

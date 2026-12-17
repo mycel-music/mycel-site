@@ -2877,14 +2877,16 @@ function priceField(min) {
 function payBox(o) {
   const ways = payBy(), card = ways.includes('sumup'), msg = h('div.msg.err.pay-msg', { role: 'status' });
   const mail = card && h('input', { type: 'email', name: 'email', autocomplete: 'email', placeholder: 'name@example.com' });
-  const field = card && h('label.f.pay-mail', h('span', o.mailFree ? 'Your email, if you want a receipt' : ways.length > 1 ? 'Your email, if you pay by card' : o.mail || 'Your email, for the download link'), mail);
+  /* without a mail service nothing is sent to it: the address is kept with the order, so that the artist can write if something goes wrong */
+  const sends = S.site.settings.mail, reach = 'so the artist can reach you about this order';
+  const field = card && h('label.f.pay-mail', h('span', o.mailFree ? (sends ? 'Your email, if you want a receipt' : `Your email, if you like, ${reach}`) : ways.length > 1 ? `Your email, if you pay by card${sends ? '' : `, ${reach}`}` : o.mail || (sends ? 'Your email, for the download link' : `Your email, ${reach}`)), mail);
   const low = card && h('p.msg.pay-low', { hidden: true }, 'Card payments start at 1\u00a0€.');
   const say = (t, err = true) => { msg.className = 'msg pay-msg' + (err ? ' err' : ''); msg.textContent = t; };
   const lock = on => btns.forEach(b => { b.disabled = on; });
   const run = async by => {
     const no = o.ready(); if (no) return say(no);
     const email = mail ? mail.value.trim() : '';
-    if (by === 'sumup' && !(o.mailFree && !email) && (!email || !mail.checkValidity())) { say(o.mailFree ? 'That doesn’t look like an email address. You can also leave it empty.' : 'Please type your email address: your download link goes there.'); return mail.focus(); }
+    if (by === 'sumup' && !(o.mailFree && !email) && (!email || !mail.checkValidity())) { say(o.mailFree ? 'That doesn’t look like an email address. You can also leave it empty.' : sends ? 'Please type your email address: your download link goes there.' : `Please type your email address, ${reach}.`); return mail.focus(); }
     lock(true); say(`Taking you to ${PAYER[by]}…`, false);
     try { const r = await o.go({ by, ...(by === 'sumup' && email ? { email } : {}) }); if (r?.url) location.href = r.url; else { lock(false); say(''); } }
     catch (e) { lock(false); say(e.message); } };
@@ -3110,9 +3112,10 @@ async function viewCart() {
   await settled(); await load(); draw();
 }
 /* how paying goes, and who sells: the same two lines in the Buy window and in the cart */
-const buyTerms = () => [h('p.consent', !payBy().includes('sumup') ? 'You pay at PayPal, by account or card, and land on your download page. The link also goes to your PayPal email address and works for 30 days.'
-    : `You pay on SumUp’s page${payBy().length > 1 ? ' or at PayPal' : ''}. After a card payment, SumUp’s button brings you back to your download. The link also goes to your email address and works for 30 days.`),
-  h('p.consent', 'Sold by ', h('a', { href: '/legal#impressum' }, S.site.settings.legal_name || S.site.settings.artist), ' · ', h('a', { href: '/legal#privacy' }, 'Privacy'))];
+const buyTerms = () => { const mail = S.site.settings.mail;   // without a mail service nothing is sent: the page itself is the download
+  return [h('p.consent', !payBy().includes('sumup') ? `You pay at PayPal, by account or card, and land on your download page. ${mail ? 'The link also goes to your PayPal email address and works' : 'Keep that page’s link: it works'} for 30 days.`
+    : `You pay on SumUp’s page${payBy().length > 1 ? ' or at PayPal' : ''}. After a card payment, ${mail ? 'SumUp’s button brings you back to your download. The link also goes to your email address and works' : 'press SumUp’s button to come back to your download, and keep that page’s link: it works'} for 30 days.`),
+  h('p.consent', 'Sold by ', h('a', { href: '/legal#impressum' }, S.site.settings.legal_name || S.site.settings.artist), ' · ', h('a', { href: '/legal#privacy' }, 'Privacy'))]; };
 /* a paid order empties the cart of what it bought; what was added meanwhile stays */
 function cartDone(token) { const c = store.get('cartPay'); if (c?.order !== token) return; store.set('cartPay', null); cartSet(cartList().filter(x => !c.keys.includes(cartKey(x))), 0); }
 
@@ -3123,13 +3126,15 @@ async function viewOrder(token) {
   const payer = PAYER[d.by] || 'PayPal', su = d.by === 'sumup', myMail = su ? 'the email address you typed' : 'your PayPal address';
   const head = [h('h2.sec-h', h('b', d.kind === 'tip' ? 'Thank you' : 'Your order'), h('span', d.no)), d.test && h('p.msg', 'Test order — no real money was paid.')];
   const help = d.contact && h('p', 'Questions? Write to ', h('a', { href: 'mailto:' + d.contact }, d.contact), ' and name your order number.');
+  /* a receipt is mentioned only when it went out, or while it may still be going out (a few minutes after paying, with mail set up) */
+  const mailNow = !d.email || !d.mail ? '' : d.mailed ? 'went to' : d.mailing && d.paid && Date.now() / 1000 - d.paid < 600 ? 'is on its way to' : '';
   /* a card payment is true when SumUp says so, which can take a moment: the page asks a few times, then says how it stands */
   if (su && d.status === 'new' && !new URLSearchParams(location.search).has('e')) {
     const p = h('p', { role: 'status' }, 'Asking SumUp about your payment…'), page = h('div.wrap.order', head, h('div.panel', h('h4', d.title), p, help)); app.replaceChildren(page);
     (async () => { for (let i = 0; i < 8; i++) { if (i) await new Promise(r => setTimeout(r, 3000)); if (!page.isConnected) return;
         const x = await api(`order/${token}?ask=1`).catch(() => null); if (!page.isConnected) return;
         if (x?.status === 'paid') return d.kind === 'pass' ? location.replace('/shop/return?o=' + token) : viewOrder(token); }   // a pass signs this browser in on that way
-      setKids(p, 'SumUp has not confirmed a payment. If you did not pay, nothing was charged. If you did, your ', d.kind === 'tip' ? 'receipt' : 'link', ' comes by email, and this page shows it when you open it again.', store.get('cartPay')?.order === token && [' ', h('a', { href: '/cart' }, 'Back to your cart'), '.']); })();
+      setKids(p, 'SumUp has not confirmed a payment. If you did not pay, nothing was charged. If you did, ', d.mail ? ['your ', d.kind === 'tip' ? 'receipt' : 'link', ' comes by email, and this page shows it when you open it again.'] : `this page shows ${d.kind === 'tip' ? 'it' : 'your download'} when you open it again, so keep its link.`, store.get('cartPay')?.order === token && [' ', h('a', { href: '/cart' }, 'Back to your cart'), '.']); })();
     return; }
   if (d.kind === 'pass' && d.status === 'paid') {
     await loadSite();
@@ -3139,19 +3144,22 @@ async function viewOrder(token) {
       h('p', `Your pass runs until ${until}. It does not renew by itself and nothing more is charged.`),
       d.pass?.mine ? [h('p', 'This browser is signed in. On another device, or after clearing cookies, you sign in with a link sent to this address — check that it is one you read:'),
         h('div.inline', mail, h('button.btn', { onclick: async () => { msg.className = 'msg'; try { const r = await api('fan/email', { email: mail.value }); msg.textContent = `Saved — sign-in links go to ${r.email}.`; await loadSite(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Save address')), msg]
-        : h('p', `A sign-in link is on its way to ${myMail}. Open it on the device you want to listen on.`),
+        : h('p', d.mail ? `A sign-in link is on its way to ${myMail}. Open it on the device you want to listen on.` : 'This browser is not signed in. Write to the artist for a sign-in link: this site cannot send email yet.'),
       mine.length ? [h('h5', 'Unlocked for you'), h('div.links', mine.map(p => h('a.btn.sm', { href: '/p/' + p.slug }, p.title)))] : null,
       h('p', h('a.btn', { href: '/' }, 'To the music')), help)));
   }
   if (d.kind === 'tip' && d.status === 'paid') return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', `${eur(d.cents)} — that means a lot.`),
-    h('p', `Your support goes straight into the music.${su && !d.email ? '' : ` A receipt is on its way to ${myMail}.`}`), h('p', h('a.btn', { href: '/' }, 'Back to the music')))));
+    h('p', `Your support goes straight into the music.${mailNow ? ` A receipt ${mailNow} ${myMail}.` : ''}`), h('p', h('a.btn', { href: '/' }, 'Back to the music')))));
   if (d.status !== 'paid' || d.expired) {
     const msg = d.expired ? 'This download link has expired. Write to us and you get a new one.'
-      : d.status === 'pending' ? payer + ' has not confirmed your payment yet. You get an email with your download as soon as it has.'
-      : d.status === 'void' ? 'This order was cancelled.' : d.kind === 'tip' ? 'The payment was not completed, so nothing was charged.' : d.kind === 'cart' || store.get('cartPay')?.order === token ? ['The payment was not completed, so nothing was charged. ', h('a', { href: '/cart' }, 'Your cart'), ' is as you left it.'] : 'The payment was not completed, so nothing was charged. You can go back to the release and try again.';
-    return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', d.title), h('p', msg), help)));
+      : d.status === 'pending' ? payer + (d.mail ? ' has not confirmed your payment yet. You get an email with your download as soon as it has.' : ' has not confirmed your payment yet. Keep the link of this page: your download shows here as soon as it has.')
+      : d.status === 'void' ? 'This order was cancelled.' : d.kind === 'tip' ? 'The payment was not completed, so nothing was charged.' : d.kind === 'cart' || store.get('cartPay')?.order === token ? 'The payment was not completed, so nothing was charged. Your cart is as you left it.' : 'The payment was not completed, so nothing was charged. You can go back to the release and try again.';
+    /* one way on: a payment not completed goes back to where it started, anything else to the music */
+    const again = d.status === 'new' && !d.expired && d.kind !== 'tip', toCart = d.kind === 'cart' || store.get('cartPay')?.order === token;
+    const on = again && toCart ? h('a.btn.solid', { href: '/cart' }, 'Back to your cart') : again && d.slug ? h('a.btn.solid', { href: '/p/' + d.slug }, 'Back to the release') : h('a.btn', { href: '/' }, 'Back to the music');
+    return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', d.title), h('p', msg), h('p', on), help)));
   }
-  const until = new Date(d.expires * 1000).toISOString().slice(0, 10), keep = h('p.msg', `This page is your download: keep the link. It works until ${fmtDate(until)}, up to ${d.max} downloads per file and format.`, d.email ? ` A receipt with this link went to ${d.email}.` : '');
+  const until = new Date(d.expires * 1000).toISOString().slice(0, 10), keep = h('p.msg', `This page is your download: keep the link. It works until ${fmtDate(until)}, up to ${d.max} downloads per file and format.`, mailNow ? ` A receipt with this link ${mailNow} ${d.email}.` : '');
   for (const l of d.lines || [d]) if (l.playlist?.slug) store.set('owned', { ...store.get('owned', {}), [l.playlist.slug]: token });
   /* several things in one payment: a block for each, with its own zip and format */
   if (d.lines) return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', 'Thank you'), h('p', `${nItems(d.lines.length)} · ${eur(d.cents)}`, d.extra > 0 && `, ${eur(d.extra)} of it added by you`),
@@ -4424,9 +4432,15 @@ async function viewAdmin(tab, quiet) {
       copy: () => [h('span.sp-key', h('code', 'sup_pk_…'), h('span', 'public: not this one')), h('span.sp-key.on', h('code', 'sup_sk_…'), h('span', 'secret: copy this one'))] }[k]());
     /* the links lead into SumUp's account, never to developer.sumup.com: that site is for programmers and asks for choices that are already made here */
     const suSteps = m => [
-      m === 'live' ? howStep('Open a SumUp account, or log in', 'SumUp is for business use. Sole traders and freelancers count, from 18. It asks for your ID and a selfie, and checks them before you can take money.', [h('div.sell-foot', toPage('Open an account', 'https://me.sumup.com/signup'), toPage('I have one: log in', 'https://me.sumup.com/')), suPic('account')])
-        : howStep('Open a SumUp test account', 'Its money is not real. If you have an account already, make a sandbox there and choose it in the account menu.', h('div.sell-foot', toPage('Open a test account', 'https://me.sumup.com/signup?signup_intent=developer'), toPage('I have an account: open Sandboxes', 'https://me.sumup.com/settings/developer?tab=sandboxes'))),
-      howStep('Open your API keys', 'By hand: your profile, Settings, For Developers, Toolkit, API Keys.', [h('div.sell-foot', toPage('Open API keys', 'https://me.sumup.com/settings/api-keys')), suPic('keys')]),
+      ...m === 'live' ? [howStep('Open a SumUp account, or log in', ['SumUp is for business use. Sole traders and freelancers count, from 18. It asks for your ID and a selfie, and checks them before you can take money.',
+          /* what stopped people on the way (17 Dec 2026, on SumUp's German pages, whose names are kept beside ours) */
+          h('span.step-if', 'Started with a test account? Add the real one in the account menu at the top left: “Geschäft hinzufügen” on SumUp’s German pages.'),
+          h('span.step-if', 'Tax number (Steuernummer): SumUp’s example has 13 digits, the federal form used by ELSTER, which differs from the number on your tax letter. If SumUp does not take yours, try it in that form. Each state turns it into 13 digits its own way; a converter does it for you.'),
+          h('span.step-if', 'If signing in fails, on the phone too, turn off any VPN and try again.')],
+          [h('div.sell-foot', toPage('Open an account', 'https://me.sumup.com/signup'), toPage('I have one: log in', 'https://me.sumup.com/'), toPage('Tax number converter', 'https://onlinebilanz.de/13-stellige-steuernummer-umrechner/')), suPic('account')]),
+        howStep('Set SumUp’s VAT the way this shop has it', ['In SumUp’s Settings, on its tax page (Steuern), “Umsatzsteuer berechnen” is off if you charge no VAT, for example as a Kleinunternehmer, and on if you do. It must agree with the tax line on your receipt, under ', stepLink(3, 'Open'), '.'])]
+        : [howStep('Open a SumUp test account', 'Its money is not real. If you have an account already, make a sandbox there and choose it in the account menu.', h('div.sell-foot', toPage('Open a test account', 'https://me.sumup.com/signup?signup_intent=developer'), toPage('I have an account: open Sandboxes', 'https://me.sumup.com/settings/developer?tab=sandboxes')))],
+      howStep('Open your API keys', 'By hand: your profile, Settings (Einstellungen), at the bottom For Developers (Für Entwickler:innen), Toolkit, API Keys.', [h('div.sell-foot', toPage('Open API keys', 'https://me.sumup.com/settings/api-keys')), suPic('keys')]),
       howStep('Press Create and name the key', 'For example with the address of this site, so that you know later what it is for.', suPic('create')),
       howStep('Copy the secret key and leave the page open', 'SumUp shows it only once. Anyone who has it can use your SumUp account, so it goes into Cloudflare and nowhere else.', suPic('copy'))];
     const suSaveSteps = m => { const n = KEYS.sumup[m], codes = rd.codes?.[m] || [];
