@@ -2,6 +2,16 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-20.1",
+      "lines": [
+        "Your site now reads far less from its database, so it stays within Cloudflare’s free plan on busy days: a visit costs about 190 rows of the 5,000,000 a day, where it cost several thousand, and an admin page a few thousand instead of a hundred thousand.",
+        "Statistics count each finished day once and keep it. “Plays · 30 d” now counts the 30 days shown in its chart, so the number matches the bars.",
+        "If the database still says no for the day, pages that visitors opened before and their music carry on from a kept copy. Everything else, the admin too, shows one plain sentence saying when it starts again, instead of an error.",
+        "Admin → Feedback shows the newest 300 messages and the newsletter list the newest 500 people; Export CSV has everyone, and the counts are of everyone.",
+        "The player reports what was heard every three minutes instead of every minute, and still at pause, track change and when the page closes."
+      ]
+    },
+    {
       "version": "2026-12-17.1",
       "lines": [
         "Buyers can pay by card, Apple Pay or Google Pay. The money goes through SumUp into your own SumUp account, beside PayPal or instead of it. The steps are under Money → Sell your music → Payments.",

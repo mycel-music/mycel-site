@@ -1,6 +1,10 @@
 -- A busy artist site, two years in. Run with sqlite3 on the local D1 file while the site is stopped.
 PRAGMA foreign_keys=OFF;
 BEGIN;
+-- as a site from before the indexes: they are made by the first request after the update (makeIndexes)
+DROP INDEX IF EXISTS downloads_created; DROP INDEX IF EXISTS listens_created; DROP INDEX IF EXISTS throttle_t; DROP INDEX IF EXISTS orders_status;
+DROP INDEX IF EXISTS orders_paid; DROP INDEX IF EXISTS users_role; DROP INDEX IF EXISTS users_fan; DROP INDEX IF EXISTS subscribers_created;
+DROP INDEX IF EXISTS subscribers_token; DROP INDEX IF EXISTS subscribers_status; DROP INDEX IF EXISTS shares_by; DROP INDEX IF EXISTS feedback_created; DELETE FROM settings WHERE k='indexes';
 CREATE TEMP TABLE n(i INTEGER PRIMARY KEY);
 WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i < 100000) INSERT INTO n SELECT i FROM c;
 CREATE TEMP TABLE k(now REAL); INSERT INTO k VALUES (unixepoch());
@@ -55,4 +59,6 @@ INSERT INTO scans(day, tag, n) SELECT date('now', printf('-%d days', i/5)), prin
 -- a day of form sends kept for bot protection
 INSERT INTO throttle(k, t) SELECT printf('%016x', i%800), (SELECT now FROM k) - (i%86000) FROM n WHERE i <= 3000;
 INSERT INTO shows(date, venue, city) SELECT date('now', printf('%+d days', i*7-300)), printf('Place %d', i), 'Town' FROM n WHERE i <= 60;
+-- a site that has been set up: every setting saved once (each request used to read all of them)
+INSERT OR IGNORE INTO settings(k, v) VALUES ('aliases', ''), ('genres', ''), ('credit_name', ''), ('credit_url', ''), ('bio', ''), ('contact', ''), ('socials', '[]'), ('donation_url', ''), ('donation_note', ''), ('legal_name', ''), ('legal_address', ''), ('legal_email', ''), ('analytics_token', ''), ('contact_name', ''), ('turnstile_site_key', ''), ('shop_env', 'sandbox'), ('shop_track_price', ''), ('shop_tax_note', ''), ('shop_home_buy', 'off'), ('shop_lossless', 'extra'), ('shop_cart', 'on'), ('tip_after', '5'), ('tip_title', ''), ('tip_text', ''), ('tip_amounts', ''), ('fan_price', ''), ('fan_text', ''), ('look_preset', 'original'), ('look_accent', 'ember'), ('look_mine', ''), ('look_back', 'none'), ('look_back_v', ''), ('look_type', 'swiss'), ('look_order', ''), ('look_hidden', ''), ('look_dim', '14'), ('look_custom', ''), ('look_themes', ''), ('look_design', ''), ('look_key', ''), ('look_design_was', ''), ('home_pick', ''), ('keep_originals', 'off'), ('words', 'off'), ('first_steps', ''), ('adm_menu', 'fold'), ('intro', ''), ('why', 'on'), ('mod_superfan', 'on'), ('mod_team', 'on'), ('mod_promo', 'on'), ('mod_chat', 'on'), ('mod_qr', 'on');
 COMMIT;

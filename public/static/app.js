@@ -435,7 +435,8 @@ function syncRows() {
 }
 /* Listening stats (see apiListen on the server): seconds actually heard (seeking doesn't count; after a long gap, as on
    a locked phone, only as much as the clock allows), the furthest point,
-   and whether the track was finished. Sent on pause, track change, leaving the page, and once a minute. */
+   and whether the track was finished. Sent on pause, track change, leaving the page, and every three minutes: each report
+   is a row written, and a site on the free plan has 100,000 of those a day (a track to its end costs about five). */
 const L = { cur: null, last: null, at: 0 };
 function listenStart(t) {
   listenFlush();
@@ -457,7 +458,7 @@ A.addEventListener('timeupdate', () => {
 });
 for (const e of ['seeking', 'pause', 'waiting']) A.addEventListener(e, () => { L.last = null; });   // a jump, pause or stall is not listening: count afresh after it
 A.addEventListener('playing', () => { L.last = A.currentTime; L.at = Date.now(); });
-setInterval(() => { if (!A.paused) listenFlush(); }, 60000);
+setInterval(() => { if (!A.paused) listenFlush(); }, 180000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') listenFlush(); });
 window.addEventListener('pagehide', listenFlush);
 A.addEventListener('pause', listenFlush);
@@ -4230,7 +4231,7 @@ async function viewAdmin(tab, quiet) {
   }
 
   if (tab === 'feedback' || tab === 'downloads') {
-    add(tab === 'feedback' ? section('Feedback', { n: d.feedback.length, about: 'What people write in the feedback box on a release page, with the moment in the track if they picked one. Promo pool members leave it before they can download; anyone else can too (marked “outsider”).', acts: h('a.btn.sm', { href: '/api/admin/feedback.csv' }, 'Export CSV') },
+    add(tab === 'feedback' ? section('Feedback', { n: d.feedback.length + (d.feedback_more ? '+' : ''), about: (d.feedback_more ? 'The newest 300 are shown here; Export CSV has all of it. ' : '') + 'What people write in the feedback box on a release page, with the moment in the track if they picked one. Promo pool members leave it before they can download; anyone else can too (marked “outsider”).', acts: h('a.btn.sm', { href: '/api/admin/feedback.csv' }, 'Export CSV') },
       h('div.list', d.feedback.map(f => h('div', h('div.g', h('b', f.name || f.email, h('span.tag', f.status || 'outsider')),
         h('small', [f.email, f.playlist || 'deleted playlist', f.track && (f.track + (f.at != null ? ' @ ' + fmtTime(f.at) : '')), stamp(f.created)].filter(Boolean).join(' · ')), h('p.fb', f.text)),
         h('button.ic', { onclick: del('admin/feedback/' + f.id, 'this feedback') }, I('close'))))),
@@ -4267,12 +4268,13 @@ async function viewAdmin(tab, quiet) {
   }
 
   if (tab === 'newsletter') {
-    const subs = await api('admin/subscribers');
-    const n = st => subs.filter(x => x.status === st).length;
-    add(section('Subscribers', { n: subs.length, about: 'People sign up with the form on your home page and confirm with a link sent by email. The site does not send newsletters itself: Export CSV gives you the confirmed people, each with their own unsubscribe link, for your mail program or newsletter service. Put that link in every newsletter.',
+    const got = await api('admin/subscribers'), subs = got.rows;   // the newest 500; the counts are of everybody
+    const n = st => got.by[st] || 0;
+    add(section('Subscribers', { n: got.total, about: 'People sign up with the form on your home page and confirm with a link sent by email. The site does not send newsletters itself: Export CSV gives you the confirmed people, each with their own unsubscribe link, for your mail program or newsletter service. Put that link in every newsletter.',
       acts: h('a.btn.sm', { href: '/api/admin/subscribers.csv' }, 'Export CSV') },
       !d.notify?.mail && checkList(checkRow(false, '', 'Sign-ups can’t be confirmed yet', ['Until email works, new sign-ups are kept as “added before emails were set up”. ', ...mailHow()])),
       subs.length > 0 && h('p.msg', [`${n('confirmed')} confirmed`, n('pending') && `${n('pending')} waiting for confirmation`, n('unconfirmed') && `${n('unconfirmed')} added before emails were set up`, n('unsubscribed') && `${n('unsubscribed')} unsubscribed`].filter(Boolean).join(' · ')),
+      got.total > subs.length && h('p.msg', `The newest ${subs.length} are shown here. Export CSV has the confirmed people among all ${got.total}.`),
       h('div.list', subs.map(x => h('div', h('div.g', h('b', x.email), h('small', `${x.status} · ${stamp(x.created)}${x.confirmed ? ' · confirmed ' + stamp(x.confirmed) : ''}`)),
         h('button.ic', { title: 'Remove', onclick: async () => { if (await sure(`Remove ${x.email}?`, 'They stop getting the mailing list.', 'Remove')) { await api('admin/subscriber?email=' + encodeURIComponent(x.email), undefined, 'DELETE'); again(); } } }, I('close'))))),
       !subs.length && h('p.empty', 'No subscribers yet. The sign-up form is on your home page, under Mailing list.')));
@@ -5334,7 +5336,7 @@ async function admUpdates() {
 
 /* Admin → Overview: what is live and what needs doing, a card for each group with two facts, and shortcuts */
 async function admOverview(d) {
-  const st = d.settings, pls = S.site.playlists, pub = pls.filter(p => p.visibility === 'public').length; const [subs, newest] = await Promise.all([api('admin/subscribers').catch(() => []), S.site.mycel?.stamp?.workflow ? updNewest() : null]);
+  const st = d.settings, pls = S.site.playlists, pub = pls.filter(p => p.visibility === 'public').length; const [subs, newest] = await Promise.all([api('admin/subscribers').then(r => r.total).catch(() => 0), S.site.mycel?.stamp?.workflow ? updNewest() : null]);
   const hour = new Date().getHours(), hello = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const legal = !!(st.legal_name && st.legal_address), mail = !!d.notify?.mail, shop = { off: 'off', admin: 'only you', on: 'open' }[st.shop] || 'off';
   const pill = (text, kind) => h('span.ov-pill' + (kind ? '.' + kind : ''), h('i'), text);
@@ -5365,9 +5367,9 @@ async function admOverview(d) {
   function OV_CARDS() { return h('div.ov-cards',
       card('releases', 'Music', 'Releases, mixes, gigs and merch.', fact('Releases', `${pls.length} · ${pub} public`), fact('Tracks', d.tracks.length)),
       card('profile', 'Your page', 'What visitors read and see.', fact('Look', lookName(st)), fact('Legal page', legal ? 'filled in' : 'empty', !legal)),
-      card('newsletter', 'People', 'Fans, promo list and team.', fact('Newsletter', subs.length), modOn('promo') ? fact('Promo list', d.contacts.length) : fact('Promo list', 'off')),
+      card('newsletter', 'People', 'Fans, promo list and team.', fact('Newsletter', subs), modOn('promo') ? fact('Promo list', d.contacts.length) : fact('Promo list', 'off')),
       card('shop', 'Money', 'Shop, pass, donations, sales.', fact('Shop', shop), fact('Sales this month', d.sales_month?.n ? `${eur(d.sales_month.cents)} · ${d.sales_month.n}` : eur(0))),
-      card('feedback', 'Activity', 'Feedback, downloads, visitors.', fact('Feedback', d.feedback.length), fact('Visitors', st.analytics_token ? 'counted' : 'off')),
+      card('feedback', 'Activity', 'Feedback, downloads, visitors.', fact('Feedback', d.feedback.length + (d.feedback_more ? '+' : '')), fact('Visitors', st.analytics_token ? 'counted' : 'off')),
       card('features', 'Set-up', 'Accounts and keys, once.', fact('Email', mail ? 'works' : 'not set up', !mail), fact('Storage', `${(d.storage_bytes / 1e9).toFixed(1)} of ${R2_FREE_GB} GB`))); }
   function OV_TWO() { return h('div.ov-two',
       h('div', h('div.t-cap', 'To do'), h('ul.ov-todo',

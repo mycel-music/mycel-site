@@ -188,7 +188,8 @@ class Ctx {
   async fan() { const w = await this.who(); return !!(w && !w.owner && w.fan_until > now()); }
   async settings() {
     if (!this._settings) {
-      const rows = await this.all('SELECT k, v FROM settings');
+      const rows = this._ver != null && KEPT?.ver === this._ver ? KEPT.rows : await this.all('SELECT k, v FROM settings');
+      if (this._ver != null) KEPT = { ver: this._ver, rows };
       SITE = this._settings = { ...DEFAULTS, artist: this.env.ARTIST || DEFAULTS.artist, tagline: this.env.TAGLINE || DEFAULTS.tagline, ...Object.fromEntries(rows.map(r => [r.k, r.v])) };
     }
     return this._settings;
@@ -392,7 +393,53 @@ const MIGRATIONS = [
     const have = (await env.DB.prepare('PRAGMA table_info(orders)').all()).results.map(r => r.name);
     if (!have.includes('mailed')) await env.DB.prepare('ALTER TABLE orders ADD COLUMN mailed REAL').run();
   },
+  /* 19: few rows read (see ROWS below). ver: one number that every change made in the admin raises, so a Worker keeps
+     the settings and the public pages until it moves (pubCache). stat_days: each finished day of the statistics,
+     counted once and kept (siteStats). The indexes come after the migrations, in their own step that may fail. */
+  async env => {
+    await env.DB.batch([env.DB.prepare('CREATE TABLE IF NOT EXISTS ver(k TEXT PRIMARY KEY, v INT)'), env.DB.prepare("INSERT OR IGNORE INTO ver(k, v) VALUES('site', 1)"), env.DB.prepare("INSERT OR IGNORE INTO ver(k, v) VALUES('orders', 1)"),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS stat_days(day TEXT, k TEXT, v TEXT, PRIMARY KEY(day, k))'), ...VER_TRIGGERS.map(t => env.DB.prepare(t))]);
+  },
 ];
+
+/* ---------------------------------------------------------------- rows read and written
+   Every artist's site runs on its own free Cloudflare account: 5,000,000 rows read and 100,000 written a day, and
+   past that the database refuses until 00:00 UTC. So a request reads what it shows and little more: a public page
+   or a play counts in tens of rows, an admin page in thousands at most, the statistics keep finished days. The check
+   tools/upload_test/rows.mjs holds every kind of request to a budget on a busy site and fails when one goes over.
+   The indexes are made here, after the migrations and apart from them: on a site with years of plays one may take a
+   while or fail, and then the pages go on without it and the next Worker tries again (IF NOT EXISTS, so twice is fine). */
+const INDEXES = [
+  'downloads_created ON downloads(created)', 'listens_created ON listens(created)', 'throttle_t ON throttle(t)',
+  'orders_status ON orders(status, created)', 'orders_paid ON orders(status, paid)', 'users_role ON users(role)', 'users_fan ON users(fan_until)',
+  'subscribers_created ON subscribers(created)', 'subscribers_token ON subscribers(token)', 'subscribers_status ON subscribers(status)', 'shares_by ON shares(created_by)', 'feedback_created ON feedback(created)',
+];
+const INDEX_SET = String(INDEXES.length);   // settings.indexes: how many of the list this database has
+let indexWait = 0;
+function makeIndexes(c) {
+  if (c._settings?.indexes === INDEX_SET || now() < indexWait) return;
+  indexWait = now() + 600;   // one try per Worker every ten minutes, beside the request, never in its way
+  c.ex.waitUntil((async () => {
+    for (const ix of INDEXES) await c.run('CREATE INDEX IF NOT EXISTS ' + ix);
+    await c.run("INSERT INTO settings(k, v) VALUES('indexes', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", INDEX_SET);
+  })().catch(e => console.error('indexes', e && e.message || e)));
+}
+/* ver: raised by every change made in the admin (fetch below: the team, roles and links have no trigger) and by the triggers below */
+const bump = c => c.run("UPDATE ver SET v=v+1 WHERE k='site'").catch(() => {});
+/* …and by the database itself, so that a change made any other way (the dashboard, a script) counts too: every
+   setting (the daily hello too, once a day), what a public page shows, and for the kept statistics the orders and the mailing list. A track's
+   own bookkeeping (where its audio starts, its play count) changes nothing on a page and raises nothing. */
+const VER_UP = (tbl, ev, when = '', k = 'site') => `CREATE TRIGGER IF NOT EXISTS ver_${tbl}_${ev.split(' ')[0].toLowerCase()} AFTER ${ev} ON ${tbl}${when ? ' WHEN ' + when : ''} BEGIN UPDATE ver SET v=v+1 WHERE k='${k}'; END`;
+const TRACK_SHOWN = 'title, artist, remixer, bpm, key, isrc, year, genre, notes, lyrics, links, duration, src_ext, codec, lossless, bits, rate, peaks, cover, flac_size, mp3_size, orig_ext, orig_size, stage, sale, price';
+const ORDER_COUNTED = 'status, env, kind, cents, title, country, lines, user_id, own, paid, created';
+const VER_TRIGGERS = [
+  ...['settings', 'playlists', 'playlist_tracks', 'shows', 'merch', 'media'].flatMap(t => ['INSERT', 'UPDATE', 'DELETE'].map(ev => VER_UP(t, ev))),
+  VER_UP('tracks', 'INSERT'), VER_UP('tracks', 'DELETE'), VER_UP('tracks', 'UPDATE OF ' + TRACK_SHOWN),
+  VER_UP('orders', 'INSERT', "NEW.status = 'paid'", 'orders'), VER_UP('orders', 'DELETE', "OLD.status = 'paid'", 'orders'), VER_UP('orders', 'UPDATE OF ' + ORDER_COUNTED, '', 'orders'),
+  "CREATE TRIGGER IF NOT EXISTS subs_moved_update AFTER UPDATE OF status ON subscribers BEGIN DELETE FROM stat_days WHERE k='subs'; END",
+  "CREATE TRIGGER IF NOT EXISTS subs_moved_delete AFTER DELETE ON subscribers BEGIN DELETE FROM stat_days WHERE k='subs'; END",
+];
+let KEPT = null;   // { ver, rows }: this Worker's copy of the settings, good while ver has not moved
 let ready = null;
 function init(env) {
   ready = ready || (async () => {
@@ -806,9 +853,16 @@ async function apiPlaylist(c, slug) {
    and who can download. Team members and link holders get counts, never other people's names; you get the names. */
 async function accessNote(c, p, admin, canDl, forSale) {
   const pl = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-  const [team, links] = await c.batch([
-    c.st(`SELECT u.id, u.name, u.role FROM team_access a JOIN users u ON u.id = a.user_id WHERE a.playlist_id=? AND u.role != ? ORDER BY u.name`, p.id, FAN_ROLE),
-    c.st('SELECT token, label, download, created_by FROM shares WHERE playlist_id=? AND (expires IS NULL OR expires > ?)', p.id, now())]);
+  /* only you and the team are told who else can open it; a visitor or a link holder reads none of this. The team
+     comes from the roles (users_role index) and their own ticks, not from the team_access view, which builds
+     everybody's access before it can pick one release */
+  const open = p.owner == null ? 1 : 0, vis = p.visibility === 'public' ? 1 : 0;
+  const [team, links] = admin || p._member ? await c.batch([
+    c.st(`SELECT u.id, u.name, u.role FROM roles r JOIN users u ON u.role = r.name WHERE u.role != ? AND (EXISTS (SELECT 1 FROM json_each(r.releases) j WHERE j.value = ?)
+          OR (r.scope = 'all' AND ? = 0 AND ? = 1) OR (r.pub = 1 AND ? = 1 AND ? = 1))
+        UNION SELECT u.id, u.name, u.role FROM user_access a JOIN users u ON u.id = a.user_id WHERE a.playlist_id = ? AND u.role != ? ORDER BY 2`,
+      FAN_ROLE, p.id, vis, open, vis, open, p.id, FAN_ROLE),
+    c.st('SELECT token, label, download, created_by FROM shares WHERE playlist_id=? AND (expires IS NULL OR expires > ?)', p.id, now())]) : [[], []];
   const dlTeam = [];
   for (const u of team) if ((await rightsOf(c, u.role)).download) dlTeam.push(u);
   const dlLinks = links.filter(l => l.download);
@@ -938,7 +992,7 @@ async function supporterOf(c, p) {
 async function apiSupporters(c, slug) {
   const p = await visible(c, slug, true), admin = await c.admin(), me = await supporterOf(c, p);
   const rows = await c.all('SELECT email, name, text, fav, pic, created FROM supporters WHERE playlist_id=? ORDER BY (text IS NOT NULL AND text != \'\') DESC, created', p.id);
-  const fans = new Set((await c.all('SELECT LOWER(email) AS e FROM users WHERE fan_until > ?', now())).map(r => r.e));
+  const fans = new Set((await c.all('SELECT email AS e FROM users WHERE email IN (SELECT value FROM json_each(?)) AND fan_until > ?', JSON.stringify(rows.map(r => r.email)), now())).map(r => r.e));   // their own accounts, not every superfan
   const mine = rows.find(r => r.email === me.email);
   return json({ list: rows.map(r => ({ id: admin ? r.email : undefined, name: r.name, text: r.text || '', fav: r.fav || '', pic: r.pic ? '/media/sup/' + r.pic + '.jpg' : '',
       fan: fans.has(r.email), me: r.email === me.email })),
@@ -2495,20 +2549,23 @@ async function admAll(c) {
           flac_size, mp3_size, orig_ext, orig_size, plays, stage, audio_at, created FROM tracks ORDER BY created DESC`),
     c.st('SELECT pt.track_id, p.slug, p.title FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id'),
     c.st("SELECT * FROM contacts ORDER BY status='requested' DESC, created DESC"),
-    c.st(`SELECT f.*, p.title AS playlist, p.slug, ct.status, tr.title AS track FROM feedback f LEFT JOIN playlists p ON p.id=f.playlist_id
-          LEFT JOIN contacts ct ON ct.email=f.email LEFT JOIN tracks tr ON tr.id=f.track_id ORDER BY f.created DESC`),
+    c.st('SELECT * FROM feedback ORDER BY created DESC LIMIT 301'),   // the newest 300 (feedback_created); the CSV has all
     c.st('SELECT * FROM shows ORDER BY date DESC'), c.st('SELECT * FROM merch ORDER BY id DESC'),
-    c.st(`SELECT d.*, p.title AS playlist, t.title AS track FROM downloads d LEFT JOIN playlists p ON p.id=d.playlist_id
-          LEFT JOIN tracks t ON t.id=d.track_id ORDER BY d.created DESC LIMIT 200`)]);
+    c.st('SELECT * FROM downloads ORDER BY created DESC LIMIT 200')]);   // downloads_created: the newest 200, not all of them sorted
+  /* names of releases, tracks and promo people from the lists in hand: a join would read three more rows per line */
+  const pls = new Map((await c.all('SELECT id, slug, title FROM playlists')).map(p => [p.id, p])), trs = new Map(tracks.map(t => [t.id, t.title])), cts = new Map(contacts.map(x => [x.email, x.status]));
+  const feedbackMore = feedback.length > 300; if (feedbackMore) feedback.length = 300;
+  for (const f of feedback) Object.assign(f, { playlist: pls.get(f.playlist_id)?.title ?? null, slug: pls.get(f.playlist_id)?.slug ?? null, status: cts.get(f.email) ?? null, track: trs.get(f.track_id) ?? null });
+  for (const d of downloads) Object.assign(d, { playlist: pls.get(d.playlist_id)?.title ?? null, track: trs.get(d.track_id) ?? null });
   const s = await c.settings();
   const settings = withCredit(c.env, Object.fromEntries(PUBLIC_SETTINGS.map(k => [k, s[k]])));
   settings.socials = JSON.parse(settings.socials || '[]');
   /* real sales this month (UTC, like Money → Sales), for the Overview: from the site's own orders, PayPal is not asked */
-  const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0 AND COALESCE(paid, created) >= ?", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
+  const d0 = new Date(), month = await c.first("SELECT COALESCE(SUM(cents), 0) AS cents, COUNT(*) AS n FROM orders WHERE paid >= ? AND status='paid' AND env='live' AND COALESCE(own, 0)=0", Math.floor(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1) / 1000));
   const bytes = tracks.reduce((n, t) => n + (t.flac_size || 0) + (t.mp3_size || 0) + (t.orig_size || 0), 0) + (+s.sound_model || 0);   // the listening model lies in the same storage
   return json({
     tracks: tracks.map(t => ({ ...trackJson(t, true), appears: member.filter(m => m.track_id === t.id).map(({ slug, title }) => ({ slug, title })) })),
-    settings, contacts, feedback, shows, merch, downloads, storage_bytes: bytes, sound_model: +s.sound_model || 0,   // > 0: the listening model is in storage, uploads make sound fingerprints
+    settings, contacts, feedback, feedback_more: feedbackMore, shows, merch, downloads, storage_bytes: bytes, sound_model: +s.sound_model || 0,   // > 0: the listening model is in storage, uploads make sound fingerprints
     sales_month: { cents: month?.cents || 0, n: month?.n || 0 },
     // what is set up in Cloudflare, for Settings → Notifications (only whether, never the values)
     notify: { mail: mailer(c.env), to: !!c.env.NOTIFY_TO, push: !!c.env.NTFY_TOPIC },
@@ -3456,76 +3513,159 @@ async function qrScan(c, tag) {
 async function admPlays(c, slug) {
   const p = await c.first('SELECT id FROM playlists WHERE slug=?', slug);
   if (!p) throw new Err(404, 'Nothing here.');
-  const rows = await c.all(`SELECT l.created AS t, l.track_id AS k, CASE WHEN s.user_id IS NOT NULL AND s.user_id != '' THEN 'u:' || s.user_id ELSE l.share END AS w,
-    l.seconds AS sec, CASE WHEN l.dur > 0 THEN l.maxpos / l.dur ELSE 0 END AS r, l.done AS f
-    FROM listens l LEFT JOIN shares s ON s.token = l.share WHERE l.playlist_id=? ORDER BY l.created`, p.id);
-  const who = {};
-  for (const u of await c.all(`SELECT id, name, color FROM users WHERE 'u:' || id IN (SELECT DISTINCT CASE WHEN s.user_id IS NOT NULL AND s.user_id != '' THEN 'u:' || s.user_id ELSE l.share END
-    FROM listens l LEFT JOIN shares s ON s.token = l.share WHERE l.playlist_id=?)`, p.id)) who['u:' + u.id] = { name: u.name, color: u.color, team: 1 };
-  for (const s of await c.all('SELECT token, label FROM shares WHERE token IN (SELECT DISTINCT share FROM listens WHERE playlist_id=?)', p.id)) who[s.token] ||= { name: s.label || 'Untitled link' };
+  const rows = await c.all('SELECT created AS t, track_id AS k, share AS w, seconds AS sec, CASE WHEN dur > 0 THEN maxpos / dur ELSE 0 END AS r, done AS f FROM listens WHERE playlist_id=? ORDER BY created', p.id);
+  /* a link that belongs to someone on the team counts as them: the links come once, not joined to every play */
+  const own = new Map((await c.all("SELECT token, user_id FROM shares WHERE token IN (SELECT value FROM json_each(?)) AND user_id IS NOT NULL AND user_id != ''",
+    JSON.stringify([...new Set(rows.map(r => r.w).filter(w => w && !w.startsWith('u:')))]))).map(x => [x.token, 'u:' + x.user_id]));
+  for (const r of rows) if (own.has(r.w)) r.w = own.get(r.w);
+  const who = {}, ws = [...new Set(rows.map(r => r.w).filter(Boolean))];   // who listened, from the plays in hand: no second pass over them
+  for (const u of await c.all('SELECT id, name, color FROM users WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ws.filter(w => w.startsWith('u:')).map(w => w.slice(2))))) who['u:' + u.id] = { name: u.name, color: u.color, team: 1 };
+  for (const s of await c.all('SELECT token, label FROM shares WHERE token IN (SELECT value FROM json_each(?))', JSON.stringify(ws.filter(w => !w.startsWith('u:'))))) who[s.token] ||= { name: s.label || 'Untitled link' };
   return json({ rows, who });
 }
 
+/* Kept figures. A finished day does not change, so the statistics count it once and keep it (stat_days); only today is
+   read live. Sales are kept until an order changes (ver 'orders', raised by a trigger), the mailing list's counts for the day. Days run on
+   Berlin time; the scans table keeps its own days (UTC), as it always did. */
+const berlinDay = t => new Date(t * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+function dayStart(day) {   // 00:00 in Berlin on that day, in seconds
+  const g = Date.parse(day + 'T00:00:00Z') / 1000;
+  return g - (Date.parse(new Date(g * 1000).toLocaleString('sv-SE', { timeZone: 'Europe/Berlin' }).replace(' ', 'T') + 'Z') / 1000 - g);
+}
+const nextDay = day => new Date(Date.parse(day + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+const keptPut = (c, day, k, v) => c.st('INSERT OR REPLACE INTO stat_days(day, k, v) VALUES(?,?,?)', day, k, JSON.stringify(v));
+/* plays per day: count, finished, through private links, seconds, and per release and track */
+function playSum(rows) {
+  const d = { n: 0, done: 0, shared: 0, secs: 0, rel: {}, trk: {} };
+  for (const x of rows) { d.n++; if (x.done) d.done++; if (x.share) d.shared++; d.secs += x.seconds || 0; d.rel[x.p] = (d.rel[x.p] || 0) + 1; d.trk[x.t] = (d.trk[x.t] || 0) + 1; }
+  return d;
+}
+const PLAYS_OF = 'SELECT created AS at, seconds, done, share, playlist_id AS p, track_id AS t FROM listens WHERE created >= ? AND created < ?';
+async function keptPlays(c, keys) {
+  const today = keys.at(-1), t0 = dayStart(today);
+  const have = new Map((await c.all("SELECT day, v FROM stat_days WHERE k='plays' AND day >= ? AND day < ?", keys[0], today)).map(r => [r.day, JSON.parse(r.v)]));
+  const miss = keys.slice(0, -1).filter(d => !have.has(d)), st = [];
+  if (miss.length) {   // the first look of a day: yesterday (and any day not yet kept) counted once
+    const by = Object.fromEntries(miss.map(d => [d, []]));
+    for (const x of await c.all(PLAYS_OF, dayStart(miss[0]), t0)) by[berlinDay(x.at)]?.push(x);
+    for (const d of miss) { have.set(d, playSum(by[d])); st.push(keptPut(c, d, 'plays', have.get(d))); }
+  }
+  /* all time: the total up to some day, kept, plus the days after it */
+  const last = await c.first("SELECT day, v FROM stat_days WHERE k='total' ORDER BY day DESC LIMIT 1");
+  let total = last ? JSON.parse(last.v) : 0;
+  const prev = keys.at(-2);
+  if (!last || last.day < prev) {
+    total += (await c.first('SELECT COUNT(*) AS n FROM listens WHERE created >= ? AND created < ?', last ? dayStart(nextDay(last.day)) : 0, t0)).n;
+    st.push(keptPut(c, prev, 'total', total));
+  }
+  if (st.length) await c.batch(st);
+  const live = playSum(await c.all(PLAYS_OF, t0, now() + 86400));
+  return { days: keys.map(d => d === today ? live : have.get(d)), total: total + live.n };
+}
+/* sales: every paid live order that is not your own test, kept until an order changes and made again each day */
+async function keptSales(c, keys, since) {
+  const ver = (await c.first("SELECT v FROM ver WHERE k='orders'"))?.v ?? 0, today = keys.at(-1);
+  const kept = await c.first("SELECT v FROM stat_days WHERE day='orders' AND k='sales'"), k = kept && JSON.parse(kept.v);
+  if (k && k.ver === ver && k.day === today) return k;
+  const orders = await c.all("SELECT kind, tier, cents, COALESCE(paid, created) AS at, title, country, lines, user_id, own FROM orders WHERE status='paid' AND env='live'");
+  const real = orders.filter(o => !+o.own), music = ['release', 'track', 'cart'], me = (await c.settings()).artist, clean = t => String(t || '?').replace(me + ' – ', '');
+  const sum = (list, kinds) => list.filter(o => !kinds || kinds.includes(o.kind)).reduce((a, o) => a + (o.cents || 0), 0);
+  const tally = (list, key) => { const m = {}; for (const x of list) { const q = key(x); m[q] = (m[q] || 0) + 1; } return m; };
+  const recent = real.filter(o => o.at >= since), sold = real.filter(o => music.includes(o.kind)), perDay = {};
+  for (const o of recent) { const d = berlinDay(o.at); perDay[d] = (perDay[d] || 0) + (o.cents || 0) / 100; }
+  const out = { ver, day: today, n: real.length, all: sum(real), recent: { n: recent.length, cents: sum(recent) }, music: { n: sold.length, cents: sum(sold, music) },
+    pass: sum(real, ['pass']), tip: sum(real, ['tip']), perDay, best: tally(sold.flatMap(o => cartOf(o) || [o]), o => clean(o.title)), country: tally(real, o => o.country || '?'),
+    ownPass: [...new Set(orders.filter(o => +o.own && o.kind === 'pass' && o.user_id).map(o => o.user_id))] };
+  await keptPut(c, 'orders', 'sales', out).run();
+  return out;
+}
+/* the mailing list by status: counted at the first look of a day, then the sign-ups since (subscribers_created); a status
+   that changes or a row taken away clears the kept count (triggers subs_moved_*), so the next look counts again */
+async function keptSubs(c) {
+  const today = berlinDay(now()), kept = await c.first("SELECT v FROM stat_days WHERE day=? AND k='subs'", today);
+  let k = kept && JSON.parse(kept.v);
+  if (!k) {
+    k = { at: now(), by: Object.fromEntries((await c.all('SELECT status, COUNT(*) AS n FROM subscribers GROUP BY status')).map(r => [r.status, r.n])) };
+    await c.batch([c.st("DELETE FROM stat_days WHERE k='subs'"), keptPut(c, today, 'subs', k)]);
+  }
+  const by = { ...k.by };
+  for (const r of await c.all('SELECT status FROM subscribers WHERE created >= ?', k.at)) by[r.status] = (by[r.status] || 0) + 1;   // grouped here: in SQL the status index would win and read them all
+  return { by, total: Object.values(by).reduce((a, n) => a + n, 0) };
+}
+/* QR scans: the totals up to yesterday kept, today and the last 30 days read (the scans table is already one row a day) */
+async function keptScans(c, since) {
+  const today = new Date().toISOString().slice(0, 10);
+  const last = await c.first("SELECT day, v FROM stat_days WHERE k='scans' ORDER BY day DESC LIMIT 1");
+  let k = last ? JSON.parse(last.v) : { total: 0, tags: {} };
+  const yest = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  if (!last || last.day < yest) {
+    for (const r of await c.all('SELECT tag, SUM(n) AS n, MAX(day) AS last FROM scans WHERE day > ? AND day < ? GROUP BY tag', last ? last.day : '', today)) {
+      const t = k.tags[r.tag] ||= { n: 0, last: '' };
+      t.n += r.n; if (r.last > t.last) t.last = r.last; k.total += r.n;
+    }
+    await keptPut(c, yest, 'scans', k).run();
+  }
+  const recent = await c.all('SELECT day, tag, n FROM scans WHERE day >= ?', since < today ? since : today);
+  const tags = JSON.parse(JSON.stringify(k.tags));
+  let total = k.total;
+  for (const r of recent) if (r.day === today) { const t = tags[r.tag] ||= { n: 0, last: '' }; t.n += r.n; t.last = today; total += r.n; }
+  const days = {};
+  for (const r of recent) days[r.day] = (days[r.day] || 0) + r.n;
+  return { total, days, tags: Object.entries(tags).map(([tag, t]) => ({ tag, n: t.n, last: t.last })).sort((a, b) => b.n - a.n) };
+}
+
 async function admScans(c) {
-  const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10);
-  const [total, days, tags] = await c.batch([c.st('SELECT COALESCE(SUM(n), 0) AS n FROM scans'),
-    c.st('SELECT day, SUM(n) AS n FROM scans WHERE day >= ? GROUP BY day ORDER BY day', since),
-    c.st('SELECT tag, SUM(n) AS n, MAX(day) AS last FROM scans GROUP BY tag ORDER BY n DESC')]);
-  return json({ total: total[0].n, since, days, tags });
+  const since = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10), k = await keptScans(c, since);
+  return json({ total: k.total, since, days: Object.entries(k.days).filter(([d]) => d >= since).sort().map(([day, n]) => ({ day, n })), tags: k.tags });
 }
 
 /* Site numbers for dashboards: totals only, no emails, names or link holders. Sales count paid live orders that
    aren't marked as your own test purchase; plays are the player's listen reports (your own listening isn't recorded);
-   scans are QR sticker scans (/q). Days run on Berlin time. */
+   scans are QR sticker scans (/q). Days run on Berlin time. Finished days are kept (see above): after the first look of
+   a day, a look reads today's plays and a few hundred rows more, however long the site has been running. */
 async function siteStats(c) {
   const DAYS = 30, t = now(), since = t - DAYS * 86400;
-  const day = s => new Date(s * 1000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
-  const keys = Array.from({ length: DAYS }, (_, i) => day(t - (DAYS - 1 - i) * 86400));
-  const [orders, ls, lsAll, users, subs, rels, scanAll, scanDays, scanTags] = await c.batch([
-    c.st("SELECT kind, tier, cents, COALESCE(paid, created) AS at, title, country, lines FROM orders WHERE status='paid' AND env='live' AND COALESCE(own, 0)=0"),
-    c.st(`SELECT l.created AS at, l.seconds, l.done, l.share, p.title AS rel, tr.title AS trk FROM listens l
-      LEFT JOIN playlists p ON p.id = l.playlist_id LEFT JOIN tracks tr ON tr.id = l.track_id WHERE l.created >= ?`, since),
-    c.st('SELECT COUNT(*) AS n FROM listens'),
-    c.st("SELECT role, fan_until, id IN (SELECT user_id FROM orders WHERE own=1 AND kind='pass' AND user_id IS NOT NULL) AS own_pass FROM users"),
-    c.st('SELECT status, COUNT(*) AS n FROM subscribers GROUP BY status'),
-    c.st("SELECT COUNT(*) AS n FROM playlists WHERE kind='release' AND visibility='public'"),
-    c.st('SELECT COALESCE(SUM(n), 0) AS n FROM scans'),
-    c.st('SELECT day, SUM(n) AS n FROM scans WHERE day >= ? GROUP BY day', keys[0]),
-    c.st('SELECT tag, SUM(n) AS n FROM scans GROUP BY tag ORDER BY n DESC')]);
+  const keys = Array.from({ length: DAYS }, (_, i) => berlinDay(t - (DAYS - 1 - i) * 86400));
+  const [plays, sales, subs, scan] = [await keptPlays(c, keys), await keptSales(c, keys, since), await keptSubs(c), await keptScans(c, keys[0])];
+  const [fanRows, team, rels] = await c.batch([c.st('SELECT id FROM users WHERE fan_until > ?', t),
+    c.st('SELECT COUNT(*) AS n FROM users WHERE role IN (SELECT name FROM roles) AND role != ?', FAN_ROLE),
+    c.st("SELECT COUNT(*) AS n FROM playlists WHERE kind='release' AND visibility='public'")]);
   const eur = cents => { const v = cents / 100; return (Number.isInteger(v) ? String(v) : v.toFixed(2)) + ' €'; };
   const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  const sum = (list, kinds) => list.filter(o => !kinds || kinds.includes(o.kind)).reduce((a, o) => a + (o.cents || 0), 0);
-  const music = ['release', 'track', 'cart'], recent = orders.filter(o => o.at >= since), sold = orders.filter(o => music.includes(o.kind));
-  const count = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, n]) => ({ label, n })); };
-  const perDay = (list, val) => { const m = Object.fromEntries(keys.map(k => [k, 0])); for (const x of list) { const k = day(x.at); if (k in m) m[k] += val(x); } return keys.map(d => ({ d, n: Math.round(m[d] * 100) / 100 })); };
-  const fans = users.filter(u => (u.fan_until || 0) > t && !u.own_pass).length, team = users.filter(u => u.role !== 'superfan').length;
-  const sub = Object.fromEntries(subs.map(s => [s.status, s.n])), scans30 = scanDays.reduce((a, x) => a + x.n, 0);
-  const scanMap = Object.fromEntries(scanDays.map(x => [x.day, x.n]));
-  const me = (await c.settings()).artist, clean = s => String(s || '?').replace(me + ' – ', '');
+  const top = m => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, n]) => ({ label, n }));
+  const add = (days, f) => { const m = {}; for (const d of days) for (const [q, n] of Object.entries(f(d) || {})) m[q] = (m[q] || 0) + n; return m; };
+  const P = plays.days.reduce((a, d) => ({ n: a.n + d.n, done: a.done + d.done, shared: a.shared + d.shared, secs: a.secs + d.secs }), { n: 0, done: 0, shared: 0, secs: 0 });
+  const rel = add(plays.days, d => d.rel), trk = add(plays.days, d => d.trk);
+  const topRel = top(rel), topTrk = top(trk);
+  const names = await c.batch([c.st('SELECT id, title FROM playlists WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(topRel.map(x => x.label))),
+    c.st('SELECT id, title FROM tracks WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(topTrk.map(x => x.label)))]);
+  const nm = (list, i, other) => { const m = new Map(names[i].map(r => [r.id, r.title])); return list.map(x => ({ label: m.get(x.label) || other, n: x.n })); };
+  const own = new Set(sales.ownPass), fans = fanRows[0] ? fanRows.filter(u => !own.has(u.id)).length : 0;
+  const scans30 = Object.entries(scan.days).filter(([d]) => d >= keys[0]).reduce((a, [, n]) => a + n, 0);
   return {
     updatedAt: new Date().toISOString(),
     source: new URL(canonBase(c)).host + ' · live sales without your test purchases · your own listening is not recorded',
     kpis: [
-      { k: 'Revenue', v: eur(sum(orders)), sub: many(orders.length, 'live order') + ', all time' },
-      { k: `Revenue · ${DAYS} d`, v: eur(sum(recent)), sub: many(recent.length, 'order') },
-      { k: 'Music sales', v: eur(sum(orders, music)), sub: many(sold.length, 'order') },
-      { k: 'Passes · tips', v: `${eur(sum(orders, ['pass']))} · ${eur(sum(orders, ['tip']))}`, sub: `${fans} active superfan${fans === 1 ? '' : 's'}` },
-      { k: `Plays · ${DAYS} d`, v: String(ls.length), sub: `${ls.filter(x => x.done).length} finished · ${ls.filter(x => x.share).length} via private links` },
-      { k: `Heard · ${DAYS} d`, v: (ls.reduce((a, x) => a + (x.seconds || 0), 0) / 3600).toFixed(1) + ' h', sub: many(lsAll[0].n, 'play') + ' all time' },
-      { k: 'QR scans', v: String(scanAll[0].n), sub: `${scans30} in ${DAYS} d · stickers → /q` },
-      { k: 'Mailing list', v: String(sub.confirmed || 0), sub: `confirmed · ${sub.pending || 0} pending · ${team} team, ${rels[0].n} public releases` },
+      { k: 'Revenue', v: eur(sales.all), sub: many(sales.n, 'live order') + ', all time' },
+      { k: `Revenue · ${DAYS} d`, v: eur(sales.recent.cents), sub: many(sales.recent.n, 'order') },
+      { k: 'Music sales', v: eur(sales.music.cents), sub: many(sales.music.n, 'order') },
+      { k: 'Passes · tips', v: `${eur(sales.pass)} · ${eur(sales.tip)}`, sub: `${fans} active superfan${fans === 1 ? '' : 's'}` },
+      { k: `Plays · ${DAYS} d`, v: String(P.n), sub: `${P.done} finished · ${P.shared} via private links` },
+      { k: `Heard · ${DAYS} d`, v: (P.secs / 3600).toFixed(1) + ' h', sub: many(plays.total, 'play') + ' all time' },
+      { k: 'QR scans', v: String(scan.total), sub: `${scans30} in ${DAYS} d · stickers → /q` },
+      { k: 'Mailing list', v: String(subs.by.confirmed || 0), sub: `confirmed · ${subs.by.pending || 0} pending · ${team[0].n} team, ${rels[0].n} public releases` },
     ],
     charts: [
-      { title: `Plays per day · ${DAYS} d`, unit: 'plays', days: perDay(ls, () => 1) },
-      { title: `Sales per day · ${DAYS} d`, unit: '€', days: perDay(recent, o => (o.cents || 0) / 100) },
-      { title: `QR scans per day · ${DAYS} d`, unit: 'scans', days: keys.map(d => ({ d, n: scanMap[d] || 0 })) },
+      { title: `Plays per day · ${DAYS} d`, unit: 'plays', days: keys.map((d, i) => ({ d, n: plays.days[i].n })) },
+      { title: `Sales per day · ${DAYS} d`, unit: '€', days: keys.map(d => ({ d, n: Math.round((sales.perDay[d] || 0) * 100) / 100 })) },
+      { title: `QR scans per day · ${DAYS} d`, unit: 'scans', days: keys.map(d => ({ d, n: scan.days[d] || 0 })) },
     ],
     tops: [
-      { title: `Most played releases · ${DAYS} d`, rows: count(ls, x => x.rel || 'Other') },
-      { title: `Most played tracks · ${DAYS} d`, rows: count(ls, x => x.trk || '?') },
-      { title: 'Best sellers · all time', rows: count(sold.flatMap(o => cartOf(o) || [o]), o => clean(o.title)) },
-      { title: 'Buyers by country', rows: count(orders, o => o.country || '?') },
-      { title: 'QR scans by sticker batch', rows: scanTags.slice(0, 6).map(x => ({ label: x.tag === 'sticker' ? 'sticker (first batch)' : x.tag, n: x.n })) },
+      { title: `Most played releases · ${DAYS} d`, rows: nm(topRel, 0, 'Other') },
+      { title: `Most played tracks · ${DAYS} d`, rows: nm(topTrk, 1, '?') },
+      { title: 'Best sellers · all time', rows: top(sales.best) },
+      { title: 'Buyers by country', rows: top(sales.country) },
+      { title: 'QR scans by sticker batch', rows: scan.tags.slice(0, 6).map(x => ({ label: x.tag === 'sticker' ? 'sticker (first batch)' : x.tag, n: x.n })) },
     ],
   };
 }
@@ -3672,7 +3812,8 @@ const ROUTES = [
   R('POST', '/api/subscribe', apiSubscribe),
   R('POST', '/api/apply', apiApply),
   R('GET', '/api/(confirm|unsubscribe)', apiConfirm),
-  R('GET', '/api/admin/subscribers', async c => json(await c.all("SELECT email, status, source, created, confirmed, token FROM subscribers ORDER BY created DESC")), true),
+  /* the newest 500 (subscribers_created) and the counts of all; Export CSV has everybody */
+  R('GET', '/api/admin/subscribers', async c => json({ ...await keptSubs(c), rows: await c.all('SELECT email, status, source, created, confirmed, token FROM subscribers ORDER BY created DESC LIMIT 500') }), true),
   R('DELETE', '/api/admin/subscriber', async c => { await c.run('DELETE FROM subscribers WHERE email=?', c.q.get('email') || ''); return json({ ok: true }); }, true),
   R('GET', '/api/admin/subscribers\\.csv', async c => {
     const rows = await c.all("SELECT email, confirmed, token FROM subscribers WHERE status='confirmed' ORDER BY confirmed");
@@ -3799,40 +3940,112 @@ const ROUTES = [
   R('GET', '/media/model/([\\w./-]+)', soundFile, true),
 ];
 
+/* Public pages and their data, kept while ver has not moved: a visitor without a session reads one row (ver) and gets
+   the page this Worker or this data centre already made. In this Worker's memory first, then in Cloudflare's cache
+   (which does nothing on a *.workers.dev address, only on the artist's own domain). A copy of each page's last good
+   version stays a week, for the day the database refuses (dbDown below). Plays, scans, orders and links are never kept. */
+const PUB = new Map(), PUB_MAX = 300, PUB_FRESH = 600, PUB_LAST = 7 * 86400;
+const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
+function pubKey(c, method) {
+  if (method !== 'GET' || c.sess() || c.req.headers.get('authorization') || !pubPaths.test(c.url.pathname)) return null;
+  const q = c.url.searchParams;
+  if (q.has('k') || q.has('o')) return null;
+  const u = new URL(c.url); if (u.search === '?') u.search = '';   // '/api/p/x?' and '/api/p/x' are one page
+  return u.href;
+}
+const pubReq = (key, tag) => new Request(key + (key.includes('?') ? '&' : '?') + '__kept=' + tag);
+const pubOut = e => new Response(e.body, { status: e.status, headers: e.headers });
+async function pubGet(c, key) {
+  const m = PUB.get(key);
+  if (m && m.ver === c._ver && now() - m.at < PUB_FRESH) return pubOut(m);
+  try {
+    const r = await caches.default.match(pubReq(key, 'v' + c._ver));
+    if (r) { const e = { ver: c._ver, at: now(), status: r.status, headers: [...r.headers].filter(([k]) => k !== 'cache-control' && k !== 'age'), body: await r.arrayBuffer() }; PUB.set(key, e); return pubOut(e); }
+  } catch {}
+  return null;
+}
+async function pubPut(c, key, res) {
+  if (res.status !== 200 || res.headers.has('set-cookie')) return res;
+  const e = { ver: c._ver, at: now(), status: 200, headers: [...res.headers], body: await res.arrayBuffer() };
+  PUB.delete(key); PUB.set(key, e);
+  if (PUB.size > PUB_MAX) PUB.delete(PUB.keys().next().value);
+  const put = (tag, age) => caches.default.put(pubReq(key, tag), new Response(e.body, { status: 200, headers: [...e.headers.filter(([k]) => k !== 'cache-control'), ['cache-control', 'public, max-age=' + age]] }));
+  c.ex.waitUntil(Promise.all([put('v' + c._ver, PUB_FRESH), put('last', PUB_LAST)]).catch(() => {}));
+  return pubOut(e);
+}
+async function pubLast(key) {
+  const m = PUB.get(key);
+  if (m) return pubOut(m);
+  try { return await caches.default.match(pubReq(key, 'last')) || null; } catch { return null; }
+}
+/* the database refused (most likely the free plan's reads for the day): what still works is said in dbDown() */
+const dbErr = e => !(e instanceof Err) && /D1|SQLITE|database|rows|limit/i.test(String(e && e.message || e));
+
 export default {
   async fetch(req, env, ex) {
     const c = new Ctx(req, env, ex);
+    const method = req.method === 'HEAD' ? 'GET' : req.method, path = c.url.pathname;
+    let key = null;
     try {
       await init(env);
-      const method = req.method === 'HEAD' ? 'GET' : req.method;
-      const path = c.url.pathname;
-      const tool = path.startsWith('/api/tool/');
-      const mcp = /^\/mcp\/([0-9a-f]{40})$/.exec(path);   // the stats connector: its own key, no browser involved
-      if (mcp) return await mcpStats(c, mcp[1]);
-      // SumUp's own call cannot send the header; shopSumup() changes nothing on its word alone
-      // simple CSRF guard: the site's own scripts always send this header; the sync tool uses its bearer token instead
-      if (method !== 'GET' && req.headers.get('x-site') !== '1' && !tool && path !== '/shop/sumup') throw new Err(403, 'forbidden');
-      const s = await c.settings();
-      if (!s.site_url && !env.SITE_URL && method === 'GET' && ownAddress(c.url.hostname)) {   // the first visit through the site's own domain
-        s.site_url = 'https://' + c.url.host;
-        await c.run("INSERT INTO settings(k, v) VALUES('site_url', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE settings.v=''", s.site_url);
-      }
-      sayHello(c);
-      for (const [m, d] of Object.entries(MODULES)) if (s['mod_' + m] === 'off' && d.paths.test(path)) throw new Err(404, `${d.label} is switched off on this site.`);
-      if (BRAND_FILES.test(path)) return await brandFile(c, path);
-      for (const [m, rx, fn, admin] of ROUTES) {
-        const mo = m === method && rx.exec(path);
-        if (!mo) continue;
-        if (admin && !await c.admin()) throw new Err(401, 'Please log in.');
-        if (tool && !(req.headers.get('authorization') || '').startsWith('Bearer ')) throw new Err(401, 'Token required.');
-        return renameCookie(c, await fn(c, ...mo.slice(1)));
-      }
-      if (method === 'GET' && !/^\/(api|media|dl|static)\//.test(path)) return renameCookie(c, await shell(c));
-      throw new Err(404, 'not found');
+      try { c._ver = (await c.first("SELECT v FROM ver WHERE k='site'"))?.v ?? null; } catch (e) { if (dbErr(e)) throw e; c._ver = null; }
+      key = c._ver != null ? pubKey(c, method) : null;
+      if (key) { const hit = await pubGet(c, key); if (hit) return hit; }
+      const res = await route(c, method, path);
+      if (method !== 'GET' && res.status < 400 && /^\/api\/(admin|tool|team)\//.test(path)) await bump(c);
+      return key ? await pubPut(c, key, res) : res;
     } catch (e) {
       if (e instanceof Err) return json({ error: e.message }, e.code);
       console.error(e && e.stack || e);
+      if (dbErr(e)) return await dbDown(c, method, path, key || pubKey(c, method));
       return json({ error: 'server error' }, 500);
     }
   },
 };
+
+async function route(c, method, path) {
+  const req = c.req, env = c.env;
+  const tool = path.startsWith('/api/tool/');
+  const mcp = /^\/mcp\/([0-9a-f]{40})$/.exec(path);   // the stats connector: its own key, no browser involved
+  if (mcp) return await mcpStats(c, mcp[1]);
+  // SumUp's own call cannot send the header; shopSumup() changes nothing on its word alone
+  // simple CSRF guard: the site's own scripts always send this header; the sync tool uses its bearer token instead
+  if (method !== 'GET' && req.headers.get('x-site') !== '1' && !tool && path !== '/shop/sumup') throw new Err(403, 'forbidden');
+  const s = await c.settings();
+  if (!s.site_url && !env.SITE_URL && method === 'GET' && ownAddress(c.url.hostname)) {   // the first visit through the site's own domain
+    s.site_url = 'https://' + c.url.host;
+    await c.run("INSERT INTO settings(k, v) VALUES('site_url', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE settings.v=''", s.site_url);
+  }
+  sayHello(c);
+  makeIndexes(c);
+  for (const [m, d] of Object.entries(MODULES)) if (s['mod_' + m] === 'off' && d.paths.test(path)) throw new Err(404, `${d.label} is switched off on this site.`);
+  if (BRAND_FILES.test(path)) return await brandFile(c, path);
+  for (const [m, rx, fn, admin] of ROUTES) {
+    const mo = m === method && rx.exec(path);
+    if (!mo) continue;
+    if (admin && !await c.admin()) throw new Err(401, 'Please log in.');
+    if (tool && !(req.headers.get('authorization') || '').startsWith('Bearer ')) throw new Err(401, 'Token required.');
+    return renameCookie(c, await fn(c, ...mo.slice(1)));
+  }
+  if (method === 'GET' && !/^\/(api|media|dl|static)\//.test(path)) return renameCookie(c, await shell(c));
+  throw new Err(404, 'not found');
+}
+
+/* The database said no. Public pages and their data come from the last copy kept (pubPut); everything else gets one
+   plain sentence: as JSON for the site's own scripts, as a small page for a browser. */
+const DB_DOWN = 'The site has used up its database allowance for today, on Cloudflare’s free plan. Music and public pages carry on from a kept copy where there is one; signing in, buying and counting plays wait until the allowance starts again at 00:00 UTC.';
+async function dbDown(c, method, path, key) {
+  const kept = key && await pubLast(key);
+  if (kept) return kept;
+  /* music: a track on a release whose kept data lists it (or on the kept radio, which is all the public tracks) plays on */
+  const s = method === 'GET' && /^\/media\/s\/([\w-]+)$/.exec(path);
+  if (s) {
+    const listed = async k => { const r = await pubLast(c.url.origin + k); if (!r) return false; try { const d = await r.json(); return !d.locked && !d.teaser && JSON.stringify(d).includes(`"id":"${s[1]}"`); } catch { return false; } };
+    const slug = c.url.searchParams.get('p');
+    if ((slug && await listed('/api/p/' + encodeURIComponent(slug))) || await listed('/api/radio')) return serveObject(c, `audio/${s[1]}.mp3`, { type: 'audio/mpeg' });
+  }
+  if (path.startsWith('/api/') || path.startsWith('/media/') || path.startsWith('/dl/') || method !== 'GET') return json({ error: DB_DOWN, db_down: 1 }, 503);
+  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Back soon</title>
+<body style="font:16px/1.5 system-ui,sans-serif;max-width:34em;margin:4em auto;padding:0 1em"><h1 style="font-size:1.3em">Back soon</h1><p>${DB_DOWN}</p></body>`,
+    { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': String(86400 - Math.floor(Date.now() / 1000) % 86400) } });
+}
