@@ -440,23 +440,32 @@ const VER_TRIGGERS = [
   "CREATE TRIGGER IF NOT EXISTS subs_moved_delete AFTER DELETE ON subscribers BEGIN DELETE FROM stat_days WHERE k='subs'; END",
 ];
 let KEPT = null;   // { ver, rows }: this Worker's copy of the settings, good while ver has not moved
-let ready = null;
-function init(env) {
-  ready = ready || (async () => {
-    await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)').run();
-    const at = +((await env.DB.prepare("SELECT v FROM settings WHERE k='schema'").first())?.v || 0);
-    for (let n = at + 1; n <= MIGRATIONS.length; n++) {
-      await MIGRATIONS[n - 1](env);
-      await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(String(n)).run();
+/* Only "done" is kept between requests, never the work's promise: a request that ends before its work is done (the
+   visitor leaves) leaves a promise Cloudflare can never settle, and every later request that waited on it would answer
+   500 until the Worker is replaced (torn.mjs). Until done, each request does the work itself, so two at once may: every
+   step can run twice (IF NOT EXISTS, a migration another request finished is passed over, the demo content goes in once). */
+let initDone = false;
+const schemaAt = async env => +((await env.DB.prepare("SELECT v FROM settings WHERE k='schema'").first())?.v || 0);
+async function init(env) {
+  if (initDone) return;
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)').run();
+  for (let n = await schemaAt(env) + 1; n <= MIGRATIONS.length; n++) {
+    try { await MIGRATIONS[n - 1](env); }
+    catch (e) {   // another request may be making the same migration: wait for it, and go on if it is done
+      await new Promise(r => setTimeout(r, 400));
+      const at = await schemaAt(env);
+      if (at < n) throw e;
+      n = at; continue;
     }
-    await siteKeys(env);
-    if (await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) return;
+    await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema', ?) ON CONFLICT(k) DO UPDATE SET v=MAX(CAST(v AS INT), CAST(excluded.v AS INT))").bind(String(n)).run();
+  }
+  await siteKeys(env);
+  if (!await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) {
     const n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM playlists) + (SELECT COUNT(*) FROM shows) AS n').first();
-    const st = [env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('seeded', '1')")];
-    if (!n.n) st.push(...seedStatements(env.DB, env.ARTIST || DEFAULTS.artist));
-    await env.DB.batch(st);
-  })().catch(e => { ready = null; throw e; });
-  return ready;
+    /* one batch is one transaction: each demo row goes in only while 'seeded' is not there, and 'seeded' comes last */
+    await env.DB.batch([...(n.n ? [] : seedStatements(env.DB, env.ARTIST || DEFAULTS.artist)), env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('seeded', '1')")]);
+  }
+  initDone = true;
 }
 
 function seedStatements(db, artist) {
@@ -466,11 +475,11 @@ function seedStatements(db, artist) {
     while (used.has(slug)) slug = slugify(r.title) + '-' + i++;
     used.add(slug);
     out.push(db.prepare(`INSERT INTO playlists(id, slug, title, kind, artist, label, catno, date, notes, links, visibility, download, created, updated)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(rid(), slug, r.title, 'release', r.artist || artist, r.label || '', r.catno || '', r.date || '',
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='seeded')`).bind(rid(), slug, r.title, 'release', r.artist || artist, r.label || '', r.catno || '', r.date || '',
       r.notes || '', cleanLinks(r.links), r.visibility || 'public', 'off', t, t));
   }
   for (const s of SEED.shows || []) {
-    out.push(db.prepare('INSERT INTO shows(date, venue, city, url, note) VALUES(?,?,?,?,?)').bind(s.date, s.venue || '', s.city || '', s.url || '', s.note || ''));
+    out.push(db.prepare("INSERT INTO shows(date, venue, city, url, note) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='seeded')").bind(s.date, s.venue || '', s.city || '', s.url || '', s.note || ''));
   }
   return out;
 }
@@ -2247,7 +2256,7 @@ async function admShop(c) {
   const [ks, kl, us, ul] = await Promise.all([ppCheck(e, 'sandbox'), ppCheck(e, 'live'), suCheck(e, 'sandbox'), suCheck(e, 'live')]);
   const key = k => k.ok ? 'ok' : k.error === 'missing' ? 'missing' + (k.hint ? ' (' + k.hint + ')' : '') : k.error === 'unreachable' ? 'unreachable' : 'rejected' + (k.hint ? ' (' + k.hint + ')' : '');
   return json({ settings: { shop: s.shop, shop_env: s.shop_env, shop_track_price: s.shop_track_price, shop_tax_note: s.shop_tax_note, shop_home_buy: s.shop_home_buy, shop_lossless: s.shop_lossless, shop_cart: s.shop_cart, tip_after: s.tip_after, tip_title: s.tip_title, tip_text: s.tip_text, tip_amounts: s.tip_amounts, fan_price: s.fan_price, fan_text: s.fan_text },
-    fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC'),
+    fans: await c.all('SELECT id, email, name, role, fan_until, last, created FROM users WHERE fan_until IS NOT NULL ORDER BY fan_until DESC, id'),
     min: PRICE_MIN,
     /* live, sandbox: somebody can take this money. keys: what PayPal and SumUp say about theirs */
     ready: { live: kl.ok || ul.ok, sandbox: ks.ok || us.ok, keys: { live: key(kl), sandbox: key(ks) }, sumup: { live: key(ul), sandbox: key(us) }, codes: { live: ul.codes || [], sandbox: us.codes || [] }, by: await payWays(c), mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
