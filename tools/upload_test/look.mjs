@@ -243,6 +243,9 @@ try {
 
     /* ---------- the editor: a draft in a preview; nothing a visitor sees changes until "Make it live" */
     console.log(`\n${engine}: the editor`);
+    /* each engine starts with no presets: they are a table of their own now, which set(STD) does not touch */
+    { const h = { 'X-Site': '1', cookie: 'site_s=' + site.session };
+      for (const p of (await (await raw('/api/admin/presets', { headers: h })).json()).presets) await raw('/api/admin/presets/' + p.id, { method: 'DELETE', headers: h }); }
     for (const sz of ['laptop', 'phone']) {
       await set({ ...STD, look_back_v: '', look_design: '', look_key: '', look_machine: '', look_paper: '', look_flyer_note: '' });
       const { ctx, page, errs } = await open(sz, 'light', '/admin/sections');
