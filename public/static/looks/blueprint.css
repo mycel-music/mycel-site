@@ -99,6 +99,12 @@
 .lk-on .bp-draw .d { stroke-width: 1; }
 .lk-on .bp-draw :is(.f, .l) { stroke-width: .6; }
 .lk-on .bp-draw .c { stroke-width: .6; stroke-dasharray: 18 4 3 4; }
+/* construction left standing: a dashed hairline; dimension figures, letters and gauge figures keep a paper edge so lines never cut them */
+.lk-on .bp-draw .x { stroke-width: .45; stroke-dasharray: 5 3; }
+.lk-on .bp-draw :is(text.bp-q, text.bp-lt, text.bp-gn) { stroke: var(--bg); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round; }
+.lk-on .bp-draw text.bp-q { font: 500 12px var(--mono); letter-spacing: .02em; }
+.lk-on .bp-draw text.bp-lt { font: italic 600 16px var(--mono); }
+.lk-on .bp-draw text.bp-gn { font: 500 8px var(--mono); stroke-width: 2px; }
 /* fills: paper (a body hides what is behind it), hatch (a cut surface), ink */
 .lk-on .bp-draw .p { fill: var(--bg); }
 .lk-on .bp-draw .h { fill: var(--hatch); }
@@ -120,6 +126,11 @@
 .lk-on .bp-pen { color: var(--acc); }
 .lk-on .bp-pen .bp-tip { fill: currentColor; stroke: none; }
 .lk-on .bp-cap { display: flex; gap: var(--sp-4); color: var(--fg); padding-top: var(--sp-1); }
+/* the legend of the lettered parts, under the caption */
+.lk-on .bp-leg { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 2px var(--sp-4);
+  font: var(--bp-lab); letter-spacing: .08em; text-transform: uppercase; color: var(--mut); }
+.lk-on .bp-leg i { display: inline-block; min-width: 1.4em; color: var(--fg); font-style: italic; text-transform: none; }
+.lk-on .bp-leg[hidden] { display: none; }
 /* a narrow figure: the fine lines would merge, so they are left out */
 @container bp (max-width: 499px) {
   .lk-on .bp-draw .f { display: none; }

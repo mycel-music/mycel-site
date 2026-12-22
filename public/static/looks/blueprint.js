@@ -8,8 +8,13 @@
    place and is inked as far as the song has come; what was heard on this visit stays (in this page's memory only), and at
    the end of the release the whole apparatus stands. A single is one station, which assembles from its own pieces. The
    dimension under the machine follows the position. Calm motion: a station is in place or not, nothing travels.
-   The drawing is the one the owner approved in the design draft, rebuilt here: three line weights used strictly, outline
-   (o), detail (d) and fine (f), with hatching for cut surfaces in Section; on a figure under 500 px a simpler line set. */
+   The drawing is an instrument maker's sheet: line weights used strictly, outline (o), detail (d), fine (f), and the
+   construction left standing as a dashed hairline (x) with centre lines (c); hatching for cut surfaces in Section. Its small
+   parts are drawn, not suggested: slotted screws, rivet rows, ball bearings at the hubs, gear teeth on the sequencer, coil
+   springs, flanged pipe joints, pressure gauges with a real scale whose needle follows the song. Compass points with their
+   arcs and radii, angles, the chain of the stations' lengths, the centre line's height over a hatched floor, the section's
+   cut (A–A, in Plan), and lettered parts with a legend under the figure. On a figure under 500 px (a phone) a simpler line
+   set: no construction, figures, letters, rivets, teeth or bearings, fewer coils and gauge divisions. */
 (() => {
   const L = window.mycelLook, $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const TYPES = ['horn', 'loop', 'fork', 'bellows', 'valve', 'pin', 'subsonic'];
@@ -42,6 +47,9 @@
   const path = (d, c = I, w = 1, o = 1, f = 'none', attr = '') => { S += `<path class="${wc(w)}${fc(f)}" d="${d}"${op(o)} ${attr}/>`; };
   const line = (x, y, b, t, c = I, w = 1, o = 1, dash = '') => { S += `<path class="${dash ? 'c' : wc(w)}" d="M${r(x)} ${r(y)}L${r(b)} ${r(t)}"${op(o)}/>`; };
   const rect = (x, y, w, h, f = 'none', c = I, l = 1, o = 1, attr = '') => { if (h < 0) { y += h; h = -h; } if (w < 0) { x += w; w = -w; }
+    const rx = /rx="([\d.]+)"/.exec(attr);   // a cast or machined corner is chamfered, never rounded
+    if (rx) { const q = Math.min(+rx[1] * .7, w / 4, h / 4);
+      return path(`M${r(x + q)} ${r(y)}H${r(x + w - q)}L${r(x + w)} ${r(y + q)}V${r(y + h - q)}L${r(x + w - q)} ${r(y + h)}H${r(x + q)}L${r(x)} ${r(y + h - q)}V${r(y + q)}Z`, c, l, o, f); }
     S += `<rect class="${wc(l)}${fc(f)}" x="${r(x)}" y="${r(y)}" width="${r(w)}" height="${r(h)}"${op(+o)} ${attr}/>`; };
   const circle = (x, y, b, c = I, w = 1, f = 'none', o = 1) => { S += `<circle class="${wc(w)}${fc(f)}" cx="${r(x)}" cy="${r(y)}" r="${r(Math.abs(b))}"${op(o)}/>`; };
   const oval = (x, y, w, h, pen = 1, fill = 'none') => { S += `<ellipse class="${wc(pen)}${fc(fill)}" cx="${r(x)}" cy="${r(y)}" rx="${r(w)}" ry="${r(h)}"/>`; };
@@ -63,6 +71,81 @@
   /* the projector's moving pieces: the charge dial and its travelling mark follow the position (tick) */
   const moving = name => { S += `<g class="bp-mv" data-mv="${name}">`; };
 
+  /* ------------------------------------------------------------ the instrument maker's hand: small parts, and the construction
+     left standing (compass points and their arcs, radii, angles, dimension chains, lettered parts with a legend). Construction is
+     a dashed hairline (x), dimensions and leaders fine (f); none of it is drawn on a narrow figure, where it would merge */
+  const deg = Math.PI / 180, pol = (x, y, R, a) => [x + R * Math.cos(a * deg), y + R * Math.sin(a * deg)];
+  const hair = d => { if (!simple) S += `<path class="x" d="${d}"/>`; };
+  const note = (x, y, t, z = 12, a = 'middle', rot = 0) => { if (!simple) S += `<text class="bp-q" x="${r(x)}" y="${r(y)}" text-anchor="${a}"${rot ? ` transform="rotate(${rot} ${r(x)} ${r(y)})"` : ''} style="font-size:${z}px">${t}</text>`; };
+  const arrow = (x, y, a) => { if (simple) return; const [b, c] = pol(x, y, 7, a + 166), [d, e] = pol(x, y, 7, a + 194); S += `<path class="f k" d="M${r(x)} ${r(y)}L${r(b)} ${r(c)}L${r(d)} ${r(e)}Z"/>`; };
+  /* where the compass stood and what it swung: the centre cross past the rim, a stretch of the arc, the radius written */
+  function compass(x, y, R, a = -50, label = true) {
+    if (simple) return;
+    const o = Math.max(9, R * .16), R2 = R + o * .65, [x1, y1] = pol(x, y, R2, a - 26), [x2, y2] = pol(x, y, R2, a + 26);
+    S += `<path class="c" d="M${r(x - R - o)} ${r(y)}H${r(x + R + o)}M${r(x)} ${r(y - R - o)}V${r(y + R + o)}"/><circle class="f" cx="${r(x)}" cy="${r(y)}" r="1.6"/>`;
+    hair(`M${r(x1)} ${r(y1)}A${r(R2)} ${r(R2)} 0 0 1 ${r(x2)} ${r(y2)}`);
+    if (label) { const [ex, ey] = pol(x, y, R, a), [tx, ty] = pol(x, y, R + o + 14, a); S += `<path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/>`; arrow(ex, ey, a); note(tx, ty + 4, 'R' + Math.round(R)); }
+  }
+  /* an angle: its two legs and the arc between, written in degrees (a and b in degrees, clockwise from the right) */
+  function angle(x, y, R, a, b, t) {
+    if (simple || Math.abs(b - a) < 2) return;
+    const [x1, y1] = pol(x, y, R, a), [x2, y2] = pol(x, y, R, b), [l1, m1] = pol(x, y, R + 16, a), [l2, m2] = pol(x, y, R + 16, b), [tx, ty] = pol(x, y, R + 15, (a + b) / 2);
+    hair(`M${r(x)} ${r(y)}L${r(l1)} ${r(m1)}M${r(x)} ${r(y)}L${r(l2)} ${r(m2)}`);
+    S += `<path class="f" d="M${r(x1)} ${r(y1)}A${R} ${R} 0 0 ${b > a ? 1 : 0} ${r(x2)} ${r(y2)}"/>`; arrow(x1, y1, a + (b > a ? -90 : 90)); arrow(x2, y2, b + (b > a ? 90 : -90));
+    note(tx + (b < a ? 8 : 0), ty + 4, t);
+  }
+  /* a dimension: the line with its arrows, the figure above it; a vertical one reads from below */
+  function dim(x1, x2, y, t) { if (simple) return; S += `<path class="f" d="M${r(x1)} ${r(y)}H${r(x2)}"/>`; arrow(x1, y, 180); arrow(x2, y, 0); note((x1 + x2) / 2, y - 4, t, 11); }
+  function dimV(x, y1, y2, t) { if (simple) return; S += `<path class="f" d="M${r(x)} ${r(y1)}V${r(y2)}"/>`; arrow(x, y1, -90); arrow(x, y2, 90); note(x - 5, (y1 + y2) / 2, t, 11, 'middle', -90); }
+  /* a lettered part: a dot on it, a leader, the letter; its name goes into the legend under the figure */
+  let parts = [], nth = 0;
+  function part(x, y, name, dx = -18, dy = 26) {
+    parts.push(name); const ch = String.fromCharCode(97 + nth++); if (simple) return;
+    const ex = x + dx, ey = y + dy;
+    S += `<circle class="f k" cx="${r(x)}" cy="${r(y)}" r="1.8"/><path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/><text class="bp-lt" x="${r(ex + (dx < 0 ? -3 : 3))}" y="${r(ey + (dy > 0 ? 12 : -3))}" text-anchor="${dx < 0 ? 'end' : 'start'}">${ch}</text>`;
+  }
+  /* a coil spring between two points: the front turns in detail, the back turns fine, a seat at each end */
+  function spring(x1, y1, x2, y2, n, w) {
+    const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len, p = (t, q) => `${r(x1 + ux * t - uy * q)} ${r(y1 + uy * t + ux * q)}`;
+    if (simple) n = Math.max(3, Math.round(n / 2));
+    const q = len / n; let f = '', b = '';
+    for (let i = 0; i < n; i++) { f += `M${p(i * q, -w)}L${p((i + .5) * q, w)}`; b += `M${p((i + .5) * q, w)}L${p((i + 1) * q, -w)}`; }
+    path(f, I, 1); if (!simple) path(b, I, .7);
+    S += `<path class="o" d="M${p(0, -w - 3)}L${p(0, w + 3)}M${p(len, -w - 3)}L${p(len, w + 3)}"/>`;
+  }
+  /* gear teeth round a wheel (in the wheel's own place), with the pitch circle */
+  function teeth(R, n, h) {
+    let d = '';
+    for (let i = 0; i < n; i++) { const a = 360 * i / n, s = 360 / n;
+      d += [[R - 1, a - s * .3], [R + h, a - s * .16], [R + h, a + s * .16], [R - 1, a + s * .3]].map(([q, t], k) => { const [x, y] = pol(0, 0, q, t); return (k || i ? 'L' : 'M') + r(x) + ' ' + r(y); }).join(''); }
+    path(d + 'Z', I, 1, 1, P); S += `<circle class="c" cx="0" cy="0" r="${r(R + h / 2)}"/>`;
+  }
+  /* a flange where a pipe is joined: the plate across it and its two bolt heads (vert: the pipe runs up and down there) */
+  function flange(x, y, vert, w) {
+    if (vert) rect(x - w / 2 - 6, y - 3, w + 12, 6, P, I, 1.6); else rect(x - 3, y - w / 2 - 6, 6, w + 12, P, I, 1.6);
+    if (!simple) for (const s of [-1, 1]) circle(vert ? x + s * (w / 2 + 3) : x, vert ? y : y + s * (w / 2 + 3), 1.6, I, .8);
+  }
+  const rivets = (x1, x2, y, step = 9) => { if (!simple) for (let x = x1; x <= x2 + .1; x += step) circle(x, y, 1.6, I, .8); };
+  /* a pressure gauge with a real scale: a bezel, forty divisions over 240°, figures 0 to 10, a hatched band at the top of the range,
+     the needle (it follows the song, like the projector's charge), its stem and nut */
+  function gauge(x, y, R, stem, name, unit = '') {
+    if (stem > 0) { rect(x - 4, y + R, 8, stem, P, I, 1.6); rect(x - 8, y + R + stem * .35, 16, 8, P, I, 1.3); if (!simple) for (const d of [-3, 3]) line(x + d, y + R + stem * .35, x + d, y + R + stem * .35 + 8, I, .7); }
+    circle(x, y, R + 3, I, 2, P); circle(x, y, R, I, 1);
+    group(x, y);
+    const n = simple ? 8 : 40, rr = R - 3, pt = (a, q) => `${r(Math.sin(a * deg) * q)} ${r(-Math.cos(a * deg) * q)}`;
+    if (!simple) path(`M${pt(72, rr)}A${rr} ${rr} 0 0 1 ${pt(120, rr)}L${pt(120, rr - 5)}A${rr - 5} ${rr - 5} 0 0 0 ${pt(72, rr - 5)}Z`, I, .7, 1, HA);
+    repeat(n + 1, i => {
+      const a = -120 + 240 * i / n, big = i % (n / (simple ? 2 : 5)) === 0, mid = !simple && i % 4 === 0;
+      rotate(a); line(0, -rr, 0, -rr + (big ? 8 : mid ? 5.5 : 3.5), I, big ? 1.3 : .7); end();
+      if (big && !simple && R >= 30) S += `<text class="bp-gn" x="${r(Math.sin(a * deg) * (rr - 13))}" y="${r(-Math.cos(a * deg) * (rr - 13) + 3)}" text-anchor="middle">${Math.round(i / n * 10)}</text>`;
+    });
+    if (unit && R >= 30) note(0, R * .62, unit, 7);
+    moving('charge'); path(`M-2 ${r(R * .22)}L0 ${r(-rr + 5)}L2 ${r(R * .22)}Z`, I, 1, 1, I); end();
+    circle(0, 0, 3.5, I, 1.3, P);
+    end();
+    part(x + R * .7, y - R * .7, name, 16, -20);
+  }
+
   /* ------------------------------------------------------------ the seven machines, station by station (j 0–4), in three
      views (v: 0 elevation, 1 plan, 2 section). Every station keeps its place on one longitudinal datum, y 0 the centre line */
   const spans = [[108, 200, 360, 503, 603, 881], [100, 360, 433, 547, 620, 880], [110, 262, 414, 566, 718, 870], [100, 228, 448, 528, 704, 880],
@@ -71,6 +154,7 @@
 
   function wheel(x, y, R, n, holes = false) {
     group(x, y);
+    if (fam === 5 && !simple) teeth(R, Math.max(14, Math.round(R * .5)), Math.max(3.5, R * .065));
     for (const b of [R, R - 6, R * .83, R * .72]) circle(0, 0, b, I, b === R ? 2 : 1, P);
     repeat(n, i => {
       rotate(360 * i / n);
@@ -79,7 +163,11 @@
       if (!simple) screw(R - 12, 0, 3);
       end();
     });
-    circle(0, 0, R * .24, I, 2, P); circle(0, 0, R * .19); screw(0, 0, R * .09);
+    if (!simple && R >= 40) {   // the hub runs in a ball bearing
+      circle(0, 0, R * .32, I, 1.6, P); repeat(10, i => { const [bx, by] = pol(0, 0, R * .26, i * 36); circle(bx, by, R * .042, I, .7); }); circle(0, 0, R * .2, I, 1.3, P);
+    } else circle(0, 0, R * .24, I, 2, P);
+    circle(0, 0, R * .19); screw(0, 0, R * .09);
+    if (R >= 45) compass(0, 0, R, -50, R >= 58);
     end();
   }
 
@@ -87,7 +175,7 @@
   function horn(id, v, isolated) {
     const k = variant(), kit = fitting();
     if (id === 4) {
-      if (k === 1 && v !== 1) { pipe('M606 -67H588V67H606', 19, v); for (const y of [-67, 67]) { group(0, y); hornBody(id, v, isolated); end(); } }
+      if (k === 1 && v !== 1) { pipe('M606 -67H588V67H606', 19, v); if (!simple) for (const y of [-67, 67]) flange(600, y, false, 19); for (const y of [-67, 67]) { group(0, y); hornBody(id, v, isolated); end(); } }
       else { group(603, 0); rotate(k === 2 && v !== 1 ? -10 : 0); group(-603, 0); hornBody(id, v, isolated); end(); end(); end(); }
       return;
     }
@@ -432,7 +520,7 @@
     for (const x of [119, 300, 390, 501, 662]) screw(x, 79);
     if (variant() === 0) for (const x of [485, 535]) { rect(x - 6, 1, 12, 31, P, I, 2); rect(x - 12, 20, 24, 7, P, I, 1.6); }
     rect(411, 32, 158, 9, P, I, 2);
-    for (const x of [433, 546]) { rect(x - 4, 41, 8, 24, P, I); repeat(simple ? 3 : 5, i => line(x - 13, 45 + i * (simple ? 8 : 4), x + 13, 41 + i * (simple ? 8 : 4), I, 1.6)); }
+    for (const x of [433, 546]) { rect(x - 4, 41, 8, 24, P, I); spring(x, 42, x, 64, 7, 12); }
     for (const [x, R] of wheels) {
       const y = 174 - R;
       if (v === 2) { circle(x, y, R, I, 2, HA); circle(x, y, R - 10, I, 1, P); circle(x, y, 15, I, 2, HA); screw(x, y, 8); }
@@ -450,12 +538,7 @@
       end(); return;
     }
     rect(-8, 34, 16, 46, P, I, 2); rect(-14, 47, 28, 9, P, I, 2);
-    circle(0, 0, 40, I, 2, P); circle(0, 0, 35);
-    const n = simple ? 6 : 24;
-    repeat(n + 1, i => { rotate(i * 240 / n - 120); line(0, -33, 0, i % (n / 6) ? -29 : -25, I, i % (n / 6) ? 1 : 2); end(); });
-    if (!simple) txt(0, 21, 'CHG', 10);
-    moving('charge'); path('M-3 9L0 -29L3 9Z', I, 1, 1, I); end();
-    circle(0, 0, 5, I, 1, P); end();
+    gauge(0, 0, 37, 0, 'Charge gauge', 'CHG'); end();
   }
   function drum(v) {
     group(339, v === 1 ? 0 : -35);
@@ -483,6 +566,7 @@
     if (n === 2) d = 'M388 -67Q388 -116 432 -116H545a26 26 0 0 1 0 52H480a26 26 0 0 0 0 52H588';
     if (n !== 2) d += 'q-21 0 -21 19q0 18 21 18H562Q580 25 580 6V-12H588';
     pipe(d, [34, 37, 25][k], v);
+    if (!simple) { const w = [34, 37, 25][k]; if (n === 1) flange(391, -88, false, w); else flange(n === 3 ? 390 : 388, n === 3 ? -69 : -67, true, w); flange(586, -12, false, w); }
     if (k === 1) { rect(473, -133, 19, 45, P, I, 2); oval(482, -132, 34, 22, 2, v === 2 ? HA : P); }
     if (!simple) for (const x of (k === 1 ? [505] : [491, 528])) { const b = [19, 20, 14][k]; rect(x - 4, y - b, 8, b * 2, P, I, 1.6); rect(x - 4, -12 - b, 8, b * 2, P, I, 1.6); }
   }
@@ -549,11 +633,70 @@
     return [656 + x * Math.cos(th) - y * Math.sin(th), (twin ? -88 : -12) + x * Math.sin(th) + y * Math.cos(th)];
   }
 
+  /* the names of the stations, for their letters and the legend */
+  const STN = { horn: ['Driver coil', 'Cooling fins', 'Resonance chamber', 'Throat', 'Exponential horn'], loop: ['Supply reel', 'Capstan', 'Head block', 'Tension roller', 'Take-up reel'],
+    fork: ['Low fork', 'Second fork', 'Middle fork', 'Fourth fork', 'High fork'], bellows: ['Blower', 'Bellows', 'Wind chest', 'Bass pipes', 'Treble pipes'],
+    valve: ['Mains transformer', 'Input valve', 'Driver valve', 'Output valve', 'Output transformer'], pin: ['Flywheel', 'Gear column', 'Pin drum', 'Idler column', 'Striker arm'],
+    subsonic: ['Charger stack', 'Pressure drum', 'Return bow', 'Throat valve', 'Projector bell'] };
+  /* what a station carries besides its body: its letter, and per machine a gauge, a spring, a scale, rivets, an angle or a radius */
+  function extras(j, v) {
+    const [tx, ty] = fam === 6 && j === 0 ? [170, v === 1 ? 0 : 10] : target(j, v);
+    part(tx, ty + 14, STN[TYPES[fam]][j]);
+    if (v === 1) return;
+    const k = variant(), [l, u] = bounds(j), m = (l + u) / 2;
+    if (fam === 0) {
+      if (j === 2) { const top = 65 + K % 19 + 8; gauge(432, -160, 31, 160 - 31 - top, 'Pressure gauge', 'kPa'); }
+      if (j === 4 && v === 0) { const c = k === 1 ? -67 : 0, tilt = k === 2 ? -10 : 0, a = Math.atan2([122, 61, 114][k] - 27, 257) / deg; angle(603, c, 150, tilt, tilt - a, Math.round(a) + '°'); }
+    } else if (fam === 1) {
+      if (j === 2 && v === 0) gauge(m, 62, 18, 0, 'Tension gauge');
+    } else if (fam === 2) {
+      const x = 186 + j * 152, b = [39, 48, 33][k], t = 16 + k * 3, B = b + t / 2, h = [[240, 207, 181, 160, 142], [163, 213, 250, 213, 163], [146, 168, 196, 216, 240]][k][j], y = 96 - h + Math.round(rnd(K + j) * 7);
+      compass(x, 0, B, 130, j === 2);
+      S += simple ? '' : `<path class="c" d="M${x} ${y - 16}V104"/>`;
+      if (!simple) for (let yy = y + 64, i = 0; yy > 4; yy -= 6, i++) line(x + B, yy, x + B + (i % 5 ? 4 : 9), yy, I, .7);   // the tuning scale on the outer tine
+      if (j === 4) note(x + B + 12, y + 70, 'Hz', 10, 'start');
+    } else if (fam === 3) {
+      if (j === 2) { gauge(488, -126, 30, 25, 'Wind gauge', 'mm'); rivets(456, 520, -65, 8); rivets(456, 520, 97, 8); }
+      if (j === 1 && v === 0) { const delta = [67, -88, 0][k], top = [-97, -38, -116][k]; angle(228, top - 12, 64, 0, Math.atan2(delta, 220) / deg, Math.abs(Math.round(Math.atan2(delta, 220) / deg)) + '°'); }
+    } else if (fam === 4) {
+      if ((j === 0 || j === 4) && fitting() === 0 && !pairedValves(j)) { const h = [151, 207, 125][k] + (j === 4 ? 15 : 0), y = 103 - h;
+        rivets(m - 70, m + 70, y + 4.5, 10); if (j === 0) gauge(m, y - 42, 22, 20, 'Plate voltmeter', 'V'); }
+      if (j > 0 && j < 4 && !pairedValves(j)) { const y = [-96, -62, -121][k] + K % 13 - (j === 2 ? 31 : 0);
+        S += simple ? '' : `<path class="c" d="M${r(m)} ${y - 24}V104"/>`;
+        spring(m, y + 14, m, y + 42, 7, 4); if (j === 2) part(m + 4, y + 28, 'Getter spring', 22, -14); }
+    } else if (fam === 5) {
+      if (j === 4) { const y = -92 + k * 24; spring(l + 62, y + 17, l + 62, -7, 7, 6); part(l + 68, (y + 10) / 2, 'Return spring', 18, -10); }
+    } else if (fam === 6) {
+      if (j === 1) compass(339, -35, 99, 35);
+      if (j === 4 && v === 0) { const { twin, angle: a } = bellProfile(v); if (!twin) angle(656, -12, 128, 0, a, -a + '°'); }
+      if (j === 2) part(433, 41, 'Spring mount', 20, 22);
+    }
+  }
+  /* the frame's construction: the chain of the stations' lengths with its extension lines, the floor it stands on hatched and
+     the centre line's height over it; in plan, where the section is cut (A–A) */
+  function construction(v) {
+    if (simple) return;
+    const s = spans[fam], fl = v === 1 ? (fam === 0 ? 94 : 90) : fam === 0 ? 120 : fam === 6 ? 175 : 141, y = fl + (fam === 6 ? 15 : 18);
+    hair(s.map(x => `M${x} ${fl + 4}V${y + 5}`).join(''));
+    for (let i = 0; i < 5; i++) dim(s[i], s[i + 1], y, String(s[i + 1] - s[i]));
+    if (v === 1) {
+      for (const [x, d] of [[s[0] - 30, -1], [s[5] + 30, 1]]) {
+        S += `<path class="o" d="M${x} 0H${x - d * 22}M${x} 0V22"/>`; arrow(x, 24, 90); note(x, 44, 'A', 14);
+      }
+      return;
+    }
+    let d = ''; for (let x = s[0] - 20; x < s[5] + 20; x += 12) d += `M${x} ${fl}l-7 8`;
+    S += `<path class="f" d="M${s[0] - 24} ${fl}H${s[5] + 24}${d}"/>`;
+    hair(`M${s[0] - 46} ${fl}H${s[0] - 24}M${s[0] - 46} 0H${s[0] - 20}`);
+    dimV(s[0] - 40, 0, fl, String(fl));
+  }
   const component = (j, v, isolated) => [horn, reels, forks, bellows, valves, sequencer, projector][fam](j, v, isolated);
   function frame(v) {   // what the stations stand on: it is there from the start, and inks as the release is heard
     if (fam === 6) carriage(v); else stand(v);
     if (fam === 1) tapeRun(v);
     if (fam === 5) rect(200, -9, 645, 18, P, I, 2);
+    if (fam !== 6 && v !== 1) rivets(fam === 0 ? 171 : 103, fam === 0 ? 546 : 877, fam === 0 ? 110 : 115, 14);
+    construction(v);
   }
   /* where a station's balloon points (a point on its body, in its own place) */
   function hornPoint(x, y, v) {
@@ -586,9 +729,11 @@
     if (cache.has(sig)) return cache.get(sig);
     fam = TYPES.indexOf(k); K = L.key; simple = simpler;
     const vv = { elev: 0, plan: 1, section: 2 }[v];
-    const m = { sig, k, frame: capture(() => frame(vv)), st: [0, 1, 2, 3, 4].map(j => capture(() => component(j, vv, false))),
-      single: [0, 1, 2, 3, 4].map(j => capture(() => component(j, vv, true))), at: [0, 1, 2, 3, 4].map(j => target(j, vv)),
+    const m = { sig, k, frame: capture(() => frame(vv)), st: [], parts: [], single: [], sparts: [], at: [0, 1, 2, 3, 4].map(j => target(j, vv)),
       x0: 95, x1: fam === 6 ? 902 : 885, one: SINGLE[fam] };
+    nth = 0;
+    for (const j of [0, 1, 2, 3, 4]) { parts = []; m.st.push(capture(() => { component(j, vv, false); extras(j, vv); })); m.parts.push(parts); }
+    for (const j of [0, 1, 2, 3, 4]) { nth = 0; parts = []; m.single.push(capture(() => { S += '<g class="bp-cmp">'; component(j, vv, true); S += '</g><g class="bp-ex">'; extras(j, vv); S += '</g>'; })); m.sparts.push(parts); }
     if (cache.size > 12) cache.clear();
     cache.set(sig, m); return m;
   }
@@ -615,7 +760,7 @@
         <pattern id="bp-h${id}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="f" d="M0 0V7"/></pattern>
         ${[0, 1, 2, 3, 4, 'f'].map(j => `<clipPath id="bp-c${id}-${j}"><rect class="bp-cr" x="0" y="-400" width="0" height="800"/></clipPath>`).join('')}</defs>
         <g class="bp-m"></g><g class="bp-over"></g></svg>` }),
-      L.el('figcaption.bp-cap', {}, L.el('span.bp-fn'), L.el('span.bp-ty')));
+      L.el('figcaption.bp-cap', {}, L.el('span.bp-fn'), L.el('span.bp-ty')), L.el('ol.bp-leg', { 'aria-label': 'Parts' }));
     el.dataset.id = id; return el;
   }
   /* one layer twice: faint (the construction drawing) and inked, the ink cut off where the clip ends */
@@ -640,9 +785,10 @@
       const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
       $('.bp-one', g).setAttribute('transform', `translate(${r(W / 2)} ${r(258)}) scale(${r(z)}) translate(${r(-cx)} ${r(-cy)})`);
       /* the pieces: the station's drawing below the groups that only place it */
-      let kids = [...pieces.children];
+      let kids = [...$('.bp-cmp', pieces).children];
       while (kids.length === 1 && kids[0].tagName === 'g' && kids[0].children.length) kids = [...kids[0].children];
       const pb = kids[0].parentNode.getBBox(), qx = pb.x + pb.width / 2, qy = pb.y + pb.height / 2;
+      if ($('.bp-ex', pieces).children.length) kids.push($('.bp-ex', pieces));
       D = { one: true, fig, m, z, cx, cy, pieces: kids.map((el, i) => { const b = el.getBBox(), px = b.x + b.width / 2 - qx, py = b.y + b.height / 2 - qy, far = Math.hypot(px, py);
         const out = far > 6 ? [px / far * (10 + far * .2), py / far * (10 + far * .2)] : [0, i % 2 ? -20 : 20];
         el.classList.add('bp-piece'); return { el, out, at: i / kids.length, shown: '' }; }),
@@ -664,6 +810,8 @@
     D.leaders = $$('.bp-bal', fig).map(b => ({ path: $('path', b), dot: $('circle', b), bx: +b.dataset.bx }));
     $('.bp-fn', fig).textContent = `Fig. ${{ elev: '01', plan: '02', section: '03' }[view]}`;
     $('.bp-ty', fig).textContent = `${NAMES[m.k]}, ${{ elev: 'elevation', plan: 'plan', section: 'section A–A' }[view]}`;
+    const leg = $('.bp-leg', fig), names = simpler ? [] : one ? m.sparts[m.one] : m.parts.flat();   // the letters' legend (a narrow figure has no letters)
+    leg.replaceChildren(...names.map((n, i) => L.el('li', {}, L.el('i', {}, String.fromCharCode(97 + i)), ' ' + n))); leg.hidden = !names.length;
     shown = ''; tick(L.now());
   }
   /* the balloons: one per track up to five (a track of a short release points to its first station), else A–E */
@@ -719,7 +867,7 @@
     /* the dimension under the machine: the time played, or the machine's length at rest; the pen at the playing station's ink */
     const sig = `${started}|${still}|${started ? fmt(now.t) : ''}|${Math.round(p * 400)}`;
     if (sig === shown) return; shown = sig;
-    const fig = D.fig, y = 506, x0 = D.x0, e = started ? x0 + (D.x1 - x0) * (still ? Math.floor(now.t) / now.dur : p) : D.x1;
+    const fig = D.fig, y = 516, x0 = D.x0, e = started ? x0 + (D.x1 - x0) * (still ? Math.floor(now.t) / now.dur : p) : D.x1;
     const dim = $('.bp-dim', fig), t = $('text', dim);
     $('path', dim).setAttribute('d', `M${r(x0)} ${y}H${r(e)}M${r(x0)} ${y - 9}V${y + 9}M${r(e)} ${y - 9}V${y + 9}`);
     t.setAttribute('x', r(Math.max(x0 + 40, (x0 + e) / 2))); t.setAttribute('y', y - 8);

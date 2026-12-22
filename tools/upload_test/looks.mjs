@@ -261,6 +261,13 @@ async function design(page, at, look, name, was, sz) {
       if (look !== 'today') await design(page, `${at}, Buy window`, look, 'buy', null, sz);
       await page.keyboard.press('Escape'); }
   }
+  if (name === 'home' && look === 'blueprint') {
+    /* the instrument sheet: every lettered part is in the legend under the figure, with the construction drawn; a narrow figure has neither */
+    const lg = await page.evaluate(() => { const f = document.querySelector('.bp-fig');
+      return { w: f.clientWidth, letters: [...new Set([...f.querySelectorAll('.bp-in text.bp-lt')].map(t => t.textContent))].join(''), legend: [...f.querySelectorAll('.bp-leg li i')].map(i => i.textContent).join(''),
+        hidden: f.querySelector('.bp-leg').hidden, cons: f.querySelectorAll('.bp-draw .x').length }; });
+    check(lg.w < 500 ? lg.hidden && !lg.letters && !lg.cons : !lg.hidden && lg.letters.length >= 5 && lg.letters === lg.legend && lg.cons > 0, `${at}: the lettered parts and the legend agree, with the construction drawn (neither on a narrow figure)`, JSON.stringify(lg));
+  }
   /* the drawings: Field's sun, Signal's figure and Tape's reels follow the song; Field and Signal grow from the key */
   if (name === 'home' && sz === 'phone') {
     /* the drawing itself: a canvas where the design has one (Signal's play box beside it holds an SVG icon, not a drawing) */
