@@ -1,6 +1,6 @@
 /* The next live date on the home page, under the intro: it says what it is ("Next live date", in the quiet capitals of
    "Picked for you") and the whole line leads to the Live section, by mouse and by keyboard; with the Live section hidden
-   it stays text. In every design (today, field, signal, flyer, tape), on a phone and a laptop, light and dark, in Chromium:
+   it stays text. In every design (today, field, signal, flyer, tape, blueprint), on a phone and a laptop, light and dark, in Chromium:
    nothing wider than the screen, the label and the date on their own, not on top of each other.
      PLAYWRIGHT=<folder of playwright-core> TEST_PORT=<n> node tools/upload_test/nextdate.mjs      SHOTS=<folder> keeps pictures */
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
@@ -14,7 +14,7 @@ const dir = mkdtempSync(join(tmpdir(), 'mycel-next-')), shots = process.env.SHOT
 if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0, site, browser;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok || !more ? '' : `(${more})`); return !!ok; };
-const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape'];
+const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape', 'blueprint'];
 
 try {
   site = await startSite(dir);

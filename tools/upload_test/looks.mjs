@@ -265,7 +265,11 @@ async function design(page, at, look, name, was, sz) {
     /* the instrument sheet: every lettered part is in the legend under the figure, with the construction drawn; a narrow figure keeps the construction, without letters or legend */
     const lg = await page.evaluate(() => { const f = document.querySelector('.bp-fig');
       return { w: f.clientWidth, letters: [...new Set([...f.querySelectorAll('.bp-in text.bp-lt')].map(t => t.textContent))].join(''), legend: [...f.querySelectorAll('.bp-leg li i')].map(i => i.textContent).join(''),
-        hidden: f.querySelector('.bp-leg').hidden, cons: f.querySelectorAll('.bp-draw .x').length }; });
+        hidden: f.querySelector('.bp-leg').hidden, cons: f.querySelectorAll('.bp-draw .x').length,
+        /* a radius note shown over a drawn part (on a phone they would read as clutter) */
+        rOn: f.clientWidth >= 500 ? [] : [...f.querySelectorAll('.bp-gh text.bp-r:not([display])')].filter(t => { const b = t.getBoundingClientRect();
+          return [...f.querySelectorAll('.bp-gh :is(path, rect, circle, ellipse):not(.x):not(.c)')].some(e => { const q = e.getBoundingClientRect(); return (q.width || q.height) && q.left < b.right - 1 && q.right > b.left + 1 && q.top < b.bottom - 1 && q.bottom > b.top + 1; }); }).map(t => t.textContent) }; });
+    check(!lg.rOn.length, `${at}: no radius note lies on a part of the drawing on a phone`, lg.rOn.join());
     check(lg.w < 500 ? lg.hidden && !lg.letters && lg.cons > 0 : !lg.hidden && lg.letters.length >= 5 && lg.letters === lg.legend && lg.cons > 0, `${at}: the lettered parts and the legend agree, with the construction drawn (a narrow figure: the construction, no letters)`, JSON.stringify(lg));
   }
   /* the drawings: Field's sun, Signal's figure and Tape's reels follow the song; Field and Signal grow from the key */

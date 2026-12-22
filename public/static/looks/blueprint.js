@@ -11,11 +11,11 @@
    The drawing is an instrument maker's sheet: line weights used strictly, outline (o), detail (d), fine (f), and the
    construction left standing as a dashed hairline (x) with centre lines (c); hatching for cut surfaces in Section. Its small
    parts are drawn, not suggested: slotted screws, rivet rows, ball bearings at the hubs, gear teeth on the sequencer, coil
-   springs, flanged pipe joints, pressure gauges with a real scale whose needle follows the song. Compass points with their
+   springs, flanged pipe joints, pressure gauges with a real scale whose needle shows how loud the song is (base.js's level; the projector's charge gauge shows how far it has come). Compass points with their
    arcs and radii, angles, the chain of the stations' lengths, the centre line's height over a hatched floor, the section's
    cut (A–A, in Plan), and lettered parts with a legend under the figure. A figure under 500 px (a phone) draws all of it with
    lighter strokes (blueprint.css scales the weights with the figure), its figures written twice as large; only what would not
-   read there is left out: the letters and their legend, the angles, the smaller radii and the gauges' figures (half the
+   read there is left out: the letters and their legend, the angles, the smaller radii and any that would lie on a part, and the gauges' figures (half the
    divisions stay). */
 (() => {
   const L = window.mycelLook, $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -70,7 +70,8 @@
     for (const [w, c] of layers) if (w > 0) S += `<path class="${c}" d="${d}" style="stroke-width:${r(w)}"/>`;
     if (!simple) S += `<path class="${v === 2 ? 'c' : 'f'}" d="${d}" opacity=".66"/>`;
   }
-  /* the projector's moving pieces: the charge dial and its travelling mark follow the position (tick) */
+  /* the moving pieces: the projector's charge dial and its travelling mark follow the position, the other gauges' needles and
+     the horn's bell how loud it is (tick) */
   const moving = name => { S += `<g class="bp-mv" data-mv="${name}">`; };
 
   /* ------------------------------------------------------------ the instrument maker's hand: small parts, and the construction
@@ -78,7 +79,7 @@
      a dashed hairline (x), dimensions and leaders fine (f); none of it is drawn on a narrow figure, where it would merge */
   const deg = Math.PI / 180, pol = (x, y, R, a) => [x + R * Math.cos(a * deg), y + R * Math.sin(a * deg)];
   const hair = d => { if (!simple) S += `<path class="x" d="${d}"/>`; };
-  const note = (x, y, t, z = 12, a = 'middle', rot = 0) => { if (narrow) z *= 2.1; S += `<text class="bp-q" x="${r(x)}" y="${r(y)}" text-anchor="${a}"${rot ? ` transform="rotate(${rot} ${r(x)} ${r(y)})"` : ''} style="font-size:${r(z)}px">${t}</text>`; };
+  const note = (x, y, t, z = 12, a = 'middle', rot = 0, cls = '') => { if (narrow) z *= 2.1; S += `<text class="bp-q${cls ? ' ' + cls : ''}" x="${r(x)}" y="${r(y)}" text-anchor="${a}"${rot ? ` transform="rotate(${rot} ${r(x)} ${r(y)})"` : ''} style="font-size:${r(z)}px">${t}</text>`; };
   const arrow = (x, y, a) => { if (simple) return; const [b, c] = pol(x, y, 7, a + 166), [d, e] = pol(x, y, 7, a + 194); S += `<path class="f k" d="M${r(x)} ${r(y)}L${r(b)} ${r(c)}L${r(d)} ${r(e)}Z"/>`; };
   /* where the compass stood and what it swung: the centre cross past the rim, a stretch of the arc, the radius written */
   function compass(x, y, R, a = -50, label = true) {
@@ -86,7 +87,7 @@
     const o = Math.max(9, R * .16), R2 = R + o * .65, [x1, y1] = pol(x, y, R2, a - 26), [x2, y2] = pol(x, y, R2, a + 26);
     S += `<path class="c" d="M${r(x - R - o)} ${r(y)}H${r(x + R + o)}M${r(x)} ${r(y - R - o)}V${r(y + R + o)}"/><circle class="f" cx="${r(x)}" cy="${r(y)}" r="1.6"/>`;
     hair(`M${r(x1)} ${r(y1)}A${r(R2)} ${r(R2)} 0 0 1 ${r(x2)} ${r(y2)}`);
-    if (label && (!narrow || R >= 90)) { const [ex, ey] = pol(x, y, R, a), [tx, ty] = pol(x, y, R + o + (narrow ? 26 : 14), a); S += `<path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/>`; arrow(ex, ey, a); note(tx, ty + 4, 'R' + Math.round(R)); }
+    if (label && (!narrow || R >= 90)) { const [ex, ey] = pol(x, y, R, a), [tx, ty] = pol(x, y, R + o + (narrow ? 26 : 14), a); S += `<path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/>`; arrow(ex, ey, a); note(tx, ty + 4, 'R' + Math.round(R), 12, 'middle', 0, 'bp-r'); }
   }
   /* an angle: its two legs and the arc between, written in degrees (a and b in degrees, clockwise from the right) */
   function angle(x, y, R, a, b, t) {
@@ -129,8 +130,8 @@
   }
   const rivets = (x1, x2, y, step = 9) => { if (!simple) for (let x = x1; x <= x2 + .1; x += step) circle(x, y, 1.6, I, .8); };
   /* a pressure gauge with a real scale: a bezel, forty divisions over 240°, figures 0 to 10, a hatched band at the top of the range,
-     the needle (it follows the song, like the projector's charge), its stem and nut */
-  function gauge(x, y, R, stem, name, unit = '') {
+     the needle (how loud it is; the projector's charge: how far the song has come), its stem and nut */
+  function gauge(x, y, R, stem, name, unit = '', reads = 'level') {
     if (stem > 0) { rect(x - 4, y + R, 8, stem, P, I, 1.6); rect(x - 8, y + R + stem * .35, 16, 8, P, I, 1.3); if (!simple) for (const d of [-3, 3]) line(x + d, y + R + stem * .35, x + d, y + R + stem * .35 + 8, I, .7); }
     circle(x, y, R + 3, I, 2, P); circle(x, y, R, I, 1);
     group(x, y);
@@ -142,7 +143,7 @@
       if (big && !simple && !narrow && R >= 30) S += `<text class="bp-gn" x="${r(Math.sin(a * deg) * (rr - 13))}" y="${r(-Math.cos(a * deg) * (rr - 13) + 3)}" text-anchor="middle">${Math.round(i / n * 10)}</text>`;
     });
     if (unit && R >= 30 && !narrow) note(0, R * .62, unit, 7);
-    moving('charge'); path(`M-2 ${r(R * .22)}L0 ${r(-rr + 5)}L2 ${r(R * .22)}Z`, I, 1, 1, I); end();
+    moving(reads); path(`M-2 ${r(R * .22)}L0 ${r(-rr + 5)}L2 ${r(R * .22)}Z`, I, 1, 1, I); end();
     circle(0, 0, 3.5, I, 1.3, P);
     end();
     part(x + R * .7, y - R * .7, name, 16, -20);
@@ -237,7 +238,8 @@
       washer(571, 10, 48); washer(582, 21, 30);
       for (const y of [-49, -27, 27, 49]) screw(532, y);
     } else {
-      /* the exponential bell and its ribs */
+      /* the exponential bell and its ribs; they widen a little with the sound (tick, data-mv="horn") */
+      moving('horn');
       const a1 = [681, 622, 771][k] + K % 11 - 5, a2 = [793, 684, 841][k], ribs = simple ? 3 : 9;
       for (let j = -ribs; j <= ribs; j++) { const p = Math.sin(j / ribs * Math.PI / 2); path(`M603 ${r(27 * p)}C${a1} ${r(27 * p)} ${a2} ${r((bell * .47) * p)} 860 ${r(bell * p)}`, I, Math.abs(j) === ribs ? 2.4 : 1); }
       for (const t of simple ? [.37, .74] : [[.18, .24, .25, .49, .52, .76, .77, .94], [.1, .2, .3, .4, .5, .6, .7, .8, .9], [.16, .17, .19, .57, .58, .61, .92]][k % 3]) {
@@ -245,6 +247,7 @@
         line(x, -h, x, h, I, .9);
       }
       washer(859, 6, bell + 2); washer(866, 10, bell + 7); washer(877, 4, bell + 5);
+      end();
     }
   }
   function pedestal() {
@@ -540,7 +543,7 @@
       end(); return;
     }
     rect(-8, 34, 16, 46, P, I, 2); rect(-14, 47, 28, 9, P, I, 2);
-    gauge(0, 0, 37, 0, 'Charge gauge', 'CHG'); end();
+    gauge(0, 0, 37, 0, 'Charge gauge', 'CHG', 'charge'); end();
   }
   function drum(v) {
     group(339, v === 1 ? 0 : -35);
@@ -811,6 +814,12 @@
       for (const j of [0, 1, 2, 3, 4]) D.els[j].cr.setAttribute('x', r(ext[j][0]));
       D.fcr.setAttribute('x', r(D.fext[0]));
     }
+    if (simpler) {
+      const solid = $$('.bp-gh :is(path, rect, circle, ellipse):not(.x):not(.c)', g).map(e => e.getBoundingClientRect()).filter(b => b.width || b.height);
+      const on = t => { const b = t.getBoundingClientRect(); return solid.some(q => q.left < b.right - 1 && q.right > b.left + 1 && q.top < b.bottom - 1 && q.bottom > b.top + 1); };
+      const hit = new Set($$('.bp-gh text.bp-r', g).filter(on).map(t => t.getAttribute('x') + ',' + t.getAttribute('y')));
+      for (const t of $$('text.bp-r', g)) if (hit.has(t.getAttribute('x') + ',' + t.getAttribute('y'))) t.setAttribute('display', 'none');
+    }
     D.count = count; D.onI = onI; D.onSt = onI < 0 ? -1 : one ? 0 : count >= 5 ? stationOf(onI, count) : stationOf(onI, count);
     $('.bp-over', fig).innerHTML = balloons(D) + `<g class="bp-dim"><path class="l" d=""/><text text-anchor="middle"></text></g><g class="bp-pen"><path class="c" d=""/><path class="bp-tip" d=""/></g>`;
     D.leaders = $$('.bp-bal', fig).map(b => ({ path: $('path', b), dot: $('circle', b), bx: +b.dataset.bx }));
@@ -837,6 +846,12 @@
   let shown = '';
   function tick(now) {
     if (!D || !D.fig.isConnected) return;
+    /* how loud it is (base.js: level, level_slow; 0 when paused or without a waveform): the gauges' needles and the horn's
+       bell. Only transforms, and only when the value moved a step; still with calm motion */
+    const lv = L.reduced.matches || !now.playing ? 0 : Math.min(1, .6 * (now.level || 0) + .4 * (now.level_slow || 0)), ls = String(r(lv));
+    if (ls !== D.lv) { D.lv = ls;
+      for (const mv of $$('.bp-mv[data-mv="level"]', D.fig)) mv.setAttribute('transform', `rotate(${r(-120 + 240 * lv)})`);
+      for (const mv of $$('.bp-mv[data-mv="horn"]', D.fig)) mv.setAttribute('transform', `scale(1 ${(1 + .06 * lv).toFixed(3)})`); }
     const still = L.reduced.matches, started = !!now.title && now.dur > 0 && D.onI >= 0, p = Math.min(1, Math.max(0, now.p || 0));
     const h = heardOf(now.release ?? 'x');
     if (started) h[D.onI] = Math.max(h[D.onI] || 0, p);
@@ -882,7 +897,7 @@
     const pen = $('.bp-pen', fig), going = started && !still && !D.one;
     pen.style.display = going ? '' : 'none';
     if (going) { const px = D.els[D.onSt].edge; $('.c', pen).setAttribute('d', `M${r(px)} 74V${H - 50}`); $('.bp-tip', pen).setAttribute('d', `M${r(px - 7)} 66h14l-7 10z`); }
-    for (const mv of $$('.bp-mv', fig)) mv.setAttribute('transform', mv.dataset.mv === 'charge' ? `rotate(${r(-120 + 240 * (started ? p : 0))})` : `translate(${r(68 * (started ? p : 0) - 34)} 0)`);
+    for (const mv of $$('.bp-mv:is([data-mv="charge"], [data-mv="travel"])', fig)) mv.setAttribute('transform', mv.dataset.mv === 'charge' ? `rotate(${r(-120 + 240 * (started ? p : 0))})` : `translate(${r(68 * (started ? p : 0) - 34)} 0)`);
   }
 
   /* ------------------------------------------------------------ the sheet: border, grid references, registration marks */
