@@ -407,6 +407,11 @@ const MIGRATIONS = [
     const have = (await env.DB.prepare('PRAGMA table_info(users)').all()).results.map(r => r.name);
     if (!have.includes('email_ok')) await env.DB.batch([env.DB.prepare('ALTER TABLE users ADD COLUMN email_ok REAL'), env.DB.prepare('UPDATE users SET email_ok=last WHERE last IS NOT NULL')]);
   },
+  /* 21: a link opens the stems only by its own switch, which only the artist sets. Before, every link with the role
+     "mastering" opened them, a team member's too. The artist's mastering links from before the switch get it on. */
+  async env => {
+    await env.DB.prepare("UPDATE shares SET stems=1 WHERE role='mastering' AND created_by IS NULL AND stems IS NULL").run();
+  },
 ];
 
 /* ---------------------------------------------------------------- rows read and written
@@ -678,6 +683,14 @@ async function visible(c, slug, teaser = false) {
   p._share = k ? await c.first('SELECT * FROM shares WHERE token=? AND playlist_id=?', k, p.id) : null;
   const expired = p._share && p._share.expires && p._share.expires < now();   // an expired link counts as no link
   if (expired) p._share = null;
+  /* a team member's link opens only what its maker may still give: it ends with their access to the release (taken
+     away, their role changed, they left the team) and comes back with it, and downloads only while their role has them */
+  if (p._share && p._share.created_by) {
+    const by = await c.first('SELECT u.role FROM users u JOIN team_access a ON a.user_id = u.id WHERE u.id=? AND a.playlist_id=?', p._share.created_by, p.id);
+    const may = by && await rightsOf(c, by.role);
+    if (!may || !may.share) p._share = null;
+    else if (!may.download) p._share.download = 0;
+  }
   /* a browser keeps every private link it opened; a team member's link left there must not make the next person who
      signs in on it speak as that member */
   const signed = p._share && !await c.admin() ? await c.member() : null;
@@ -827,7 +840,7 @@ async function apiPlaylist(c, slug) {
   if ((p.visibility === 'public' || admin || p._fan) && await shopReady(c)) d.shop = offerOf(p, tracks, await c.settings(), await lowOk(c));
   const s = await c.settings();
   d.donation = s.donation_url ? { url: s.donation_url, note: s.donation_note } : null;
-  if (admin || (p._share && (p._share.stems || p._share.role === 'mastering')) || (p._member && p._member.rights.stems)) d.stems = p.stems || '';
+  if (admin || (p._share && p._share.stems) || (p._member && p._member.rights.stems)) d.stems = p.stems || '';   // only the artist hands out stems
   {   // what the artist sent this team member here (also when they came through a track link)
     const mb = p._member || (p._share && await c.member());
     if (mb && mb.role !== FAN_ROLE) {
@@ -3078,9 +3091,10 @@ async function admShareEdit(c, tok) {
   const who = await canEditShare(c, tok);
   const b = await c.body(), upd = {};
   if ('label' in b) { upd.label = String(b.label || '').slice(0, 200); upd.user_id = await personOf(c, upd.label); }
-  if ('download' in b) upd.download = b.download ? 1 : 0;
+  if ('download' in b) upd.download = b.download && (who.owner || who.rights.download) ? 1 : 0;   // the same rights as when it was made
   if ('stems' in b && who.owner) upd.stems = b.stems ? 1 : 0;   // only you hand out the stems
   if ('role' in b && ROLES.includes(b.role)) upd.role = b.role;
+  if (upd.role === 'mastering' && who.owner && !('stems' in b)) upd.stems = 1;   // as when you make a mastering link
   if ('color' in b && /^#[0-9a-f]{6}$/i.test(b.color)) upd.color = b.color;
   if ('expires' in b) upd.expires = expiry(b.expires);
   if ('avatar' in b) upd.avatar = [...String(b.avatar || '').trim()].slice(0, 2).join('');

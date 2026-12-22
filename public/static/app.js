@@ -1965,7 +1965,7 @@ function sharePanel(p) {
     shareList.replaceChildren(...sh.map((s, i) => { const url = `${location.origin}/p/${p.slug}?k=${s.token}`, sm = listenSummary((fp.listens || []).filter(r => r.share === s.token));
       const set = async patch => { await api('team/share/' + s.token, patch); drawShares(); };
       const col = s.person_color || s.color || PALETTE[i % PALETTE.length], gone = s.expires && s.expires < Date.now() / 1000, name = s.person || s.label;
-      const soon = s.expires && !gone && s.expires < Date.now() / 1000 + 14 * 86400, stems = owner && (s.stems || s.role === 'mastering'), id = 'lk-' + s.token;
+      const soon = s.expires && !gone && s.expires < Date.now() / 1000 + 14 * 86400, stems = owner && !!s.stems, id = 'lk-' + s.token;
       const toggle = e => {   // closing the one above must not move the row under your finger
         const b = e.currentTarget, y = b.getBoundingClientRect().top;
         open = open === s.token ? null : s.token;

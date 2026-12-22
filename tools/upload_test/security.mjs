@@ -88,6 +88,46 @@ try {
     const theirs = cookie && sql(`SELECT user_id FROM sessions WHERE token='${cookie.split(';')[0].split('=')[1]}'`)[0]?.user_id;
     check(r.status === 200 && back.status === 302 && theirs !== bf.id, 'a pass bought with an existing superfan’s address does not sign its buyer in as them', `${r.status} ${back.status} ${cookie.slice(0, 40)}`);
   }
+
+  if (part('links')) {
+    console.log('\n2. A team member’s links open no more than the member may give');
+    sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,stems,date,created,updated) VALUES ('pv','pv','Unreleased','release','private','off','[]','stems-folder','2026-06',1,1);
+      INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('pv','s1',1)`);
+    await site.api('POST', '/api/admin/role', { name: 'helper', rights: { listen: 1, share: 1 } });   // may listen and make links: no downloads, no stems
+    const add = await call('POST', '/api/admin/team', { email: 'helper@example.com', name: 'Hel', role: 'helper' }, OWNER);
+    const hid = add.json.id, member = await signIn(add.json.link);
+    await call('POST', '/api/admin/team/' + hid, { access: ['pv'] }, OWNER);
+    const row = t => sql(`SELECT download, stems, role FROM shares WHERE token='${t}'`)[0] || {};
+    const asLink = t => call('GET', '/api/p/pv?k=' + t);
+    let r = await call('POST', '/api/team/share', { playlist: 'pv', label: 'Someone', download: true, role: 'mastering' }, member);
+    const t1 = r.json?.token;
+    check(!!t1 && row(t1).download === 0, 'a member without downloads makes a link without downloads', JSON.stringify(row(t1)));
+    r = await asLink(t1);
+    check(r.status === 200 && !('stems' in (r.json || {})), 'a “mastering” link made by a member does not open the stems', r.text.slice(0, 160));
+    r = await call('POST', '/api/team/share/' + t1, { download: true, role: 'mastering' }, member);
+    check(r.status === 200 && row(t1).download === 0, 'nor can the member switch downloads on afterwards', `${r.status} ${JSON.stringify(row(t1))}`);
+    r = await asLink(t1);
+    check(!('stems' in (r.json || {})), 'and switching it to “mastering” afterwards opens no stems either');
+    /* the owner's own mastering link still opens them, an old one made before stems were a switch too */
+    r = await call('POST', '/api/team/share', { playlist: 'pv', label: 'Studio', role: 'mastering' }, OWNER);
+    const t2 = r.json.token;
+    check('stems' in ((await asLink(t2)).json || {}), 'the artist’s own mastering link still opens the stems');
+    /* the release is taken away from the member: their link stops with it, the artist's stays */
+    await call('POST', '/api/admin/team/' + hid, { access: [] }, OWNER);
+    r = await asLink(t1);
+    check(r.status === 404 || r.status === 410, 'once the release is taken from the member, the link they made for it opens nothing', `${r.status} ${r.text.slice(0, 120)}`);
+    check((await asLink(t2)).status === 200, 'while the artist’s own link keeps working');
+    await call('POST', '/api/admin/team/' + hid, { access: ['pv'] }, OWNER);
+    check((await asLink(t1)).status === 200, 'given back, the member’s link works again');
+    /* their role loses downloads after a link with downloads was made: the link loses them too */
+    await site.api('POST', '/api/admin/role', { name: 'helper', rights: { listen: 1, share: 1, download: 1 } });
+    r = await call('POST', '/api/team/share', { playlist: 'pv', label: 'Other', download: true }, member);
+    const t3 = r.json.token;
+    check(row(t3).download === 1 && (await call('GET', `/dl/s1?p=pv&k=${t3}`)).status !== 403, 'a member whose role has downloads makes a link with them');
+    await site.api('POST', '/api/admin/role', { name: 'helper', rights: { listen: 1, share: 1 } });
+    r = await call('GET', `/dl/s1?p=pv&k=${t3}`);
+    check(r.status === 403, 'once their role loses downloads, their link downloads nothing', `${r.status}`);
+  }
 } finally {
   await site.stop?.(); pp.stop?.(); su.stop?.(); mailer.close();
   rmSync(dir, { recursive: true, force: true });
