@@ -48,7 +48,7 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', shop_cart: 'on', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '',   // the tip card's own words and amounts (in cents, '300,500,1000'); empty: the standard ones (TIP in app.js)
   fan_price: '', fan_text: '',
-  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_custom: '', look_themes: '', look_design: '', look_key: '', look_design_was: '', look_machine: '', look_paper: '', look_flyer_note: '',   // Admin → Your page → Look (static/look.js)
+  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_tex: '', look_tex_a: '35', look_tex_s: '3', look_grid_w: '1', look_grid_s: '32', look_blur: '0', look_fade: '100', look_custom: '', look_themes: '', look_design: '', look_key: '', look_design_was: '', look_machine: '', look_paper: '', look_flyer_note: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
   site_url: '',   // the main address (Admin → Set-up → Domain); fills itself, see ownAddress()

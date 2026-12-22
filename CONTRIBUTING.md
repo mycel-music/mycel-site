@@ -143,7 +143,11 @@ in every change.
   worker writes into the page's `<head>`. Everything in the editor is a draft in its one preview (the home page in a frame, which asks as a
   visitor: `PREVIEW` in `app.js` sends `X-Preview: 1`, and the worker answers it without the session):
   nothing a visitor sees changes until Make it live, which sends every changed setting in one request, and a picture upload
-  changes no setting (`brand/back-<v>.jpg`, served as `/back.jpg?v=<v>`). Leaving with changes asks once (`S.hold`). The first preset, Original, with nothing changed writes nothing: the page is
+  changes no setting (`brand/back-<v>.jpg`, served as `/back.jpg?v=<v>`). The background is a base (the colour or a picture, with
+  its strength, blur and reach) and a texture over it (`look_tex`: Grain, Grid or Noise, with their sliders, each a setting of its
+  own with its range in `TEX`). A site from before textures has `look_back` set to `grain`: that reads as the texture Grain and
+  writes the very CSS it always did. Noise is one tile of whole pixels with the noise stitched to it, drawn at its own size,
+  so it wraps without a seam; look.mjs measures that across the tile's edge. Leaving with changes asks once (`S.hold`). The first preset, Original, with nothing changed writes nothing: the page is
   then exactly `style.css`. Colours that people choose never reach the page unchecked: text needs 4.5 : 1 and the accent
   3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookPage()`), the `.le-` styles
   or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist

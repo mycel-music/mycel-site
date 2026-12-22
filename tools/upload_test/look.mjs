@@ -55,6 +55,24 @@ console.log('the rules (static/look.js)');
       return L.contrast(c.fg, L.mix(c.bg, '#000000', d / 100)) >= 4.5 || L.contrast(c.fg, L.mix(c.bg, '#ffffff', d / 100)) >= 4.5; }));
     check(/var\(--bg\) 86%/.test(pic({})) && /var\(--bg\) 96%/.test(pic({ look_dim: '4' })) && /86%/.test(pic({ look_dim: 'lots' })) && lim < 40 && new RegExp(`var\\(--bg\\) ${100 - lim}%`).test(pic(strong)) && okAll,
       'a picture shows at 14 % unless set otherwise, and never more than keeps the text at 4.5 : 1 over its worst part', `limit for grey with black text: ${lim}`); }
+  { /* textures: Grain from before is the texture Grain, to the character; Noise wraps without a seam; Grid; a picture blurred and fading */
+    const css = st => L.lookCss(L.lookOf(st)), old = css({ look_back: 'grain', look_preset: 'moss' });
+    check(old === css({ look_tex: 'grain', look_preset: 'moss' }) && old === css({ look_back: 'grain', look_preset: 'moss', look_tex_a: '35', look_tex_s: '3' }) && old.includes("baseFrequency='.85'") && old.includes("0 0 0 .55 -.16'")
+      && css({ look_back: 'grain', look_tex: 'none' }) === '' && css({ look_tex_a: '60', look_grid_s: '50', look_blur: '9', look_fade: '40' }) === '',
+      'Grain from before textures and the texture Grain at its standard values write the very same CSS; sliders alone write nothing', old.slice(0, 80));
+    const nz = css({ look_tex: 'noise' }), t = L.NOISE_TILE;
+    check(Number.isInteger(t) && nz.includes(`width='${t}' height='${t}'`) && nz.includes("stitchTiles='stitch'") && nz.includes("x='0' y='0' width='1' height='1'") && !/background-size/.test(nz),
+      'Noise: one tile of whole pixels, the noise stitched to it, the filter exactly on the tile, never scaled: it wraps without a seam');
+    const gr = css({ look_tex: 'grid', look_grid_s: '48', look_grid_w: '2' });
+    check(/background-size:48px 48px/.test(gr) && / 0 2px,transparent 0/.test(gr), 'Grid: its lines and its spacing', gr.slice(-160));
+    const pb = css({ look_back: 'picture', look_back_v: '7', look_blur: '8', look_fade: '60', look_tex: 'grain' });
+    check(/inset:-16px/.test(pb) && /filter:blur\(8px\)/.test(pb) && /mask-image:linear-gradient\(#000 36%,transparent 60%\)/.test(pb) && /body::after\{[^}]*var\(--grain\)/.test(pb) && !/body\{background-image/.test(pb),
+      'a picture: blurred past the screen’s edges, fading out part of the way down, the texture over it', pb.slice(-260));
+    const take = [['look_tex', 'plaid'], ['look_tex_a', '4'], ['look_tex_a', '81'], ['look_tex_s', '0'], ['look_tex_s', '6'], ['look_grid_w', '4'], ['look_grid_s', '11'], ['look_grid_s', '97'], ['look_blur', '25'], ['look_blur', '-1'], ['look_fade', '19'], ['look_fade', '1e2'], ['look_fade', '50.5']]
+      .filter(([k, v]) => { try { L.checkSetting(k, v); return true; } catch { return false; } });
+    const fine = [['look_tex', ''], ['look_tex', 'noise'], ['look_tex', 'grid'], ['look_tex_a', '5'], ['look_tex_a', '80'], ['look_tex_s', '1'], ['look_grid_s', '96'], ['look_blur', '0'], ['look_blur', '24'], ['look_fade', '100']]
+      .every(([k, v]) => { try { return L.checkSetting(k, v) === v; } catch { return false; } });
+    check(!take.length && fine, 'the texture and picture settings take only whole numbers in their own ranges', JSON.stringify(take)); }
   { /* every look setting a site has (DEFAULTS in the worker) has its own rule, and one without a rule is refused */
     const defs = [...readFileSync(new URL('../../worker/index.js', import.meta.url), 'utf8').matchAll(/\b(look_\w+): '([^']*)'/g)].map(m => [m[1], m[2]]);
     const fail = defs.filter(([k, v]) => { try { L.checkSetting(k, v); return false; } catch { return true; } }).map(([k]) => k);
@@ -98,7 +116,7 @@ try {
     const badt = [(await post(me, { look_themes: many })).status, (await post(me, { look_themes: '[{"preset":"moss"}]' })).status, (await post(me, { look_themes: '[{"name":"a"},{"name":"A"}]' })).status, (await post(me, { look_custom: '[1]' })).status, (await post({ 'X-Site': '1' }, { look_themes: '[{"name":"x"}]' })).status];
     check(badt.join() === '400,400,400,400,401', 'saved themes: more than twelve, one without a name, two with one name are refused; a visitor cannot save any', badt.join());
     const pub = Object.keys(s1).filter(k => k.startsWith('look_')).sort().join();
-    check(pub === 'look_accent,look_back,look_back_v,look_design,look_dim,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
+    check(pub === 'look_accent,look_back,look_back_v,look_blur,look_design,look_dim,look_fade,look_grid_s,look_grid_w,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_tex,look_tex_a,look_tex_s,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
     { /* the answered Flyer note is the owner's: saved for them, sent to their browser only, never to a visitor or into the page */
       const sv = (await post(me, { look_flyer_note: 'flyer' })).status, bad = (await post(me, { look_flyer_note: 'seen' })).status;
       const vis = (await (await raw('/api/site')).json()).settings, own = (await (await raw('/api/site', { headers: me })).json()).settings;
@@ -144,6 +162,19 @@ try {
 
   for (const engine of engines) {
     const browser = await pw[engine].launch(engine === 'chromium' ? { channel: 'chromium' } : {});
+    { /* Noise wraps without a seam: across the tile's edge, neighbouring pixels differ no more than between any two other columns */
+      const p = await browser.newPage({ viewport: { width: 700, height: 700 }, deviceScaleFactor: 1 }), seams = [];
+      for (const sz of ['1', '3', '5']) {
+        await p.setContent(`<html><head><style>:root{--bg:#fff;--fg:#000}html,body{margin:0;height:100%;background-color:#fff}${L.lookCss(L.lookOf({ look_tex: 'noise', look_tex_s: sz, look_tex_a: '80', look_preset: 'mono' }))}</style></head><body></body></html>`);
+        await p.waitForTimeout(300);
+        seams.push(await p.evaluate(async ([src, T]) => { const im = new Image(); im.src = 'data:image/png;base64,' + src; await im.decode();
+          const c = new OffscreenCanvas(im.width, im.height), x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, im.width, im.height).data, at = (a, y) => d[(y * im.width + a) * 4];
+          const col = a => { let s = 0; for (let y = 0; y < 600; y++) s += Math.abs(at(a, y) - at(a - 1, y)); return s / 600; }, row = y => { let s = 0; for (let a = 0; a < 600; a++) s += Math.abs(at(a, y) - at(a, y - 1)); return s / 600; };
+          const others = [...Array(640)].map((_, i) => i + 1).filter(a => Math.abs(a - T) > 2).map(col), max = Math.max(...others);   // every other column
+          return { sz: im.width, edge: Math.max(col(T), row(T)), max, ok: col(T) <= max && row(T) <= max && others.some(v => v > 0.5) }; }, [(await p.screenshot()).toString('base64'), L.NOISE_TILE]));
+      }
+      check(seams.every(x => x.ok), `${engine}: Noise wraps without a seam at sizes 1, 3 and 5: across the tile's edge no more change than between neighbouring columns elsewhere`, seams.map(x => `${x.edge.toFixed(2)} ≤ ${x.max.toFixed(2)}`).join(', '));
+      await p.close(); }
     const open = async (sz, theme, path, o = {}) => {
       const ctx = await browser.newContext({ viewport: sizes[sz], deviceScaleFactor: 2, hasTouch: sz === 'phone', ...o });
       if (!o.out) await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
@@ -219,11 +250,11 @@ try {
         marks: [...document.querySelectorAll('.le-sec')].filter(s => s.querySelector('summary .le-mark')).map(s => s.dataset.sec).join(), now: document.querySelector('.le-state small')?.textContent }));
       await ready();
       const st0 = await page.evaluate(() => ({ h1: document.querySelector('.le-head h1')?.textContent, secs: [...document.querySelectorAll('.le-sec')].map(s => s.dataset.sec).join(), designs: [...document.querySelectorAll('[data-design]')].map(b => b.dataset.design).join(),
-        presets: [...document.querySelectorAll('[data-preset]')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(), dots: document.querySelectorAll('.le-dot').length, backs: [...document.querySelectorAll('[data-back]')].map(b => b.textContent).join(),
+        presets: [...document.querySelectorAll('[data-preset]')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(), dots: document.querySelectorAll('.le-dot').length, backs: [...document.querySelectorAll('[data-back]')].map(b => b.textContent).join(), texs: [...document.querySelectorAll('button[data-tex]')].map(b => b.textContent).join(),
         types: document.querySelectorAll('[data-type]').length, hello: document.querySelector('.le-hello')?.textContent || '', scale: document.querySelector('.le-scale')?.textContent, art: document.querySelectorAll('.le-art svg').length === document.querySelectorAll('.le-art').length,
         own: document.querySelectorAll('[data-own]').length, badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent, rail: document.querySelector('.adm')?.classList.contains('adm-rail'), up: getComputedStyle(document.querySelector('.le-up')).display !== 'none' }));
       const ph = sz === 'phone';
-      check(st0.h1 === 'Look' && st0.designs === 'today,field,signal,tape,blueprint' && st0.presets.startsWith('Original*,Moss,Clay,Slate,Mono') && st0.dots === 6 && st0.backs === 'Plain colour,Grain,Picture' && st0.art
+      check(st0.h1 === 'Look' && st0.designs === 'today,field,signal,tape,blueprint' && st0.presets.startsWith('Original*,Moss,Clay,Slate,Mono') && st0.dots === 6 && st0.backs === 'Plain colour,Picture' && st0.texs === 'None,Grain,Grid,Noise' && st0.art
         && st0.secs === (ph ? 'design,palette,accent,back' : 'design,palette,accent,back,type') && st0.types === (ph ? 0 : 3) && st0.own === (ph ? 0 : 3) && /visitors see nothing of it until you press Make it live/.test(st0.hello),
         `${sz}: one panel: Design (five designs, Flyer not offered), Palette (Original first and chosen), six accents, Background${ph ? '; the phone leaves out own colours and type and says where they are' : ', Type and own colours'}; the first-run line`, JSON.stringify(st0));
       check(ph ? /^Phone, 390 px wide, shown at \d+ %$/.test(st0.scale) && st0.up : /^Laptop, 1,280 px wide, shown at \d+ %$/.test(st0.scale) && st0.rail && !st0.up, `${sz}: the preview says what it shows (${st0.scale})${ph ? ', and a way back to all pages' : '; at 1,280 px the menu starts as a rail'}`);
@@ -313,6 +344,14 @@ try {
       const a = await putPic(); await new Promise(r => setTimeout(r, 5)); const b2 = await putPic();
       const st3 = [(await raw('/back.jpg?v=' + v)).status, (await raw('/back.jpg?v=' + a)).status, (await raw('/back.jpg?v=' + b2)).status];
       check(st3.join() === '200,404,200' && (await saved()).look_back_v === v, `${sz}: an upload keeps the live picture and the newest; one that never went live goes`, st3.join());
+      // a texture over the picture: in the preview only, with its own sliders; the laptop also has blur and reach
+      await tap('button[data-tex=noise]'); await ready(); s0 = await state(); if (!s0.list.length) { await tap('.le-n'); s0 = await state(); }
+      const tx = await page.evaluate(() => { const d = document.querySelector('.le-frame').contentDocument, a = getComputedStyle(d.body, '::after');
+        return { img: a.backgroundImage, size: a.backgroundSize, sl: [...document.querySelectorAll('.le-slider input[data-tex]')].map(i => i.dataset.tex).join() }; });
+      check(/feTurbulence/.test(tx.img) && tx.size === 'auto' && s0.list.includes('Texture: None → Noise') && (await saved()).look_tex === ''
+        && tx.sl === (ph ? 'look_tex_a,look_tex_s' : 'look_blur,look_fade,look_tex_a,look_tex_s'), `${sz}: Noise over the picture shows in the preview at its own size; nothing is saved; ${ph ? 'the phone leaves blur and reach out' : 'blur and reach are there'}`, JSON.stringify({ ...tx, img: tx.img.slice(0, 40) }));
+      if (shots) await shot(page, `editor-${sz}-noise`, false);
+      await tap('.le-undo'); await ready();
       if (!ph) { // presets: saved at once, never live
         const savePre = async (name, whole) => { await page.evaluate(() => [...document.querySelectorAll('.le-acts .btn')].find(b => b.textContent === 'Save as preset').click()); await page.waitForSelector('.dlg input[type=text]');
           await page.evaluate(([n, whole]) => { document.querySelector('.dlg input[type=text]').value = n; if (whole) document.querySelector('.dlg input[value=look]').click(); document.querySelector('.dlg-btns .btn.solid').click(); }, [name, whole]); return saved(); };

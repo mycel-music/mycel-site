@@ -682,7 +682,8 @@ body:has(.adm-lk) { --max: 1760px; }
 .btn.le-quiet:disabled { opacity: .4; }
 /* rows of small cards, all of them at once; the chosen one is ringed outside its card */
 .le-picks { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 6px; }
-.le-n3 { --n: 3; } .le-n4 { --n: 4; } .le-n5 { --n: 5; } .le-n6 { --n: 3; }
+/* two cards (the background's base) take the columns of the four textures under them, so they line up */
+.le-n2 { --n: 4; } .le-n3 { --n: 3; } .le-n4 { --n: 4; } .le-n5 { --n: 5; } .le-n6 { --n: 3; }
 .le-pick { display: grid; gap: var(--sp-1); min-width: 0; padding: 0; text-align: center; color: var(--body); font-size: var(--fs-meta); }
 .le-art { display: block; aspect-ratio: 7 / 5; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--sunk); color: var(--fg); }
 .le-art svg { display: block; width: 100%; height: 100%; }

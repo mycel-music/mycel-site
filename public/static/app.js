@@ -5084,7 +5084,7 @@ async function viewAdmin(tab, quiet) {
   syncRows();
 }
 
-const LOOK_KEYS = ['look_preset', 'look_accent', 'look_mine', 'look_back', 'look_type', 'look_order', 'look_hidden'];   // what is on the page (saved themes are not)
+const LOOK_KEYS = ['look_preset', 'look_accent', 'look_mine', 'look_back', 'look_tex', 'look_type', 'look_order', 'look_hidden'];   // what is on the page (saved themes are not)
 const lookTouched = st => LOOK_KEYS.some(k => st[k] && !['original', 'ember', 'none', 'swiss'].includes(st[k]));
 const lookName = st => st.look_mine ? 'your own' : ({ original: 'Original', moss: 'Moss', clay: 'Clay', slate: 'Slate', mono: 'Mono' }[st.look_preset] || 'Original');
 /* A slider in the site's own look (.range in style.css): a thin line, filled up to a round knob. o: min, max, step,
@@ -5145,7 +5145,7 @@ document.addEventListener('click', e => {
    tab (sessionStorage), so a reload keeps it; leaving with changes asks once (S.hold: go(), Back, beforeunload).
    The preview is the artist's own home page in one frame (/?look=…, which only previews), drawn at a real width and
    made small; the editor writes the draft's look into its <style id="look">. */
-const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_type'];
+const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_tex', 'look_tex_a', 'look_tex_s', 'look_grid_w', 'look_grid_s', 'look_blur', 'look_fade', 'look_type'];
 /* small pictures for the cards of the Design row, in the colours each design would have */
 function lookThumb(L, d, l, mode) {
   const p = L.palette({ ...l, design: d }, mode), fg = p.fg, ac = p.acc, ln = p.line, bg = p.bg;
@@ -5160,11 +5160,17 @@ function lookThumb(L, d, l, mode) {
   return `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${bg}"/>${art}</svg>`;
 }
 const lookSwatch = p => `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${p[0]}"/><rect y="34" width="70" height="16" fill="${p[1]}"/><rect x="8" y="10" width="30" height="5" rx="1" fill="${p[2]}"/><rect x="8" y="19" width="44" height="2.5" fill="${p[3]}"/><rect x="8" y="40" width="54" height="1.5" fill="${p[4]}"/></svg>`;
-/* the Background row's three cards */
+const TEXK = { look_tex_a: 'texA', look_tex_s: 'texS', look_grid_w: 'gridW', look_grid_s: 'gridS', look_blur: 'blur', look_fade: 'fade' };   // the setting and its name in lookOf
+/* the Background row's cards: the base (a colour or a picture), then the texture over it */
 const LOOK_BACK_ART = {
   none: '<rect x="8" y="8" width="54" height="34" rx="3" class="f"/><path d="M16 19h24M16 26h32M16 33h14"/>',
-  grain: '<defs><pattern id="lk-gr" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.5" r=".5" class="s" opacity=".45"/><circle cx="3.8" cy="3.6" r=".4" class="s" opacity=".3"/></pattern></defs><rect x="8" y="8" width="54" height="34" rx="3" fill="url(#lk-gr)"/><path d="M16 19h24M16 26h32M16 33h14"/>',
   picture: '<rect x="8" y="8" width="54" height="34" rx="3"/><circle cx="48" cy="18" r="5" class="f"/><path d="M8 38l15-13 10 8 8-6 21 13" class="f"/>',
+};
+const LOOK_TEX_ART = {
+  none: '<rect x="8" y="8" width="54" height="34" rx="3"/>',
+  grain: '<defs><pattern id="lk-gr" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.5" r=".5" class="s" opacity=".45"/><circle cx="3.8" cy="3.6" r=".4" class="s" opacity=".3"/></pattern></defs><rect x="8" y="8" width="54" height="34" rx="3" fill="url(#lk-gr)"/>',
+  grid: '<rect x="8" y="8" width="54" height="34" rx="3"/><path d="M20 8v34M32 8v34M44 8v34M56 8v34M8 19h54M8 30h54" opacity=".5"/>',
+  noise: '<rect x="8" y="8" width="54" height="34" rx="3"/><path d="M14 30c6-9 13-9 18-3s12 5 16-2 9-7 10-4M14 22c5-6 11-6 15-2" opacity=".55"/><circle cx="22" cy="34" r="3" class="f" opacity=".4"/><circle cx="46" cy="17" r="4" class="f" opacity=".3"/>',
 };
 async function lookPage(st) {
   const L = S.lookLib ||= await import('/static/look.js');
@@ -5181,16 +5187,20 @@ async function lookPage(st) {
 
   /* what changed, in words: "Palette: Original → Clay" */
   const dzName = v => (L.DESIGNS[v || 'today'] || L.DESIGNS.today).name;
-  const backName = v => ({ none: 'Plain colour', grain: 'Grain', picture: 'Picture' })[v] || 'Plain colour';
+  const backName = v => v === 'picture' ? 'Picture' : 'Plain colour';   // 'grain' is from before textures: a plain colour with Grain over it
+  const texName = s => L.TEXTURES[L.lookOf(s).tex];
+  const texWord = k => [L.TEX[k][3], v => (v || L.TEX[k][2]) + (k === 'look_tex_a' || k === 'look_fade' ? ' %' : k === 'look_tex_s' ? '' : ' px')];
   const WORDS = { look_design: ['Design', dzName], look_key: ['Picture of the design', (v, s) => 'No. ' + L.keyOf(s)],
     look_machine: ['Machine', v => v ? L.MACHINES[v] : 'from your key'], look_paper: ['Paper', v => (L.DESIGNS.blueprint.paper[v] || L.DESIGNS.blueprint.paper.cyanotype)[0]],
     look_preset: ['Palette', v => L.PRESETS[v]?.name || 'Original'], look_accent: ['Accent', v => L.ACCENTS[v]?.[0] || 'Ember'],
-    look_back: ['Background', backName], look_dim: ['Picture strength', v => (v || L.DIM[2]) + ' %'], look_type: ['Type', v => L.TYPES[v]?.[0] || 'Swiss'] };
+    look_back: ['Background', backName], look_dim: ['Picture strength', v => (v || L.DIM[2]) + ' %'], look_type: ['Type', v => L.TYPES[v]?.[0] || 'Swiss'],
+    look_tex: ['Texture', (v, s) => texName(s)], ...Object.fromEntries(Object.keys(L.TEX).map(k => [k, texWord(k)])) };
   const words = () => { const a = st, b = all(), out = [];
     for (const k of changed()) {
       if (k === 'look_mine') { const ma = L.lookOf(a).mine, mb = L.lookOf(b).mine;
         for (const m of ['light', 'dark']) for (const [c, t] of [['bg', 'background'], ['fg', 'text'], ['acc', 'accent']]) { const x = ma[m]?.[c], y = mb[m]?.[c]; if (x !== y) out.push(`Own ${t}, ${m} version: ${x || 'none'} → ${y || 'none'}`); } }
       else if (k === 'look_back_v') out.push('Picture: a new one');
+      else if (k === 'look_back' && backName(a[k]) === backName(b[k])) continue;   // from before textures: Grain is the texture now
       else { const [t, f] = WORDS[k]; out.push(`${t}: ${f(a[k], a)} → ${f(b[k], b)}`); } }
     return out; };
   const palName = s => { const l = L.lookOf(s), D0 = L.DESIGNS[l.design]; return l.mine.light || l.mine.dark ? 'own colours' : l.preset === 'original' && D0.tones ? `${D0.name}’s own colours` : L.PRESETS[l.preset].name; };
@@ -5297,12 +5307,24 @@ async function lookPage(st) {
     const dimMax = Math.min(L.dimMax(l, 'light'), L.dimMax(l, 'dark')), dimOut = h('output', `${l.dim} %`), dimNote = note('');
     const sayDim = v => { dimOut.textContent = `${v} %`; dimNote.textContent = v > dimMax ? `Your page stops at ${dimMax} %: with more, text could get hard to read on parts of a picture.` : 'At most 40 %: above that, text over the brightest or darkest part of a picture could not be read.'; };
     sayDim(l.dim);
-    kids.push(sec('back', 'Background', backName(l.back), ch('look_back', 'look_back_v', 'look_dim'),
-      h('div.le-picks.le-n3', { role: 'group', 'aria-label': 'Background' }, ['none', 'grain', 'picture'].map(k => pick(l.back === k, `<svg viewBox="0 0 70 50" class="le-line" aria-hidden="true">${LOOK_BACK_ART[k]}</svg>`, backName(k),
-        { 'data-back': k, onclick: () => k === 'picture' && !l.backV ? upload() : set({ look_back: k }) }))),
-      l.back === 'picture' && [h('div.le-row', h('button.btn.sm', { type: 'button', onclick: upload }, 'Another picture'), h('span.le-note', 'JPEG, PNG or WebP. It is made smaller for the page.')),
+    /* a slider of a texture setting: the preview follows as it moves, the draft takes it when let go */
+    const slide = (k, cap, unit = '') => { const [lo, hi, , name] = L.TEX[k], out = h('output', `${l[TEXK[k]]}${unit}`);
+      const i = range({ min: lo, max: hi, value: l[TEXK[k]], label: name, oninput: v => { out.textContent = `${v}${unit}`; D[k] = String(v); dress(); }, onchange: v => set({ [k]: String(v) }) });
+      i.dataset.tex = k; return h('div.le-slider', h('span', cap), i, out); };
+    const pic = l.back === 'picture';
+    kids.push(sec('back', 'Background', [backName(l.back), l.tex !== 'none' && L.TEXTURES[l.tex]].filter(Boolean).join(' · '), ch('look_back', 'look_back_v', 'look_dim', 'look_tex', ...Object.keys(L.TEX)),
+      h('div.le-picks.le-n2', { role: 'group', 'aria-label': 'Background' }, ['none', 'picture'].map(k => pick((k === 'picture') === pic, `<svg viewBox="0 0 70 50" class="le-line" aria-hidden="true">${LOOK_BACK_ART[k]}</svg>`, backName(k),
+        { 'data-back': k, onclick: () => k === 'picture' ? (l.backV ? set({ look_back: 'picture' }) : upload()) : pic && set({ look_back: 'none' }) }))),
+      pic && [h('div.le-row', h('button.btn.sm', { type: 'button', onclick: upload }, 'Another picture'), h('span.le-note', 'JPEG, PNG or WebP. It is made smaller for the page.')),
         h('div.le-slider', h('span', 'Strength'), range({ min: L.DIM[0], max: L.DIM[1], value: l.dim, label: 'How much of the picture shows',
-          oninput: v => { sayDim(v); D.look_dim = String(v); dress(); }, onchange: v => set({ look_dim: String(v) }) }), dimOut), dimNote]));
+          oninput: v => { sayDim(v); D.look_dim = String(v); dress(); }, onchange: v => set({ look_dim: String(v) }) }), dimOut), dimNote,
+        /* the phone editor leaves blur and reach out: a small screen shows too little of the picture to judge them */
+        !ph && [slide('look_blur', 'Blur', ' px'), slide('look_fade', 'Reaches', ' %'), note('Reaches: how far down the page the picture goes before it fades into the colour.')]],
+      sub('Texture', h('div.le-picks.le-n4', { role: 'group', 'aria-label': 'Texture' }, Object.entries(L.TEXTURES).map(([k, t]) => pick(l.tex === k, `<svg viewBox="0 0 70 50" class="le-line" aria-hidden="true">${LOOK_TEX_ART[k]}</svg>`, t,
+          { 'data-tex': k, onclick: () => set({ look_tex: k }) }))),
+        l.tex !== 'none' && slide('look_tex_a', 'Amount', ' %'),
+        (l.tex === 'grain' || l.tex === 'noise') && slide('look_tex_s', 'Size'),
+        l.tex === 'grid' && [slide('look_grid_w', 'Lines', ' px'), slide('look_grid_s', 'Spacing', ' px')])));
     /* 5. the type */
     if (!ph) kids.push(sec('type', 'Type', L.TYPES[l.type][0], ch('look_type'),
       h('div.le-picks.le-n3', { role: 'group', 'aria-label': 'Type' }, Object.entries(L.TYPES).map(([k, [t, , f]]) => pick(l.type === k, `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${p.bg}"/><text x="10" y="33" font-size="22" font-weight="700" fill="${p.fg}" style="font-family:${f}">Aa</text></svg>`, t,

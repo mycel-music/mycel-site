@@ -26,7 +26,15 @@ export const ACCENTS = {
 export const TYPES = {
   swiss: ['Swiss', 'Helvetica, as it was', 'var(--sans)'], editorial: ['Editorial', 'Georgia headings', 'var(--serif)'], typewriter: ['Typewriter', 'Mono headings', 'var(--mono)'],
 };
+/* look_back: under the page, the colour or a picture of one's own. 'grain' is from before textures: it reads as the colour with
+   the texture Grain, as it always looked */
 export const BACKS = ['none', 'grain', 'picture'];
+/* the texture over the background (look_tex; '' for a site that never chose: then Grain if look_back says so). Its sliders,
+   each a setting of its own: least, most, standard. Grain at its standard values is exactly the grain from before */
+export const TEXTURES = { none: 'None', grain: 'Grain', grid: 'Grid', noise: 'Noise' };
+export const TEX = { look_tex_a: [5, 80, 35, 'Texture amount'], look_tex_s: [1, 5, 3, 'Texture size'], look_grid_w: [1, 3, 1, 'Grid lines'], look_grid_s: [12, 96, 32, 'Grid spacing'],
+  look_blur: [0, 24, 0, 'Picture blur'], look_fade: [20, 100, 100, 'How far the picture reaches'] };
+const texNum = (st, k) => { const v = String(st[k] ?? ''), [lo, hi, std] = TEX[k]; return /^\d{1,3}$/.test(v) && +v >= lo && +v <= hi ? +v : std; };
 /* The page's design (Admin → Your page → Look, above the colours): Today is the page as it always was and writes nothing.
    The others are a stylesheet and a small script each, static/looks/<name>.css and .js, loaded only when chosen, on top of
    static/looks/base.js (the named parts of the page, the playing position). tones: the look's own colours [background,
@@ -92,6 +100,8 @@ export function lookOf(st = {}) {
     type: TYPES[st.look_type] ? st.look_type : 'swiss', design: DESIGNS[st.look_design] ? st.look_design : 'today',
     machine: Object.hasOwn(MACHINES, st.look_machine || '') ? st.look_machine : '', paper: Object.hasOwn(DESIGNS.blueprint.paper, st.look_paper || '') ? st.look_paper : 'cyanotype',
     dim: Math.min(DIM[1], Math.max(DIM[0], Math.round(+st.look_dim) || DIM[2])),   // how much of the picture shows, in percent
+    tex: Object.hasOwn(TEXTURES, st.look_tex || '') ? st.look_tex : st.look_back === 'grain' ? 'grain' : 'none',
+    texA: texNum(st, 'look_tex_a'), texS: texNum(st, 'look_tex_s'), gridW: texNum(st, 'look_grid_w'), gridS: texNum(st, 'look_grid_s'), blur: texNum(st, 'look_blur'), fade: texNum(st, 'look_fade'),
     order: [...first, ...keys.filter(k => !first.includes(k))], hidden: [...new Set(list(st.look_hidden))],
   };
   if (look.back === 'picture' && !look.backV) look.back = 'none';   // no picture was ever added
@@ -129,9 +139,20 @@ export function palette(look, mode, asIs) {
 }
 /* is this mode still the stylesheet's own? Then nothing is written for its colours */
 const asShipped = (look, mode) => look.preset === 'original' && look.accent === 'ember' && !look.mine[mode] && look.design === 'today';
-/* the fine texture of "Grain": noise in the text's colour, as a picture the size of a tile */
-const grain = dark => { const v = dark ? 1 : 0;
-  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 .55 -.16'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E")`; };
+/* the fine texture of "Grain": noise in the text's colour, as a picture the size of a tile. At the standard amount and size it is
+   the very texture of before, to the character */
+const grain = (dark, a = TEX.look_tex_a[2], s = TEX.look_tex_s[2]) => { const v = dark ? 1 : 0, std = a === TEX.look_tex_a[2] && s === TEX.look_tex_s[2], k = (a / TEX.look_tex_a[2]) ** .7;   // gentler than the slider: at 80 % about twice the standard
+  const f = std ? '.85' : +(.85 * TEX.look_tex_s[2] / s).toFixed(3), m = std ? '.55 -.16' : `${+(.55 * k).toFixed(3)} ${+(-.16 * k).toFixed(3)}`;
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='${f}' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 ${m}'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E")`; };
+/* "Noise": soft clouds. The tile wraps without a seam: the filter covers the tile exactly (x, y, width, height), so the
+   stitched noise repeats at the tile's own edge, and the tile is drawn at its own size, never scaled */
+export const NOISE_TILE = 320;
+/* quiet: at 80 % a cloud covers the page at most about a sixth */
+const noise = (dark, a, s) => { const v = dark ? 1 : 0, k = a / 100, f = [.05, .036, .026, .018, .012][s - 1], t = NOISE_TILE;
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${t}' height='${t}'%3E%3Cfilter id='n' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='${f}' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 0 ${v}  0 0 0 ${+(.45 * k).toFixed(3)} ${+(-.15 * k).toFixed(3)}'/%3E%3C/filter%3E%3Crect width='${t}' height='${t}' filter='url(%23n)'/%3E%3C/svg%3E")`; };
+/* "Grid": lines in the text's colour, made faint */
+const grid = l => { const c = `color-mix(in srgb,var(--fg) ${Math.round(l.texA * .4)}%,transparent) 0 ${l.gridW}px,transparent 0`;
+  return `background-image:linear-gradient(${c}),linear-gradient(90deg,${c});background-size:${l.gridS}px ${l.gridS}px`; };
 const chev = c => `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23${c.slice(1)}' stroke-width='1.5'/%3E%3C/svg%3E")`;
 
 /* The style sheet for a look: what the Worker writes into the page and the editor into <style id="look">.
@@ -145,17 +166,22 @@ export function lookCss(look) {
       if (look.preset === 'original' && !basics(look, mode).ownBase && look.design === 'today') set.push(`--acc:${p.acc}`, `--on-acc:${p['on-acc']}`);
       else { for (const k in p) if (k !== 'light') set.push(`--${k}:${p[k]}`);
         set.push(`--chev:${chev(p.mut)}`, `color-scheme:${p.light ? 'light' : 'dark'}`); } }
-    if (look.back === 'grain') set.push(`--grain:${grain(shipped ? mode === 'dark' : !palette(look, mode).light)}`);
+    if (look.tex === 'grain' || look.tex === 'noise') set.push(`--grain:${(look.tex === 'grain' ? grain : noise)(shipped ? mode === 'dark' : !palette(look, mode).light, look.texA, look.texS)}`);
     if (set.length) out.push(`${mode === 'light' ? ':root,' : ''}:root[data-theme="${mode}"]{${set.join(';')}}`);
   }
   if (look.type !== 'swiss') out.push(`:root{--f-head:${TYPES[look.type][2]}}`);
   /* Blueprint's own settings, for its script (static/looks/blueprint.js): a name from a fixed list, never the saved text */
   if (look.design === 'blueprint') out.push(`:root{--bp-machine:${look.machine || 'key'};--bp-paper:${look.paper}}`);
-  if (look.back === 'grain') out.push('body{background-image:var(--grain)}');
-  /* the picture stays put behind the page and is dimmed towards the background colour, so the text keeps its contrast */
+  /* the texture: on the page's background, or over the picture */
+  const layer = look.tex === 'grid' ? grid(look) : look.tex !== 'none' ? 'background-image:var(--grain)' : '';
+  if (layer && look.back !== 'picture') out.push(`body{${layer}}`);
+  /* the picture stays put behind the page and is dimmed towards the background colour, so the text keeps its contrast.
+     Blurred, it reaches past the screen's edges so they stay sharp; it may fade out part of the way down */
   if (look.back === 'picture') { const veil = m => { const v = 100 - dimOf(look, m); return `--veil:color-mix(in srgb,var(--bg) ${v}%,transparent)`; };
+    const fade = look.fade < 100 ? `;-webkit-mask-image:linear-gradient(#000 ${Math.round(look.fade * .6)}%,transparent ${look.fade}%);mask-image:linear-gradient(#000 ${Math.round(look.fade * .6)}%,transparent ${look.fade}%)` : '';
     out.push(`:root,:root[data-theme="light"]{${veil('light')}}`, `:root[data-theme="dark"]{${veil('dark')}}`,
-      `body{background:none}body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(var(--veil),var(--veil)),url("/back.jpg?v=${look.backV}") center/cover no-repeat}`); }
+      `body{background:none}body::before{content:"";position:fixed;inset:${look.blur ? -2 * look.blur + 'px' : 0};z-index:-1;background:linear-gradient(var(--veil),var(--veil)),url("/back.jpg?v=${look.backV}") center/cover no-repeat${look.blur ? `;filter:blur(${look.blur}px)` : ''}${fade}}`);
+    if (layer) out.push(`body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;${layer}}`); }
   return out.join('\n');
 }
 /* The most of a picture that may show (percent) so the page's text stays readable wherever the picture is at its worst:
@@ -205,6 +231,8 @@ export function checkSetting(key, value) {
   if (key === 'look_flyer_note') return !v || DESIGNS[v]?.retired && Object.hasOwn(DESIGNS, v) ? v : bad('Unknown design.');   // the retired design whose note was answered
   if (key === 'look_back') return BACKS.includes(v) ? v : bad('Unknown background.');
   if (key === 'look_back_v') return /^\d{0,16}$/.test(v) ? v : bad('Bad picture version.');
+  if (key === 'look_tex') return !v || Object.hasOwn(TEXTURES, v) ? v : bad('Unknown texture.');
+  if (Object.hasOwn(TEX, key)) { const [lo, hi, , name] = TEX[key]; return /^\d{1,3}$/.test(v) && +v >= lo && +v <= hi ? String(+v) : bad(`${name} is a whole number from ${lo} to ${hi}.`); }
   if (key === 'look_order' || key === 'look_hidden') return list();
   if (key === 'look_mine') {
     if (!v) return '';
