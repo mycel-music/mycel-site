@@ -649,6 +649,12 @@ a.adm-who:hover { background: var(--sunk); }
 .dz-shot { display: block; position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-m); background: var(--sunk); pointer-events: none; }
 .dz-shot iframe { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; border: 0; transform-origin: 0 0; }
 .dz-shot.dz-top { aspect-ratio: 16 / 5; }
+/* a retired design on the artist's page: said once, with what takes its place (designPicker()) */
+.dz-retired { margin: var(--sp-4) 0 0; padding: var(--sp-3) var(--sp-4); background: var(--panel); border-left: 3px solid var(--fg); font-size: var(--fs-text); }
+.dz-retired p { margin: 0; } .dz-retired .actions { margin-top: var(--sp-3); }
+/* Blueprint's own choices in its Try window: the machine and the paper */
+.dz-opts { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); margin-top: var(--sp-4); }
+.dz-opt { display: grid; gap: var(--sp-1); min-width: min(240px, 100%); font-size: var(--fs-meta); color: var(--mut); }
 .dz-back { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: var(--sp-4) 0 0; }
 .sheet.dz-sheet { max-width: min(1200px, 100%); }
 .dz-big { height: min(70vh, 760px); margin: var(--sp-4) 0; border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; }

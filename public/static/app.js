@@ -5130,7 +5130,7 @@ async function designPicker(st) {
   const el = h('div.dz');
   const now = () => L.lookOf(st).design, was = () => L.DESIGNS[st.look_design_was || 'today'] ? (st.look_design_was || 'today') : 'today';
   const key = () => L.keyOf(st);
-  const url = (d, k = key()) => `/?look=${d}&lkey=${k}`;
+  const url = (d, k = key(), x = '') => `/?look=${d}&lkey=${k}${x}`;
   /* the page is drawn at a laptop's size and made small, so it shows as it is, not squeezed */
   const shot = (d, k, cls = '') => { const f = h('iframe', { src: url(d, k), tabindex: -1, loading: 'lazy', title: '', inert: true }), box = h('span.dz-shot' + cls, { 'aria-hidden': 'true' }, f);
     new ResizeObserver(() => { f.style.transform = `scale(${box.clientWidth / 1280})`; }).observe(box);   // a live measurement: the picture follows the card's width
@@ -5143,27 +5143,44 @@ async function designPicker(st) {
     toast(`Your page now has the design ${L.DESIGNS[now()].name}`, { label: 'See your page', run: () => location.assign('/') });
     draw();
   };
-  const use = (d, k) => save({ look_design: d === 'today' ? '' : d, look_design_was: now() === 'today' ? '' : now(), ...(k != null && k !== key() ? { look_key: String(k) } : {}) });
+  const use = (d, k, more = {}) => save({ look_design: d === 'today' ? '' : d, look_design_was: now() === 'today' ? '' : now(), ...(k != null && k !== key() ? { look_key: String(k) } : {}), ...more });
   function tryIt(d) {
     const D = L.DESIGNS[d]; let k = key();
-    const big = h('iframe', { src: url(d, k), title: `Your page in the design ${D.name}` });
+    /* Blueprint: the machine (dealt by the key, or one of the seven) and the paper, tried in the picture and saved with Use */
+    const bp = { machine: L.lookOf(st).machine, paper: L.lookOf(st).paper };
+    const extra = () => D.paper ? `&lmach=${bp.machine}&lpaper=${bp.paper}` : '';
+    const big = h('iframe', { src: url(d, k, extra()), title: `Your page in the design ${D.name}` });
+    const choose = (label, name, opts, get, set) => h('label.dz-opt', h('span', label), select({ name, value: get(), onchange: e => { set(e.target.value); big.src = url(d, k, extra()); } }, opts));
+    const bpOpts = D.paper && h('div.dz-opts',
+      choose('Machine', 'look_machine', [['', 'From your key'], ...Object.entries(L.MACHINES)], () => bp.machine, v => { bp.machine = v; }),
+      choose('Paper', 'look_paper', Object.entries(D.paper).map(([v, [t]]) => [v, t]), () => bp.paper, v => { bp.paper = v; }));
     const keys = h('div.dz-keys');
     const another = D.key && h('button.btn', { type: 'button', onclick: () => {
       const r = Array.from({ length: 4 }, () => Math.floor(Math.random() * 1e9));
       keys.replaceChildren(h('p.msg', 'Each picture grows from a number of your own. Choose one; it is kept in your site.'),
         h('div.dz-key-row', r.map((n, i) => h('button.dz-key', { type: 'button', 'aria-label': `Picture ${i + 1}`, onclick: e => { k = n; big.src = url(d, k); keys.querySelectorAll('.dz-key').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } },
           shot(d, n, '.dz-top')))));
+      if (D.paper) big.src = url(d, k, extra());
     } }, D.key === true ? 'Draw another' : '');
     openModal(h('h2', `Try ${D.name}`), h('p.msg', D.about + ' This is your own page: scroll it, play something. Nothing changes for visitors until you choose it.'),
-      h('div.dz-big', big), keys,
-      h('div.actions', h('button.btn.solid', { type: 'button', onclick: () => { closeModal(); use(d, k); } }, `Use ${D.name}`), another,
+      bpOpts, h('div.dz-big', big), keys,
+      h('div.actions', h('button.btn.solid', { type: 'button', onclick: () => { closeModal(); use(d, k, D.paper ? { look_machine: bp.machine, look_paper: bp.paper === 'cyanotype' ? '' : bp.paper } : {}); } }, `Use ${D.name}`), another,
         h('button.btn', { type: 'button', onclick: closeModal }, `Keep ${L.DESIGNS[now()].name}`)));
     $('#modal .sheet')?.classList.add('dz-sheet');
   }
+  /* a design that was retired (Flyer) stays on a page that has it and leaves the row for everyone else; such a page is told once
+     what takes its place. Keep answers it for good, on every device (look_flyer_note, owner-only); Try leaves it open */
+  const retired = () => { const D = L.DESIGNS[now()]; return D.retired && st.look_flyer_note !== now() ? D : null; };
+  const keep = async d => {   // saves the answer and nothing else: no toast, the page in this tab is not stale
+    try { await api('admin/settings', { look_flyer_note: d }); } catch (e) { return toast(`Not saved: ${e.message}`); }
+    st.look_flyer_note = S.site.settings.look_flyer_note = d; draw(); };
   function draw() {
-    const cur = now(), back = was();
+    const cur = now(), back = was(), R = retired();
     el.replaceChildren(section('Design', { about: 'How your page is arranged and drawn. Your colours, below, go with every design: the light and the dark version, the accent and your own. Try a design on your own page before you choose it.' },
-      h('div.dz-list', Object.entries(L.DESIGNS).map(([d, D]) => h('button.dz-card' + (d === cur ? '.on' : ''), { type: 'button', 'data-design': d, 'aria-pressed': String(d === cur),
+      R && h('div.dz-retired', h('p', h('b', `${R.name} is retired. `), `Your page keeps it for as long as you like. ${L.DESIGNS[R.retired].name} takes its place: ${L.DESIGNS[R.retired].about.replace(/^./, x => x.toLowerCase())}`),
+        h('div.actions', h('button.btn.solid', { type: 'button', onclick: () => tryIt(R.retired) }, `Try ${L.DESIGNS[R.retired].name}`),
+          h('button.btn', { type: 'button', onclick: () => keep(cur) }, `Keep ${R.name}`))),
+      h('div.dz-list', L.offered(cur).map(d => [d, L.DESIGNS[d]]).map(([d, D]) => h('button.dz-card' + (d === cur ? '.on' : ''), { type: 'button', 'data-design': d, 'aria-pressed': String(d === cur),
         onclick: () => d === cur ? null : tryIt(d) }, shot(d, key()), h('b', D.name, d === cur && h('small', ' · on your page')), h('small', D.about)))),
       back !== cur && h('p.dz-back', h('button.btn', { type: 'button', onclick: () => use(back) }, `Back to ${L.DESIGNS[back].name}`), h('span.msg', `Your page had ${L.DESIGNS[back].name} before.`))));
   }

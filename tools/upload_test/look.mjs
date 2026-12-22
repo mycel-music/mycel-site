@@ -96,7 +96,13 @@ try {
     const badt = [(await post(me, { look_themes: many })).status, (await post(me, { look_themes: '[{"preset":"moss"}]' })).status, (await post(me, { look_themes: '[{"name":"a"},{"name":"A"}]' })).status, (await post(me, { look_custom: '[1]' })).status, (await post({ 'X-Site': '1' }, { look_themes: '[{"name":"x"}]' })).status];
     check(badt.join() === '400,400,400,400,401', 'saved themes: more than twelve, one without a name, two with one name are refused; a visitor cannot save any', badt.join());
     const pub = Object.keys(s1).filter(k => k.startsWith('look_')).sort().join();
-    check(pub === 'look_accent,look_back,look_back_v,look_design,look_dim,look_hidden,look_key,look_mine,look_order,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
+    check(pub === 'look_accent,look_back,look_back_v,look_design,look_dim,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
+    { /* the answered Flyer note is the owner's: saved for them, sent to their browser only, never to a visitor or into the page */
+      const sv = (await post(me, { look_flyer_note: 'flyer' })).status, bad = (await post(me, { look_flyer_note: 'seen' })).status;
+      const vis = (await (await raw('/api/site')).json()).settings, own = (await (await raw('/api/site', { headers: me })).json()).settings;
+      check(sv < 300 && bad === 400 && !('look_flyer_note' in vis) && own.look_flyer_note === 'flyer' && !(await (await raw('/')).text()).includes('look_flyer_note'),
+        'the answered Flyer note is saved for the owner and never sent to a visitor', JSON.stringify([sv, bad, vis.look_flyer_note, own.look_flyer_note]));
+      await post(me, { look_flyer_note: '' }); }
     check((await raw('/back.jpg')).status === 404, 'no picture yet: /back.jpg answers 404');
   }
 
