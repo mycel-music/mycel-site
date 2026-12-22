@@ -353,24 +353,28 @@ try {
       if (shots) await shot(page, `editor-${sz}-noise`, false);
       await tap('.le-undo'); await ready();
       if (!ph) { // presets: saved at once, never live
+        const pres = async () => (await (await raw('/api/admin/presets', { headers: { cookie: 'site_s=' + site.session } })).json()).presets;
         const savePre = async (name, whole) => { await page.evaluate(() => [...document.querySelectorAll('.le-acts .btn')].find(b => b.textContent === 'Save as preset').click()); await page.waitForSelector('.dlg input[type=text]');
-          await page.evaluate(([n, whole]) => { document.querySelector('.dlg input[type=text]').value = n; if (whole) document.querySelector('.dlg input[value=look]').click(); document.querySelector('.dlg-btns .btn.solid').click(); }, [name, whole]); return saved(); };
-        await tap('[data-preset=moss]'); s = await savePre('Night shop');
-        const th = JSON.parse(s.look_themes || '[]');
-        check(th.length === 1 && th[0].name === 'Night shop' && th[0].preset === 'moss' && !th[0].more && s.look_preset === 'clay' && await page.locator('.le-chip [data-theme="Night shop"]').count() === 1, 'laptop: Save as preset keeps the colours under a name, at once; nothing goes live', JSON.stringify(th));
-        s = await savePre('night SHOP');
-        check(JSON.parse(s.look_themes).length === 1 && /one with this name/.test(await page.evaluate(() => document.querySelector('#toast').textContent)), 'laptop: a second preset with the same name is refused');
-        await tap('[data-type=editorial]'); s = await savePre('Full look', true);
-        const full = JSON.parse(s.look_themes).find(t => t.name === 'Full look');
-        check(full?.more?.type === 'editorial' && full.more.back === 'picture' && await page.locator('.le-sec[data-sec=looks] .le-chip').count() === 1, 'laptop: the whole look is kept too, and listed under Saved looks', JSON.stringify(full));
+          await page.evaluate(([n, whole]) => { document.querySelector('.dlg input[type=text]').value = n; if (whole) document.querySelector('.dlg input[value=look]').click(); document.querySelector('.dlg-btns .btn.solid').click(); }, [name, whole]); await page.waitForTimeout(500); return pres(); };
+        await tap('[data-preset=moss]'); let th = await savePre('Night shop');
+        check(th.length === 1 && th[0].name === 'Night shop' && th[0].preset === 'moss' && !th[0].more && (await saved()).look_preset === 'clay' && await page.locator('.le-chip [data-theme="Night shop"]').count() === 1, 'laptop: Save as preset keeps the colours under a name, at once; nothing goes live', JSON.stringify(th));
+        th = await savePre('night SHOP');
+        check(th.length === 1 && /one with this name/.test(await page.evaluate(() => document.querySelector('#toast').textContent)), 'laptop: a second preset with the same name is refused');
+        await tap('[data-type=editorial]'); th = await savePre('Full look', true);
+        const full = th.find(t => t.name === 'Full look');
+        check(full?.more?.look_type === 'editorial' && full.more.look_back === 'picture' && full.more.look_back_v === v && await page.locator('.le-sec[data-sec=looks] .le-chip').count() === 1, 'laptop: the whole look is kept too, with its picture, and listed under Saved looks', JSON.stringify(full));
+        /* the picture of a saved look stays when the page has another and a new one comes */
+        await set({ look_back_v: b2 }); const c3 = await putPic(); const kept = [(await raw('/back.jpg?v=' + v)).status, (await raw('/back.jpg?v=' + b2)).status, (await raw('/back.jpg?v=' + c3)).status];
+        await set({ look_back_v: v });
+        check(kept.join() === '200,200,200', 'laptop: a saved look keeps its picture; uploads spare it', kept.join());
         await tap('.le-undo'); await page.waitForTimeout(300); await tap('.le-chip [data-theme="Full look"]'); await page.waitForTimeout(400); s0 = await state();
         check(/^2 changes/.test(s0.n) && (await saved()).look_type === 'swiss', 'laptop: applying a saved look changes the preview only', s0.n);
         await tap('.le-undo'); await page.waitForTimeout(300);
-        await tap('.le-chip [aria-label="Delete Night shop"]'); s = await saved();
+        await tap('.le-chip [aria-label="Delete Night shop"]'); await page.waitForTimeout(400); th = await pres();
         const undoDel = await page.evaluate(() => document.querySelector('#toast button')?.textContent);
-        check(JSON.parse(s.look_themes || '[]').length === 1 && undoDel === 'Undo', 'laptop: a preset is deleted with Undo');
-        await page.evaluate(() => document.querySelector('#toast button').click()); s = await saved();
-        check(JSON.parse(s.look_themes || '[]').map(t => t.name).join() === 'Night shop,Full look', 'laptop: Undo puts it back where it was', s.look_themes);
+        check(th.length === 1 && undoDel === 'Undo', 'laptop: a preset is deleted with Undo');
+        await page.evaluate(() => document.querySelector('#toast button').click()); await page.waitForTimeout(400); th = await pres();
+        check(th.map(t => t.name).join() === 'Night shop,Full look', 'laptop: Undo puts it back where it was', th.map(t => t.name).join());
       }
       // a page that still has Flyer: it stays, is told once, and Keep answers it for good
       await set({ look_design: 'flyer' }); await page.goto(site.front + '/admin/look'); await ready();

@@ -22,7 +22,7 @@
  * does a handful of queries (batched where possible) and only pipes audio bytes, never touches them.
  */
 import TEMPLATE from '../templates/index.html';
-import { lookOf, lookCss, themeColors, sectionsOf, checkSetting, DESIGNS, keyOf } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
+import { lookOf, lookCss, themeColors, sectionsOf, checkSetting, DESIGNS, keyOf, themeOf, sameTheme, presetOf, presetBody, MAX_THEMES, PRESET_BODY } from '../public/static/look.js';   // the page's look: one file for the Worker and the editor
 import { PLACE_FIELDS, countryCode, placeOf } from '../public/static/places.js';   // where a mix was recorded: one file for the Worker and the page
 import SEED from '../seed.json';
 import UPDATES from '../updates.json';
@@ -439,7 +439,29 @@ const MIGRATIONS = [
       env.DB.prepare(`UPDATE feedback SET who_kind = CASE WHEN share = '' THEN 'owner' WHEN share LIKE 'u:%' THEN 'member' WHEN share IS NOT NULL THEN 'guest' ELSE 'visitor' END,
         who_ref = CASE WHEN share LIKE 'u:%' THEN substr(share, 3) WHEN share != '' THEN share ELSE '' END`)]);
   },
+  /* 24: the owner's presets in a table of their own (Admin → Look): a palette or a whole look, each name once (any case),
+     at most twelve of each kind. The ones kept in the settings before move in: the list (look_themes) and the last mix of
+     one's own (look_custom), when it is not in the list already. The two settings stay as they were. */
+  async env => {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS look_presets (id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('palette', 'look')), name TEXT NOT NULL COLLATE NOCASE UNIQUE, body TEXT NOT NULL, created REAL NOT NULL)").run();
+    /* the list in its order and the count of a kind each read only their own rows (without, D1 counts a sort twice) */
+    await env.DB.batch(['look_presets_created ON look_presets(created)', 'look_presets_kind ON look_presets(kind)'].map(x => env.DB.prepare('CREATE INDEX IF NOT EXISTS ' + x)));
+    await movePresets(env);
+  },
 ];
+/* the presets of look_themes and look_custom into look_presets (migration 24), in their order */
+async function movePresets(env) {
+  const s = Object.fromEntries((await env.DB.prepare("SELECT k, v FROM settings WHERE k IN ('look_themes', 'look_custom')").all()).results.map(r => [r.k, r.v]));
+  let list = []; try { const a = JSON.parse(s.look_themes || '[]'); if (Array.isArray(a)) list = a.map(themeOf).filter(t => t.name); } catch {}
+  try { const o = JSON.parse(s.look_custom || 'null'), t = o && typeof o === 'object' && themeOf({ ...o, name: 'My colours', more: undefined });
+    if (t && (t.mine.light || t.mine.dark) && !list.some(x => !x.more && sameTheme(x, t))) list.push(t); } catch {}
+  const n = { palette: 0, look: 0 }, names = new Set(), at = now(), add = [];
+  for (const t of list) { const kind = t.more ? 'look' : 'palette'; let name = t.name;
+    for (let i = 2; names.has(name.toLowerCase()); i++) name = `${t.name.slice(0, 36)} ${i}`;
+    if (n[kind]++ >= MAX_THEMES) continue; names.add(name.toLowerCase());
+    add.push(env.DB.prepare('INSERT OR IGNORE INTO look_presets(kind, name, body, created) VALUES(?, ?, ?, ?)').bind(kind, name, presetBody(t), at + add.length / 1000)); }
+  if (add.length) await env.DB.batch(add);
+}
 
 /* ---------------------------------------------------------------- rows read and written
    Every artist's site runs on its own free Cloudflare account: 5,000,000 rows read and 100,000 written a day, and
@@ -3014,8 +3036,33 @@ async function admLookBack(c) {
   if (gone.length) await c.env.BUCKET.delete(gone);
   return json({ ok: true, v });
 }
-/* the picture versions still needed: the live one (and those of saved looks, once there are such) */
-async function backsKept(c) { const s = await c.settings(); return [s.look_back_v].filter(x => /^\d{1,16}$/.test(x || '')); }
+/* the picture versions still needed: the live one and those of the saved looks */
+async function backsKept(c) { const s = await c.settings(); return [s.look_back_v, ...(await presetsOf(c)).map(p => p.more?.look_back_v)].filter(x => /^\d{1,16}$/.test(x || '')); }
+/* Presets (Admin → Look), the owner's only: no visitor's page reads them. Listing reads at most 24 rows; saving one
+   reads the count of its kind and the list again (at most 36 rows) and writes the row and its three indexes; renaming
+   and deleting read the list again. Measured by tools/upload_test/presets.mjs. */
+const presetsOf = async c => (await c.all('SELECT id, kind, name, body, created FROM look_presets ORDER BY created LIMIT ?', 2 * MAX_THEMES)).map(presetOf).filter(Boolean);
+const presetsNow = async c => json({ presets: await presetsOf(c) });
+const PRESET_TAKEN = 'You have one with this name. Choose another.';
+async function admPresetAdd(c) {
+  const b = await c.body(), kind = ['palette', 'look'].includes(b.kind) ? b.kind : null, body = b.body && typeof b.body === 'object' ? b.body : {};
+  if (!kind) throw new Err(400, 'A preset is a palette or a whole look.');
+  const t = themeOf({ ...body, name: b.name, more: kind === 'look' ? body.more || {} : undefined }), keep = presetBody(t);
+  if (!t.name) throw new Err(400, 'Give it a name.');
+  if (keep.length > PRESET_BODY) throw new Err(400, 'This preset is too large to keep.');
+  if ((await c.first('SELECT COUNT(*) AS n FROM look_presets WHERE kind=?', kind)).n >= MAX_THEMES) throw new Err(400, `You have ${MAX_THEMES} ${kind === 'look' ? 'saved looks' : 'palettes'} already, the most there can be. Delete one first.`);
+  const created = +b.created > 0 && +b.created <= now() ? +b.created : now();   // Undo puts a deleted one back where it was
+  try { await c.run('INSERT INTO look_presets(kind, name, body, created) VALUES(?, ?, ?, ?)', kind, t.name, keep, created); }
+  catch (e) { if (/UNIQUE/i.test(String(e.message))) throw new Err(400, PRESET_TAKEN); throw e; }
+  return presetsNow(c);
+}
+async function admPresetName(c, id) {
+  const name = themeOf({ name: (await c.body()).name }).name;
+  if (!name) throw new Err(400, 'Give it a name.');
+  try { await c.run('UPDATE look_presets SET name=? WHERE id=?', name, +id); } catch (e) { if (/UNIQUE/i.test(String(e.message))) throw new Err(400, PRESET_TAKEN); throw e; }
+  return presetsNow(c);
+}
+async function admPresetDel(c, id) { await c.run('DELETE FROM look_presets WHERE id=?', +id); return presetsNow(c); }
 const FIRST_STEPS = ['off', 'seen', 'name', 'music', 'look', 'profile', 'legal'];
 async function admSettings(c) {
   const b = await c.body();
@@ -4111,6 +4158,10 @@ const ROUTES = [
     return json({ key });
   }), true),
   R('PUT', '/api/admin/look/back', admLookBack, true),
+  R('GET', '/api/admin/presets', presetsNow, true),
+  R('POST', '/api/admin/presets', admPresetAdd, true),
+  R('POST', '/api/admin/presets/(\\d{1,12})', admPresetName, true),
+  R('DELETE', '/api/admin/presets/(\\d{1,12})', admPresetDel, true),
   R('POST', '/api/admin/share', admShare, true),
   R('POST', '/api/admin/share/([\\w-]+)', admShareEdit, true),
   R('DELETE', '/api/admin/share/([\\w-]+)', admShareDel, true),

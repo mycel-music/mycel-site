@@ -5177,7 +5177,8 @@ async function lookPage(st) {
   const KEEP = 'look-draft', narrow = matchMedia('(max-width: 759px)'), phone = () => narrow.matches;
   const norm = (k, v) => { try { return L.checkSetting(k, v ?? ''); } catch { return String(v ?? ''); } };
   const liveSet = () => Object.fromEntries(LOOK_EDIT.map(k => [k, norm(k, st[k])]));
-  let D = liveSet();
+  let D = liveSet(), PRE = [];
+  try { PRE = (await api('admin/presets')).presets; } catch {}   // the owner's presets: at most 24 rows
   try { const o = JSON.parse(sessionStorage.getItem(KEEP) || 'null'), now = liveSet();   // a draft from this tab, made on what is still live
     if (o && LOOK_EDIT.every(k => norm(k, o.live?.[k]) === now[k])) for (const k of LOOK_EDIT) if (typeof o.draft?.[k] === 'string') D[k] = norm(k, o.draft[k]); } catch {}
   const all = () => ({ ...st, ...D }), look = () => L.lookOf(all());
@@ -5243,18 +5244,19 @@ async function lookPage(st) {
   const mineOf = s => { try { return JSON.parse(s.look_mine || '{}') || {}; } catch { return {}; } };
   const setMine = (k, v) => { const m = mineOf(D), md = { ...(m[V.mode] || {}) }; if (v) md[k] = v.toLowerCase(); else delete md[k];
     if (Object.keys(md).length) m[V.mode] = md; else delete m[V.mode]; set({ look_mine: Object.keys(m).length ? JSON.stringify(m) : '' }); };
-  /* the saved themes (look_themes): colours, or colours with the background and type ("more") */
-  const themes = () => L.themesOf(st);
-  const wear = t => ({ look_preset: t.preset, look_accent: t.accent, look_mine: Object.keys(t.mine).length ? JSON.stringify(t.mine) : '',
-    ...(t.more ? { look_back: t.more.back === 'picture' && !look().backV ? 'none' : t.more.back, look_dim: String(t.more.dim), look_type: t.more.type } : {}) });
-  const saveThemes = async (list, said) => { const v = list.length ? JSON.stringify(list) : '';
-    try { await api('admin/settings', { look_themes: v }); } catch (e) { toast(`Not saved: ${e.message}`); return false; }
-    st.look_themes = S.site.settings.look_themes = v; draw(); if (said) toast(...said); return true; };
+  /* the presets (look_presets): colours, or a whole look ("more"), saved at once and never live */
+  const themes = () => PRE;
+  const wear = t => { const m = t.more && { ...t.more };
+    if (m?.look_back === 'picture' && !m.look_back_v) { if (look().backV) m.look_back_v = look().backV; else m.look_back = 'none'; }   // from before looks kept their picture
+    return { look_preset: t.preset, look_accent: t.accent, look_mine: Object.keys(t.mine).length ? JSON.stringify(t.mine) : '', ...m }; };
+  const presets = async (call, said) => { try { PRE = (await call).presets; } catch (e) { toast(`Not saved: ${e.message}`); return false; }
+    draw(); if (said) toast(...said); return true; };
+  const keepPreset = t => api('admin/presets', { kind: t.more ? 'look' : 'palette', name: t.name, body: t, ...(t.created ? { created: t.created } : {}) });
   const chip = (t, on) => { const c = ['light', 'dark'].map(m => L.palette(L.themeLook(t), m)), p = c[V.mode === 'dark' ? 1 : 0];
     return h('span.le-chip' + (on ? '.on' : ''), h('button', { type: 'button', 'data-theme': t.name, 'aria-label': `Apply ${t.name}`, onclick: () => set(wear(t)) },
       h('i', { 'aria-hidden': 'true' }, [p.bg, p.fg, p.acc].map(x => h('b', { style: `--c:${x}` }))), t.name),
-      h('button', { type: 'button', 'aria-label': `Delete ${t.name}`, title: 'Delete', onclick: () => { const list = themes(), i = list.findIndex(x => x.name === t.name);
-        saveThemes(list.filter(x => x.name !== t.name), [`“${t.name}” deleted.`, { label: 'Undo', run: () => { const l2 = themes(); l2.splice(i, 0, t); saveThemes(l2); } }]); } }, I('close'))); };
+      h('button', { type: 'button', 'aria-label': `Delete ${t.name}`, title: 'Delete', onclick: () =>
+        presets(api('admin/presets/' + t.id, undefined, 'DELETE'), [`“${t.name}” deleted.`, { label: 'Undo', run: () => presets(keepPreset(t)) }]) }, I('close'))); };
 
   function draw() {
     const l = look(), mode = V.mode, p = L.palette(l, mode), ph = phone(), ch = (...ks) => ks.some(k => norm(k, D[k]) !== norm(k, st[k]));
@@ -5380,7 +5382,7 @@ async function lookPage(st) {
   }
   /* Save as preset: the colours, or the whole look, under a name; never live */
   async function savePreset() {
-    const list = themes(), name = h('input', { type: 'text', maxLength: 30, autocomplete: 'off', 'aria-label': 'Name' }), whole = h('input', { type: 'radio', name: 'le-w', value: 'look' });
+    const list = themes(), name = h('input', { type: 'text', maxLength: 40, autocomplete: 'off', 'aria-label': 'Name' }), whole = h('input', { type: 'radio', name: 'le-w', value: 'look' });
     const colours = h('input', { type: 'radio', name: 'le-w', value: 'palette', checked: true });
     const ok = await ask({ title: 'Save as preset', lead: 'Keep what you see under a name, to come back to it or try it again later. A preset is not live.',
       body: [h('label.f', h('span', 'Name'), name), h('fieldset.le-what', h('legend.t-cap', 'What it keeps'),
@@ -5389,9 +5391,10 @@ async function lookPage(st) {
       buttons: [{ label: 'Save preset', value: true, solid: true }] });
     if (!ok) return;
     const l = look(), t = L.themeOf({ name: name.value, preset: l.preset, accent: l.accent, mine: l.mine, ...(whole.checked ? { more: L.moreOf(all()) } : {}) });
-    const why = !t.name ? 'Give it a name.' : list.some(x => x.name.toLowerCase() === t.name.toLowerCase()) ? 'You have one with this name. Choose another.' : list.length >= L.MAX_THEMES ? `You have ${L.MAX_THEMES} already, the most there can be. Delete one first.` : '';
+    const why = !t.name ? 'Give it a name.' : list.some(x => x.name.toLowerCase() === t.name.toLowerCase()) ? 'You have one with this name. Choose another.'
+      : list.filter(x => !x.more === !t.more).length >= L.MAX_THEMES ? `You have ${L.MAX_THEMES} ${t.more ? 'saved looks' : 'palettes'} already, the most there can be. Delete one first.` : '';
     if (why) return toast(`Not saved: ${why}`);
-    saveThemes([...list, t], [`Saved “${t.name}”. It is in ${t.more ? 'Saved looks' : 'Your palettes'}; nothing went live.`]);
+    presets(keepPreset(t), [`Saved “${t.name}”. It is in ${t.more ? 'Saved looks' : 'Your palettes'}; nothing went live.`]);
   }
   /* leaving with changes: one question, three answers */
   S.hold = { at: location.pathname, dirty: () => changed().length > 0, ask: async go2 => {

@@ -150,8 +150,11 @@ in every change.
   so it wraps without a seam; look.mjs measures that across the tile's edge. Leaving with changes asks once (`S.hold`). The first preset, Original, with nothing changed writes nothing: the page is
   then exactly `style.css`. Colours that people choose never reach the page unchecked: text needs 4.5 : 1 and the accent
   3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookPage()`), the `.le-` styles
-  or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist
-  saves (`look_themes`) and their last own mix (`look_custom`) go to the owner's browser only (`OWNER_SETTINGS` in the worker). No artist's own
+  or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The presets an artist
+  saves are in their own table (`look_presets`, migration 24: twelve palettes and twelve whole looks at most, each name once),
+  read and written only by the owner's routes (`/api/admin/presets`), never by a visitor's page; a whole look keeps the version
+  of its picture, and uploads spare it. Before the table they were settings (`look_themes`, `look_custom`), which stay as they
+  were and are no longer written. After a change there, run `node tools/upload_test/presets.mjs` (it also prints the rows). No artist's own
   look belongs in the presets.
 - **The page's design** (Today, Field, Signal, Tape, Blueprint; `DESIGNS` in `look.js`, the setting `look_design`, chosen in
   Admin → Look with `lookPage()`; Flyer is retired: `retired` in its entry keeps it on a page that has it and out of

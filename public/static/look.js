@@ -196,24 +196,33 @@ export const dimOf = (look, mode) => Math.min(look.dim, dimMax(look, mode));
 /* the browser's own colour around the page (the status bar on a phone), light and dark */
 export const themeColors = look => ['light', 'dark'].map(m => asShipped(look, m) ? PRESETS.original[m][0] : palette(look, m).bg);
 
-/* Themes the owner keeps (only the owner's browser gets them): a name and the colours, that is a preset, an accent and
-   own colours. look_themes is the list they saved; look_custom is the last mix of their own, kept by itself when they
-   pick something else, so trying a preset never loses it. Cleaned like the look: never throws. */
-export const MAX_THEMES = 12;
+/* Presets the owner keeps (the table look_presets; only the owner's browser gets them): a name and the colours, that is a
+   preset, an accent and own colours, or a whole look: the colours with the background, its texture and the type. A
+   whole look keeps the version of its picture, not a copy: the picture stays as long as a preset or the page has it.
+   The sections' order is not part of a look. Before the table they were in the settings: look_themes the list,
+   look_custom the last mix of one's own (migration 24 moved both in). Cleaned like the look: never throws. */
+export const MAX_THEMES = 12;   // of each kind: 12 palettes and 12 whole looks
+export const PRESET_BODY = 2000;   // characters a preset's body may have, at most
+export const MORE_STD = { look_back: 'none', look_back_v: '', look_dim: String(DIM[2]), look_tex: '', ...Object.fromEntries(Object.entries(TEX).map(([k, [, , s]]) => [k, String(s)])), look_type: 'swiss' };
+const OLD_MORE = { look_back: 'back', look_dim: 'dim', look_type: 'type' };   // a whole look as look_themes kept it
 export function themeOf(o) {
   const l = lookOf({ look_preset: o?.preset, look_accent: o?.accent, look_mine: JSON.stringify(o?.mine || {}) }), mine = {};
   for (const m of ['light', 'dark']) if (l.mine[m]) mine[m] = l.mine[m];
-  const t = { name: String(o?.name ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30), preset: l.preset, accent: l.accent, mine };
-  /* optional: the rest of the look too (background, how much of the picture shows, type, the sections' order) */
-  if (o?.more && typeof o.more === 'object') { const m = lookOf({ look_back: o.more.back, look_back_v: '1', look_dim: o.more.dim, look_type: o.more.type, look_order: o.more.order, look_hidden: o.more.hidden });
-    t.more = { back: m.back, dim: m.dim, type: m.type, order: m.order.join(','), hidden: m.hidden.join(',') }; }
+  const t = { name: String(o?.name ?? '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40), preset: l.preset, accent: l.accent, mine };
+  if (o?.more && typeof o.more === 'object') { const m = {};
+    for (const k of Object.keys(MORE_STD)) { const v = o.more[k] ?? o.more[OLD_MORE[k]]; try { m[k] = v == null ? MORE_STD[k] : checkSetting(k, v); } catch { m[k] = MORE_STD[k]; } }
+    if (m.look_back !== 'picture') m.look_back_v = '';
+    t.more = m; }
   return t;
 }
-/* the same for the look as it is saved now */
-export const moreOf = st => themeOf({ more: { back: st?.look_back, dim: st?.look_dim, type: st?.look_type, order: st?.look_order, hidden: st?.look_hidden } }).more;
+/* the same for the look as it is now */
+export const moreOf = st => themeOf({ more: Object.fromEntries(Object.keys(MORE_STD).map(k => [k, st?.[k]])) }).more;
+/* a row of look_presets as a preset (null if it cannot be read), and a preset as the body to keep */
+export const presetOf = r => { let b; try { b = JSON.parse(r.body); } catch { return null; }
+  if (!b || typeof b !== 'object' || (r.kind !== 'palette' && r.kind !== 'look')) return null;
+  const t = themeOf({ ...b, name: r.name, more: r.kind === 'look' ? b.more || {} : undefined }); return t.name ? { id: r.id, created: r.created, ...t } : null; };
+export const presetBody = t => JSON.stringify({ preset: t.preset, accent: t.accent, mine: t.mine, ...(t.more ? { more: t.more } : {}) });
 export const sameTheme = (a, b) => !!a && !!b && a.preset === b.preset && a.accent === b.accent && JSON.stringify([a.mine.light || 0, a.mine.dark || 0]) === JSON.stringify([b.mine.light || 0, b.mine.dark || 0]);
-export const themesOf = st => { try { const a = JSON.parse(st?.look_themes || '[]'); return Array.isArray(a) ? a.slice(0, MAX_THEMES).map(themeOf).filter(t => t.name) : []; } catch { return []; } };
-export const customOf = st => { try { const o = JSON.parse(st?.look_custom || 'null'); return o && typeof o === 'object' ? themeOf(o) : null; } catch { return null; } };
 /* a theme as a look, for drawing its colours */
 export const themeLook = t => lookOf({ look_preset: t.preset, look_accent: t.accent, look_mine: JSON.stringify(t.mine) });
 
