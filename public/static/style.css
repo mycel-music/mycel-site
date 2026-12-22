@@ -627,7 +627,7 @@ body:has(.adm-lk) { --max: 1760px; }
   .adm-rail .adm-nav { justify-items: center; padding: var(--sp-2) var(--sp-1); }
   .adm-rail .adm-who { flex-direction: column; padding: 0 0 var(--sp-2); margin-bottom: var(--sp-1); border-bottom: 1px solid var(--line); }
   .adm-rail .adm-pin { margin: 0; }
-  .adm-rail :is(.adm-who-a > div, .adm-find, .adm-all, .fs-navrow, .fs-card, .adm-none, .adm-grp > .t-cap, .adm-fold > .adm-item, .adm-item > :not(.adm-ic), .adm-fold-h > :not(.adm-ic)) { display: none; }
+  .adm-rail :is(.adm-who-a > div, .adm-find, .adm-all, .fs-navrow, .fs-card, .adm-none, .adm-grp > .t-cap, .adm-fold > .adm-item, .adm-item > :not(.adm-ic), .adm-fold-h > :not(.adm-ic), .adm-fold-h > .adm-fold-go) { display: none; }
   .adm-rail :is(.adm-item, .adm-fold-h) { grid-template-columns: 22px; justify-content: center; width: 44px; height: 44px; padding: 0; }
   .adm-rail .adm-here > .adm-fold-h { background: var(--inv); color: var(--on-inv); }
   .adm-rail .adm-here > .adm-fold-h .adm-ic { color: var(--on-inv); }
