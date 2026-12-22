@@ -969,7 +969,9 @@ async function viewHome() {
     h('div.wrap.hero', h('div.hero-l', h('p.crumb', `${st.artist.toLowerCase()} / ${rel.length ? rel.length + ' releases' : 'music'}`),
       h('h1', st.tagline || st.artist),
       h('p.intro', introText(st)),   // the bio has its own section below; the card beside (or below) the hero leads to /why
-      up.length ? h('a.next', { href: up[0].url || '#live', target: up[0].url ? '_blank' : null, rel: 'noopener' }, h('span.mono', fmtDate(up[0].date)), `${up[0].city} — ${up[0].venue}`) : null,
+      /* the next date, named as such, leads to the Live section (its tickets are there); with that section hidden it is text */
+      up.length ? h(secOrder(st).includes('live') ? 'a.next' : 'p.next', { href: secOrder(st).includes('live') ? '#live' : null },
+        h('span.eyebrow', 'Next live date'), ' ', h('span.next-d', h('span.mono', fmtDate(up[0].date)), ' ', `${up[0].city} — ${up[0].venue}`)) : null,
       [...rel, ...mx, ...pls].some(p => p.count && !p.locked && !p.teaser) ? h('div.hero-play',
         h('button.btn.shuf-all' + (PM.shuf ? '.on' : ''), { type: 'button', onclick: shuffleAll }, I('shuffle'), 'Shuffle all'),
         h('label.inline.mono', { title: 'Mixes and live sets from SoundCloud, Mixcloud and YouTube join the shuffle. On a locked phone they may not start by themselves.' },

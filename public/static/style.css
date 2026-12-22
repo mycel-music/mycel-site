@@ -281,7 +281,9 @@ label.inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .hero p { margin: var(--sp-6) 0 0; color: var(--mut); font-size: var(--fs-body); max-width: 58ch; }
 .hero .crumb { margin: 0 0 var(--sp-6); font-size: var(--fs-meta); }
 .hero .next { display: inline-flex; gap: var(--sp-2); align-items: baseline; margin-top: var(--sp-6); padding: var(--sp-2) var(--sp-4); background: var(--panel);
-  border-left: 3px solid var(--acc); font-size: var(--fs-text); }
+  border-left: 3px solid var(--acc); font-size: var(--fs-text); flex-wrap: wrap; column-gap: var(--sp-3); row-gap: var(--sp-1); }
+.hero .next .eyebrow { margin: 0; }   /* "Next live date", in the quiet capitals of "Picked for you" */
+.hero .next-d { display: inline-flex; gap: var(--sp-2); align-items: baseline; min-width: 0; }
 section { padding: var(--sp-14) 0 var(--sp-2); }
 .sec-h { display: flex; align-items: baseline; gap: var(--sp-3); margin: 0 0 var(--sp-6); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
 .sec-h b { font-size: var(--fs-heading); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); line-height: var(--lh-heading); }
