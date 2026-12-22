@@ -13,8 +13,10 @@
    parts are drawn, not suggested: slotted screws, rivet rows, ball bearings at the hubs, gear teeth on the sequencer, coil
    springs, flanged pipe joints, pressure gauges with a real scale whose needle follows the song. Compass points with their
    arcs and radii, angles, the chain of the stations' lengths, the centre line's height over a hatched floor, the section's
-   cut (A–A, in Plan), and lettered parts with a legend under the figure. On a figure under 500 px (a phone) a simpler line
-   set: no construction, figures, letters, rivets, teeth or bearings, fewer coils and gauge divisions. */
+   cut (A–A, in Plan), and lettered parts with a legend under the figure. A figure under 500 px (a phone) draws all of it with
+   lighter strokes (blueprint.css scales the weights with the figure), its figures written twice as large; only what would not
+   read there is left out: the letters and their legend, the angles, the smaller radii and the gauges' figures (half the
+   divisions stay). */
 (() => {
   const L = window.mycelLook, $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const TYPES = ['horn', 'loop', 'fork', 'bellows', 'valve', 'pin', 'subsonic'];
@@ -26,7 +28,7 @@
 
   /* which machine: picked in the admin (--bp-machine), tried in a preview (?bpm=), else dealt by the key */
   const kind = () => { const q = new URLSearchParams(location.search).get('bpm'), set = L.css('bp-machine'); return NAMES[q] ? q : NAMES[set] ? set : TYPES[(L.key + 3) % 6]; };
-  let fam = 0, K = 1, simple = false;
+  let fam = 0, K = 1, simple = false, narrow = false;   // simple: the old reduced line set (no longer used for a size); narrow: a phone's figure
   const variant = () => Math.floor(K / 23) % 3;   // the main form
   const fitting = () => (variant() + (Math.floor(K / 10) % 3 === 0 ? 1 : 0)) % 3;   // the fittings, a second choice
   const rnd = n => { const x = Math.sin(n * 274.8701) * 34712; return x - Math.floor(x); };
@@ -76,7 +78,7 @@
      a dashed hairline (x), dimensions and leaders fine (f); none of it is drawn on a narrow figure, where it would merge */
   const deg = Math.PI / 180, pol = (x, y, R, a) => [x + R * Math.cos(a * deg), y + R * Math.sin(a * deg)];
   const hair = d => { if (!simple) S += `<path class="x" d="${d}"/>`; };
-  const note = (x, y, t, z = 12, a = 'middle', rot = 0) => { if (!simple) S += `<text class="bp-q" x="${r(x)}" y="${r(y)}" text-anchor="${a}"${rot ? ` transform="rotate(${rot} ${r(x)} ${r(y)})"` : ''} style="font-size:${z}px">${t}</text>`; };
+  const note = (x, y, t, z = 12, a = 'middle', rot = 0) => { if (narrow) z *= 2.1; S += `<text class="bp-q" x="${r(x)}" y="${r(y)}" text-anchor="${a}"${rot ? ` transform="rotate(${rot} ${r(x)} ${r(y)})"` : ''} style="font-size:${r(z)}px">${t}</text>`; };
   const arrow = (x, y, a) => { if (simple) return; const [b, c] = pol(x, y, 7, a + 166), [d, e] = pol(x, y, 7, a + 194); S += `<path class="f k" d="M${r(x)} ${r(y)}L${r(b)} ${r(c)}L${r(d)} ${r(e)}Z"/>`; };
   /* where the compass stood and what it swung: the centre cross past the rim, a stretch of the arc, the radius written */
   function compass(x, y, R, a = -50, label = true) {
@@ -84,11 +86,11 @@
     const o = Math.max(9, R * .16), R2 = R + o * .65, [x1, y1] = pol(x, y, R2, a - 26), [x2, y2] = pol(x, y, R2, a + 26);
     S += `<path class="c" d="M${r(x - R - o)} ${r(y)}H${r(x + R + o)}M${r(x)} ${r(y - R - o)}V${r(y + R + o)}"/><circle class="f" cx="${r(x)}" cy="${r(y)}" r="1.6"/>`;
     hair(`M${r(x1)} ${r(y1)}A${r(R2)} ${r(R2)} 0 0 1 ${r(x2)} ${r(y2)}`);
-    if (label) { const [ex, ey] = pol(x, y, R, a), [tx, ty] = pol(x, y, R + o + 14, a); S += `<path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/>`; arrow(ex, ey, a); note(tx, ty + 4, 'R' + Math.round(R)); }
+    if (label && (!narrow || R >= 90)) { const [ex, ey] = pol(x, y, R, a), [tx, ty] = pol(x, y, R + o + (narrow ? 26 : 14), a); S += `<path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/>`; arrow(ex, ey, a); note(tx, ty + 4, 'R' + Math.round(R)); }
   }
   /* an angle: its two legs and the arc between, written in degrees (a and b in degrees, clockwise from the right) */
   function angle(x, y, R, a, b, t) {
-    if (simple || Math.abs(b - a) < 2) return;
+    if (simple || narrow || Math.abs(b - a) < 2) return;   // an angle's figure would not read on a phone
     const [x1, y1] = pol(x, y, R, a), [x2, y2] = pol(x, y, R, b), [l1, m1] = pol(x, y, R + 16, a), [l2, m2] = pol(x, y, R + 16, b), [tx, ty] = pol(x, y, R + 15, (a + b) / 2);
     hair(`M${r(x)} ${r(y)}L${r(l1)} ${r(m1)}M${r(x)} ${r(y)}L${r(l2)} ${r(m2)}`);
     S += `<path class="f" d="M${r(x1)} ${r(y1)}A${R} ${R} 0 0 ${b > a ? 1 : 0} ${r(x2)} ${r(y2)}"/>`; arrow(x1, y1, a + (b > a ? -90 : 90)); arrow(x2, y2, b + (b > a ? 90 : -90));
@@ -100,7 +102,7 @@
   /* a lettered part: a dot on it, a leader, the letter; its name goes into the legend under the figure */
   let parts = [], nth = 0;
   function part(x, y, name, dx = -18, dy = 26) {
-    parts.push(name); const ch = String.fromCharCode(97 + nth++); if (simple) return;
+    parts.push(name); const ch = String.fromCharCode(97 + nth++); if (simple || narrow) return;   // letters would be 5 px on a phone
     const ex = x + dx, ey = y + dy;
     S += `<circle class="f k" cx="${r(x)}" cy="${r(y)}" r="1.8"/><path class="f" d="M${r(x)} ${r(y)}L${r(ex)} ${r(ey)}"/><text class="bp-lt" x="${r(ex + (dx < 0 ? -3 : 3))}" y="${r(ey + (dy > 0 ? 12 : -3))}" text-anchor="${dx < 0 ? 'end' : 'start'}">${ch}</text>`;
   }
@@ -132,14 +134,14 @@
     if (stem > 0) { rect(x - 4, y + R, 8, stem, P, I, 1.6); rect(x - 8, y + R + stem * .35, 16, 8, P, I, 1.3); if (!simple) for (const d of [-3, 3]) line(x + d, y + R + stem * .35, x + d, y + R + stem * .35 + 8, I, .7); }
     circle(x, y, R + 3, I, 2, P); circle(x, y, R, I, 1);
     group(x, y);
-    const n = simple ? 8 : 40, rr = R - 3, pt = (a, q) => `${r(Math.sin(a * deg) * q)} ${r(-Math.cos(a * deg) * q)}`;
+    const n = simple ? 8 : narrow ? 20 : 40, rr = R - 3, pt = (a, q) => `${r(Math.sin(a * deg) * q)} ${r(-Math.cos(a * deg) * q)}`;
     if (!simple) path(`M${pt(72, rr)}A${rr} ${rr} 0 0 1 ${pt(120, rr)}L${pt(120, rr - 5)}A${rr - 5} ${rr - 5} 0 0 0 ${pt(72, rr - 5)}Z`, I, .7, 1, HA);
     repeat(n + 1, i => {
       const a = -120 + 240 * i / n, big = i % (n / (simple ? 2 : 5)) === 0, mid = !simple && i % 4 === 0;
       rotate(a); line(0, -rr, 0, -rr + (big ? 8 : mid ? 5.5 : 3.5), I, big ? 1.3 : .7); end();
-      if (big && !simple && R >= 30) S += `<text class="bp-gn" x="${r(Math.sin(a * deg) * (rr - 13))}" y="${r(-Math.cos(a * deg) * (rr - 13) + 3)}" text-anchor="middle">${Math.round(i / n * 10)}</text>`;
+      if (big && !simple && !narrow && R >= 30) S += `<text class="bp-gn" x="${r(Math.sin(a * deg) * (rr - 13))}" y="${r(-Math.cos(a * deg) * (rr - 13) + 3)}" text-anchor="middle">${Math.round(i / n * 10)}</text>`;
     });
-    if (unit && R >= 30) note(0, R * .62, unit, 7);
+    if (unit && R >= 30 && !narrow) note(0, R * .62, unit, 7);
     moving('charge'); path(`M-2 ${r(R * .22)}L0 ${r(-rr + 5)}L2 ${r(R * .22)}Z`, I, 1, 1, I); end();
     circle(0, 0, 3.5, I, 1.3, P);
     end();
@@ -641,7 +643,11 @@
   /* what a station carries besides its body: its letter, and per machine a gauge, a spring, a scale, rivets, an angle or a radius */
   function extras(j, v) {
     const [tx, ty] = fam === 6 && j === 0 ? [170, v === 1 ? 0 : 10] : target(j, v);
-    part(tx, ty + 14, STN[TYPES[fam]][j]);
+    /* where a station's letter stands, when the usual place (below left) would sit on a line: the drum's ring, the throat valve's
+       stand, the horn's fins and bell, a valve's glass */
+    const [ox, oy, lx, ly] = { '6:1': [-4, -6, -46, -34], '6:3': [10, 2, 46, 40], '0:0': [0, 10, -44, -48], '0:1': [0, 30, -14, 112], '0:2': [-24, -8, -40, -30],
+      '0:3': [0, 20, 6, 70], '0:4': [0, 0, -60, -70], '4:1': [0, 0, -62, -20], '4:2': [0, 0, -62, -20], '4:3': [0, 0, -62, -20] }[fam + ':' + j] || [0, 14, -18, 26];
+    part(tx + ox, ty + oy, STN[TYPES[fam]][j], lx, ly);
     if (v === 1) return;
     const k = variant(), [l, u] = bounds(j), m = (l + u) / 2;
     if (fam === 0) {
@@ -654,7 +660,7 @@
       compass(x, 0, B, 130, j === 2);
       S += simple ? '' : `<path class="c" d="M${x} ${y - 16}V104"/>`;
       if (!simple) for (let yy = y + 64, i = 0; yy > 4; yy -= 6, i++) line(x + B, yy, x + B + (i % 5 ? 4 : 9), yy, I, .7);   // the tuning scale on the outer tine
-      if (j === 4) note(x + B + 12, y + 70, 'Hz', 10, 'start');
+      if (j === 4 && !narrow) note(x + B + 12, y + 70, 'Hz', 10, 'start');
     } else if (fam === 3) {
       if (j === 2) { gauge(488, -126, 30, 25, 'Wind gauge', 'mm'); rivets(456, 520, -65, 8); rivets(456, 520, 97, 8); }
       if (j === 1 && v === 0) { const delta = [67, -88, 0][k], top = [-97, -38, -116][k]; angle(228, top - 12, 64, 0, Math.atan2(delta, 220) / deg, Math.abs(Math.round(Math.atan2(delta, 220) / deg)) + '°'); }
@@ -727,7 +733,7 @@
   function build(k, v, simpler) {
     const sig = [k, L.key, v, simpler].join(':');
     if (cache.has(sig)) return cache.get(sig);
-    fam = TYPES.indexOf(k); K = L.key; simple = simpler;
+    fam = TYPES.indexOf(k); K = L.key; narrow = simpler; simple = false;
     const vv = { elev: 0, plan: 1, section: 2 }[v];
     const m = { sig, k, frame: capture(() => frame(vv)), st: [], parts: [], single: [], sparts: [], at: [0, 1, 2, 3, 4].map(j => target(j, vv)),
       x0: 95, x1: fam === 6 ? 902 : 885, one: SINGLE[fam] };

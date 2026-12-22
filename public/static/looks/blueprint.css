@@ -132,9 +132,15 @@
 .lk-on .bp-leg i { display: inline-block; min-width: 1.4em; color: var(--fg); font-style: italic; text-transform: none; }
 .lk-on .bp-leg[hidden] { display: none; }
 /* a narrow figure: the fine lines would merge, so they are left out */
+/* a phone's figure is about half the laptop's: the weights are scaled with it, so the fine parts keep their room (the balloons,
+   the dimension and the pen keep theirs, they are read, not drawn) */
 @container bp (max-width: 499px) {
-  .lk-on .bp-draw .f { display: none; }
-  .lk-on .bp-draw .o { stroke-width: 1.4; }
+  .lk-on .bp-draw .o { stroke-width: 1; }
+  .lk-on .bp-draw .d { stroke-width: .6; }
+  .lk-on .bp-draw :is(.f, .l, pattern path) { stroke-width: .4; }
+  .lk-on .bp-draw .c { stroke-width: .45; stroke-dasharray: 12 3 2 3; }
+  .lk-on .bp-draw .x { stroke-width: .35; stroke-dasharray: 3 2; }
+  .lk-on .bp-draw :is(.bp-bal .d, .bp-bal .l, .bp-dim .l, .bp-pen .c) { stroke-width: .8; }
   .lk-on .bp-draw text { font-size: 22px; }
   .lk-on .bp-draw .bp-dim text { font-size: 20px; }
 }
