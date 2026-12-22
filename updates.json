@@ -2,6 +2,18 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-22.1",
+      "security": true,
+      "lines": [
+        "Typing someone else’s email address no longer gets you their downloads, their superfan account or a place on the supporters’ wall. An address counts once a link sent to it has been opened.",
+        "A team member’s private links open only what that member may still give. Take a release or downloads away from them, and their links lose it too. Only you hand out stems.",
+        "On play money the shop is for you alone: visitors see the buy buttons once you switch to real money. Test orders open their downloads only for you, signed in.",
+        "Guesses at your admin password are limited to ten every 15 minutes from one place. Please still make it long: four or more words. When you change it in Cloudflare, every device signed in with the old one is signed out.",
+        "Promo pool: after feedback, the download link now goes to the address by email, so nobody can unlock downloads by typing someone else’s address. This needs email (Admin → Set-up → Email & alerts).",
+        "Plays, QR scans, search and the newsletter form are braked, so one visitor can’t use up your site’s free daily allowance or send your sign-up mail to strangers."
+      ]
+    },
+    {
       "version": "2026-12-20.1",
       "date": "2026-12-21",
       "lines": [
