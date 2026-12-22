@@ -36,6 +36,9 @@ function mycelPlayer(o) {
   A.setAttribute('playsinline', ''); A.hidden = true; document.body.append(A);
   const Q = { list: [], i: -1, ctx: null };
   const cur = () => Q.list[Q.i];
+  /* the playing track's waveform (0–100 a point, as drawn in the bar), for designs that move with the sound
+     (looks/base.js, level): read from what the page already has, never from the audio itself */
+  A.mycelPeaks = () => { const t = cur(); return t && !t.remote && t.peaks?.length ? t.peaks : null; };
   const native = {
     kind: 'audio',
     get paused() { return A.paused; }, play() { A.play().catch(() => {}); }, pause() { A.pause(); },

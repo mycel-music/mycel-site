@@ -5,7 +5,7 @@
    figure under its cover. The releases are numbered channels (signal.css), and the player gets a round time dial that
    seeks: a real slider (role=slider, arrow keys, drag, at least 44 px), with the time inside it.
    Ink is the page's accent, a few rings the text colour; drawn at most a few times a second, and with calm motion only
-   when the position has moved a clear step. */
+   when the position has moved a clear step. While a song plays, the figure breathes with how loud it is (breathe()). */
 (() => {
   const L = window.mycelLook, $ = (s, el = document) => el.querySelector(s);
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -64,6 +64,16 @@
     const wait = 110 - (performance.now() - last);   // a few drawings a second at most
     if (wait > 0 && !force) { if (!timer) timer = setTimeout(() => { timer = 0; paint(); }, wait); return; }
     drawn = key; last = performance.now(); figure(cv, u.seed, u.p);
+  }
+
+  /* the figure breathes with the sound (now.level, from base.js): its picture is not drawn again, only scaled, which
+     the browser does without repainting. Still when paused, without a waveform and with calm motion */
+  let breath = '';
+  function breathe(now) {
+    /* never larger than drawn (nothing may reach past the screen's edge): quiet, it settles to 95 %; loud, it fills out */
+    const s = L.reduced.matches || !now.playing ? 1 : .95 + .05 * Math.min(1, .65 * now.level + .35 * now.level_slow), v = s === 1 ? '' : `scale(${s.toFixed(4)})`;
+    if (v === breath) return; breath = v;
+    for (const cv of document.querySelectorAll('[data-look-own="signal-figure"] canvas')) cv.style.transform = v;
   }
 
   /* ------------------------------------------------------------ the listen block on the home page */
@@ -160,7 +170,7 @@
       }
       drawn = ''; paint(true); listen(); onAir(L.now());
     },
-    tick(now) { paint(); listen(); dialTick(now); onAir(now); },
+    tick(now) { paint(); breathe(now); listen(); dialTick(now); onAir(now); },
     theme() { drawn = ''; paint(true); },
   });
 })();

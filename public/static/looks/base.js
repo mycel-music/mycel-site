@@ -19,7 +19,8 @@
 
    A design's script:  mycelLook.use({ view(where), tick(now), theme() })
      view(where)  the page was drawn (where: 'home', 'release', 'signin', 'other'); add your own pieces here
-     tick(now)    the music moved: { t, dur, p (0–1), playing, title, release, n (a number for this track) }
+     tick(now)    the music moved: { t, dur, p (0–1), playing, title, release, n (a number for this track),
+                  level (0–1, how loud it is now), level_slow (0–1, the same over about 2 s) }
      theme()      light and dark were switched
    and has:  key (the artist's number for drawings), rand(seed), css(name) → a colour token, reduced (calm motion),
              dark(), seek(p), toggle(), next(), prev(), el(tag, attrs, …kids), own(el) */
@@ -86,12 +87,29 @@
     .observe(document.body, { childList: true, subtree: true });
   new MutationObserver(() => { call('theme'); feed(); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 
-  /* the music: where it is, read from the player's own audio element and its bar */
-  let state = { t: 0, dur: 0, p: 0, playing: false, title: '', release: '', n: 0 }, frame = 0;
+  /* the music: where it is, read from the player's own audio element and its bar.
+     How loud: level is read from the playing track's waveform (the peaks the page already has for the bar,
+     a.mycelPeaks() in player.js) at the playing position, between two points of it. Never from the sound: the audio
+     is not routed through Web Audio, which on phones can silence playback, stop it with the screen locked and needs
+     each file's server to allow it; playback never depends on a design. It is computed here only, once a frame while
+     playing, and designs only read it:
+       level       quick to rise (about 80 ms) and slower to fall (about 300 ms), so a design doesn't flicker
+       level_slow  over about 2 s, for heavy things
+     Both are 0 when nothing plays, when paused, and for a track without a waveform (embedded players, a waveform not
+     yet loaded): a design then moves with the position only. Paused, a hidden tab or calm motion: no loop, as before
+     (the level then moves only with the player's own time updates). */
+  const TAU = { up: .08, down: .3, slow: 2 };
+  let state = { t: 0, dur: 0, p: 0, playing: false, title: '', release: '', n: 0, level: 0, level_slow: 0 }, frame = 0, fed = 0;
+  const peakAt = (pk, p) => { const x = Math.min(pk.length - 1, Math.max(0, p * pk.length - .5)), i = Math.floor(x), f = x - i;
+    return Math.min(1, Math.max(0, ((+pk[i] || 0) * (1 - f) + (+pk[Math.min(pk.length - 1, i + 1)] || 0) * f) / 100)); };
+  const ease = (from, to, dt, tau) => from + (to - from) * (1 - Math.exp(-dt / tau));
   function feed() {
     const a = L.audio(), title = $('#pl-title')?.textContent || '', release = $('#pl-ctx')?.textContent || '';
-    const dur = a && Number.isFinite(a.duration) ? a.duration : 0, t = a ? a.currentTime || 0 : 0;
-    state = { t, dur, p: dur ? Math.min(1, t / dur) : 0, playing: !!a && !a.paused, title, release, n: hash(title + '\n' + release) };
+    const dur = a && Number.isFinite(a.duration) ? a.duration : 0, t = a ? a.currentTime || 0 : 0, p = dur ? Math.min(1, t / dur) : 0, playing = !!a && !a.paused;
+    const now = performance.now(), dt = Math.min(1, Math.max(0, (now - (fed || now)) / 1000)); fed = now;
+    const pk = playing && dur ? a.mycelPeaks?.() : null, raw = pk ? peakAt(pk, p) : 0;
+    const level = !pk ? 0 : dt ? ease(state.level, raw, dt, raw > state.level ? TAU.up : TAU.down) : raw, level_slow = !pk ? 0 : ease(state.level_slow, raw, dt, TAU.slow);
+    state = { t, dur, p, playing, title, release, n: hash(title + '\n' + release), level, level_slow };
     root.toggleAttribute('data-look-playing', state.playing);
     call('tick', state);
   }
