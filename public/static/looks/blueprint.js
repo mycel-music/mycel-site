@@ -1,334 +1,753 @@
 /* Blueprint (static/look.js, DESIGNS.blueprint; blueprint.css arranges the page). The page is a drawing sheet: solid paper
    (cyanotype, or drafting film in the light version), a border with grid references, and one sound machine of the artist's
    own, drawn in elevation (Plan and Section on two tabs). The key deals one of six types and builds an individual of it,
-   the same on every visit; a seventh, the Subsonic projector, is only ever picked (Admin → Look, look_machine). The tracks
-   of the release that leads are the machine's parts list: balloons point from parts to rows, the playing one is the only
-   accent; the drawing is inked as far as the song has come, and one dimension follows the position. Calm motion: the
-   finished drawing, the state only.
-   Line weights are three, used strictly: outline (o), detail (d), fine and dimension (f, c). On a figure under 500 px the
-   fine lines are left out (blueprint.css), so ribs never merge into a grey. Plan and Section are worked out from the parts
-   the elevation drew (shape, place, depth), so every machine has all three views in the same hand. */
+   the same on every visit; a seventh, the Subsonic projector, is only ever picked (Admin → Look, look_machine).
+   The machine is five stations on a frame, and the release that leads builds it: its tracks are the parts list, each
+   track one station (past five tracks the stations are assemblies A–E). Before anything has played the machine is a faint
+   construction drawing, its stations pulled apart along the centre line; while a track plays its station travels into
+   place and is inked as far as the song has come; what was heard on this visit stays (in this page's memory only), and at
+   the end of the release the whole apparatus stands. A single is one station, which assembles from its own pieces. The
+   dimension under the machine follows the position. Calm motion: a station is in place or not, nothing travels.
+   The drawing is the one the owner approved in the design draft, rebuilt here: three line weights used strictly, outline
+   (o), detail (d) and fine (f), with hatching for cut surfaces in Section; on a figure under 500 px a simpler line set. */
 (() => {
   const L = window.mycelLook, $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const TYPES = ['horn', 'loop', 'fork', 'bellows', 'valve', 'pin'];
+  const TYPES = ['horn', 'loop', 'fork', 'bellows', 'valve', 'pin', 'subsonic'];
   const NAMES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic projector' };
-  const PARTS = { horn: ['Inlet', 'Fin stack', 'Rotor', 'Coupling', 'Bell'], loop: ['Feed reel', 'Tensioner', 'Head block', 'Capstan', 'Take-up reel'],
-    fork: ['Bass fork', 'Tenor fork', 'Centre fork', 'Alto fork', 'Treble fork'], bellows: ['Wind chest', 'Bellows', 'Air gate', 'Reed bank', 'Flue bank'],
-    valve: ['Input coil', 'Driver', 'Power valve', 'Rectifier', 'Output coil'], pin: ['Flywheel', 'Governor', 'Pin drum', 'Escapement', 'Crank'],
-    subsonic: ['Charger', 'Bass drum', 'Return bow', 'Trunnion', 'Projector bell'] };
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  const n = v => Math.round(v * 10) / 10;
-  const W = 1000, H = 540, BASE = 400, PY = 270;   // the sheet's units: the base plate's top, the plan's centre line
+  const r = v => Math.round(v * 100) / 100;
+  const W = 1000, H = 540, OY = 292;   // the sheet's units; the machine's centre line lies OY below its top
+  const SPREAD = 34;                   // how far apart the stations stand before they are built, per station from the middle
 
   /* which machine: picked in the admin (--bp-machine), tried in a preview (?bpm=), else dealt by the key */
-  function kind() {
-    const q = new URLSearchParams(location.search).get('bpm'), set = L.css('bp-machine');
-    const k = NAMES[q] ? q : NAMES[set] ? set : TYPES[(L.key + 3) % 6];
-    return k;
-  }
-  const variant = () => Math.floor(L.key / 23) % 3;   // the main form
-  const fitting = () => (variant() + (Math.floor(L.key / 10) % 3 === 0 ? 1 : 0)) % 3;   // the fittings, a second choice
+  const kind = () => { const q = new URLSearchParams(location.search).get('bpm'), set = L.css('bp-machine'); return NAMES[q] ? q : NAMES[set] ? set : TYPES[(L.key + 3) % 6]; };
+  let fam = 0, K = 1, simple = false;
+  const variant = () => Math.floor(K / 23) % 3;   // the main form
+  const fitting = () => (variant() + (Math.floor(K / 10) % 3 === 0 ? 1 : 0)) % 3;   // the fittings, a second choice
+  const rnd = n => { const x = Math.sin(n * 274.8701) * 34712; return x - Math.floor(x); };
+  const repeat = (n, fn) => { for (let j = 0; j < n; j++) fn(j); };
+  /* the name plate: the artist's initials and the key */
+  const ref = () => { const t = (($('#top .brand') || $('#top a'))?.textContent || 'My music').trim().split(/\s+/).filter(Boolean);
+    return ((t[0]?.[0] || 'M') + (t[1]?.[0] || t[0]?.[1] || 'Y')).toUpperCase() + '–' + String(K % 100).padStart(2, '0'); };
 
-  /* ------------------------------------------------------------ drawing: strings of SVG and the parts, for plan and section */
-  let S = '', parts = [], anchors = [];
-  const ln = (x1, y1, x2, y2, c = 'd') => { S += `<path class="${c}" d="M${n(x1)} ${n(y1)}L${n(x2)} ${n(y2)}"/>`; };
-  const pa = (d, c = 'd') => { S += `<path class="${c}" d="${d}"/>`; };
-  const ci = (x, y, r, c = 'd') => { S += `<circle class="${c}" cx="${n(x)}" cy="${n(y)}" r="${n(r)}"/>`; };
-  const re = (x, y, w, h, c = 'd') => { S += `<rect class="${c}" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/>`; };
-  const circlePath = (x, y, r) => `M${n(x - r)} ${n(y)}a${n(r)} ${n(r)} 0 1 0 ${n(2 * r)} 0a${n(r)} ${n(r)} 0 1 0 ${n(-2 * r)} 0Z`;
-  const poly = pts => 'M' + pts.map(p => n(p[0]) + ' ' + n(p[1])).join('L') + 'Z';
-  /* a body along a centre line: points of the line, their half width; gives the outline, and rings across it */
-  function along(line, half, rings = 0, ribs = 0) {
-    const L2 = [], R2 = [], norm = [];
-    for (let i = 0; i < line.length; i++) {
-      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], m = Math.hypot(dx, dy) || 1;
-      const nx = -dy / m, ny = dx / m, h = half(i / (line.length - 1)); norm.push([nx, ny, h]);
-      L2.push([line[i][0] + nx * h, line[i][1] + ny * h]); R2.push([line[i][0] - nx * h, line[i][1] - ny * h]);
+  /* ------------------------------------------------------------ the pen: SVG as a string, in three weights */
+  const I = 'I', P = 'P', HA = 'H';   // ink, paper (a filled body that hides what is behind it), hatch (a cut surface)
+  let S = '';
+  const wc = w => w >= 1.5 ? 'o' : w >= 1 ? 'd' : 'f';
+  const fc = f => f === P ? ' p' : f === HA ? ' h' : f === I ? ' k' : '';
+  const op = o => o < 1 ? ` opacity="${o}"` : '';
+  const group = (x = 0, y = 0, z = 1) => { S += `<g transform="translate(${r(x)} ${r(y)})${z !== 1 ? ` scale(${z})` : ''}">`; };
+  const end = () => { S += '</g>'; };
+  const rotate = deg => { S += `<g transform="rotate(${r(deg)})">`; };
+  const path = (d, c = I, w = 1, o = 1, f = 'none', attr = '') => { S += `<path class="${wc(w)}${fc(f)}" d="${d}"${op(o)} ${attr}/>`; };
+  const line = (x, y, b, t, c = I, w = 1, o = 1, dash = '') => { S += `<path class="${dash ? 'c' : wc(w)}" d="M${r(x)} ${r(y)}L${r(b)} ${r(t)}"${op(o)}/>`; };
+  const rect = (x, y, w, h, f = 'none', c = I, l = 1, o = 1, attr = '') => { if (h < 0) { y += h; h = -h; } if (w < 0) { x += w; w = -w; }
+    S += `<rect class="${wc(l)}${fc(f)}" x="${r(x)}" y="${r(y)}" width="${r(w)}" height="${r(h)}"${op(+o)} ${attr}/>`; };
+  const circle = (x, y, b, c = I, w = 1, f = 'none', o = 1) => { S += `<circle class="${wc(w)}${fc(f)}" cx="${r(x)}" cy="${r(y)}" r="${r(Math.abs(b))}"${op(o)}/>`; };
+  const oval = (x, y, w, h, pen = 1, fill = 'none') => { S += `<ellipse class="${wc(pen)}${fc(fill)}" cx="${r(x)}" cy="${r(y)}" rx="${r(w)}" ry="${r(h)}"/>`; };
+  const txt = (x, y, t, z = 13) => { S += `<text class="bp-plate" x="${r(x)}" y="${r(y)}" text-anchor="middle" style="font-size:${z}px">${t}</text>`; };
+  const capture = fn => { const before = S; S = ''; fn(); const c = S; S = before; return c; };
+  const axial = (x, y, X, Y) => line(x, y, X, Y, I, .8, .58, 'dash');
+  const screw = (x, y, b = 4) => { circle(x, y, b, I, 1, P); line(x - b * .7, y + b * .7, x + b * .7, y - b * .7, I, 1); };
+  function washer(x, w, h, heavy = 1.6) {
+    rect(x, -h, w, h * 2, P, I, heavy);
+    if (!simple) for (const i of [h * .25, h * .43, h * 1.72]) line(x, i - h, x + w, i - h, I, .65, .85);
+  }
+  /* a pipe: nested strokes cut a clear bore through its bends (these strokes scale with the drawing: they are its body) */
+  function pipe(d, width, v) {
+    const bore = width - 3.5, layers = [[width, 'pi'], [bore, 'pp']];
+    if (v === 2) layers.push([bore, 'ph'], [bore - 8, 'pp']);
+    for (const [w, c] of layers) if (w > 0) S += `<path class="${c}" d="${d}" style="stroke-width:${r(w)}"/>`;
+    if (!simple) S += `<path class="${v === 2 ? 'c' : 'f'}" d="${d}" opacity=".66"/>`;
+  }
+  /* the projector's moving pieces: the charge dial and its travelling mark follow the position (tick) */
+  const moving = name => { S += `<g class="bp-mv" data-mv="${name}">`; };
+
+  /* ------------------------------------------------------------ the seven machines, station by station (j 0–4), in three
+     views (v: 0 elevation, 1 plan, 2 section). Every station keeps its place on one longitudinal datum, y 0 the centre line */
+  const spans = [[108, 200, 360, 503, 603, 881], [100, 360, 433, 547, 620, 880], [110, 262, 414, 566, 718, 870], [100, 228, 448, 528, 704, 880],
+    [100, 270, 410, 570, 710, 880], [100, 340, 402, 666, 752, 880], [100, 238, 440, 588, 656, 902]];
+  const bounds = j => spans[fam].slice(j, j + 2);
+
+  function wheel(x, y, R, n, holes = false) {
+    group(x, y);
+    for (const b of [R, R - 6, R * .83, R * .72]) circle(0, 0, b, I, b === R ? 2 : 1, P);
+    repeat(n, i => {
+      rotate(360 * i / n);
+      if (holes) circle(R * .47, 0, R * Math.min(.18, 1.15 / n), I, 1.6, P);
+      else { path(`M0 -12L${r(R * .71)} -5V5L0 12Z`, I, 1.6, 1, P); if (!simple) line(0, 0, R * .69, 0, I, .8); }
+      if (!simple) screw(R - 12, 0, 3);
+      end();
+    });
+    circle(0, 0, R * .24, I, 2, P); circle(0, 0, R * .19); screw(0, 0, R * .09);
+    end();
+  }
+
+  /* 0 · horn resonator */
+  function horn(id, v, isolated) {
+    const k = variant(), kit = fitting();
+    if (id === 4) {
+      if (k === 1 && v !== 1) { pipe('M606 -67H588V67H606', 19, v); for (const y of [-67, 67]) { group(0, y); hornBody(id, v, isolated); end(); } }
+      else { group(603, 0); rotate(k === 2 && v !== 1 ? -10 : 0); group(-603, 0); hornBody(id, v, isolated); end(); end(); end(); }
+      return;
     }
-    const d = poly([...L2, ...R2.reverse()]); R2.reverse();
-    for (let k = 1; k < rings; k++) { const i = Math.round(k / rings * (line.length - 1)); ln(L2[i][0], L2[i][1], R2[i][0], R2[i][1], k % 2 ? 'f' : 'd'); }
-    for (let k = 1; k < ribs; k++) { const f = k / ribs * 2 - 1; pa('M' + line.map((p, i) => n(p[0] + norm[i][0] * norm[i][2] * f) + ' ' + n(p[1] + norm[i][1] * norm[i][2] * f)).join('L'), 'f'); }
-    return d;
-  }
-  /* a part: its outline in the elevation (o), and what plan and section need. k: rect (a box), round (a wheel or a drum facing
-     us), up (a body standing up: a valve, a pipe, a post), path (any outline). st: the station it belongs to (0–4) */
-  function part(o) {
-    const d = o.d || (o.k === 'round' ? circlePath(o.x + o.w / 2, o.y + o.h / 2, o.w / 2) : `M${n(o.x)} ${n(o.y)}h${n(o.w)}v${n(o.h)}h${n(-o.w)}Z`);
-    pa(d, 'o'); parts.push({ dp: Math.min(o.w, o.h, 120), ...o, d });
-    if (o.st != null && !anchors[o.st]) anchors[o.st] = [o.ax ?? o.x + o.w / 2, o.ay ?? o.y + o.h / 2];
-    return d;
-  }
-  const screw = (x, y) => { ci(x, y, 4, 'f'); ln(x - 2.6, y + 2.6, x + 2.6, y - 2.6, 'f'); };
-  function wheel(x, y, r, spokes = 6, st, holes) {
-    part({ k: 'round', x: x - r, y: y - r, w: 2 * r, h: 2 * r, st, dp: Math.max(18, r * .35), hollow: true });
-    ci(x, y, r * .86, 'f'); ci(x, y, r * .2, 'd'); ci(x, y, r * .08, 'f');
-    if (holes) for (let i = 0; i < spokes; i++) { const a = i / spokes * 6.283 - 1.57; ci(x + Math.cos(a) * r * .54, y + Math.sin(a) * r * .54, r * .17, 'd'); }
-    else for (let i = 0; i < spokes; i++) { const a = i / spokes * 6.283 + .3; ln(x + Math.cos(a) * r * .2, y + Math.sin(a) * r * .2, x + Math.cos(a) * r * .86, y + Math.sin(a) * r * .86, 'd'); }
-  }
-  function plate(x0, x1, y = BASE) {
-    part({ k: 'rect', x: x0, y, w: x1 - x0, h: 12, dp: 230, solid: true });
-    for (const x of [x0 + 14, x1 - 34]) re(x, y + 12, 20, 7, 'd');
-    for (let x = x0 + 24; x < x1 - 10; x += 60) screw(x, y + 6);
-  }
-  const ribs = (x, y, w, h, gap, vertical = true) => { for (let k = 1, t = gap; t < (vertical ? w : h) - 2; t += gap, k++) vertical ? ln(x + t, y + 2, x + t, y + h - 2, k % 3 ? 'f' : 'd') : ln(x + 2, y + t, x + w - 2, y + t, k % 3 ? 'f' : 'd'); };
-  const flare = (x, cy, len, h0, h1, rise = 0, flip = 1) => {   // a horn: from h0 at x to h1 wide, straight or bending up by `rise`
-    const pts = []; for (let i = 0; i <= 24; i++) { const t = i / 24; pts.push([x + flip * len * t, cy - rise * t ** 2.2]); }
-    return along(pts, t => h0 / 2 + (h1 / 2 - h0 / 2) * t ** 2.6, 7, 5);
-  };
-
-  /* ------------------------------------------------------------ the machines, in elevation */
-  const B = {
-    horn(v, f, r) {
-      plate(90, 520);
-      part({ k: 'rect', x: 70, y: 285, w: 48, h: 64, st: 0 }); ribs(70, 285, 48, 64, 6);
-      part({ k: 'rect', x: 118, y: 245, w: 176, h: 140, st: 1, solid: true }); ribs(118, 245, 176, 140, 8);
-      for (const x of [140, 250]) pa(`M${x} 385l-8 15h44l-8-15`, 'd');
-      part({ k: 'rect', x: 300, y: 232, w: 132, h: 166, st: 2 });
-      re(300, 232, 12, 166); re(420, 232, 12, 166);
-      if (f === 2) wheel(366, 315, 52, 7, undefined, false);
-      else for (let y = 252; y < 386; y += 16) for (let x = 324; x < 412; x += 16) ci(x, y, 2.2, 'f');
-      part({ k: 'rect', x: 436, y: 287, w: 66, h: 58, st: 3 }); ribs(436, 287, 66, 58, 7);
-      const L0 = 340 + r() * 50;
-      if (v === 1) { for (const cy of [252, 382]) part({ k: 'path', d: flare(502, cy, L0, 34, 150 + r() * 20), x: 502, y: cy - 85, w: L0, h: 170, st: 4, hollow: true, ax: 502 + L0 * .8, ay: cy }); }
-      else part({ k: 'path', d: flare(502, 316, L0, 40, 290 + r() * 30, v === 2 ? 150 : 0), x: 502, y: 160, w: L0, h: 310, st: 4, hollow: true, ax: 502 + L0 * .85, ay: v === 2 ? 200 : 316 });
-      if (f === 0) for (const k of [0, 1]) pa(`M${92 + k * 12} 285V${210 - k * 12}Q${100 + k * 12} ${190 - k * 12} ${140} ${190 - k * 12}H${330 - k * 10}Q${366} ${190 - k * 12} ${366} ${222}V232`, k ? 'f' : 'd');
-      if (f === 1) for (const x of [160, 236]) { part({ k: 'up', x, y: 150, w: 22, h: 95 }); re(x - 6, 142, 34, 10); ribs(x, 150, 22, 95, 12, false); }
-    },
-    loop(v, f, r) {
-      plate(80, 930);
-      const reel = (x, y, R, st) => { wheel(x, y, R, 5 + (st % 2), st, st === 0 ? v !== 2 : v === 2 ? true : r() > .4); re(x - 12, y + R, 24, BASE - y - R, 'd'); };
-      if (v === 1) { reel(185, 205, 62, 0); reel(185, 335, 62); } else reel(200, 270, 112, 0);
-      if (v === 2) { reel(815, 205, 62, 4); reel(815, 335, 62); } else reel(800, 270, 112, 4);
-      wheel(338, 330, 22, 4, 1, true); ln(338, 352, 338, BASE);
-      part({ k: 'rect', x: 430, y: 300, w: 140, h: 98, st: 2, solid: true }); re(474, 286, 52, 14); ln(500, 286, 500, 300, 'f'); ribs(430, 330, 140, 68, 12, false);
-      if (f === 1) { ln(500, 286, 500, 214); wheel(500, 190, 26, 4, undefined, true); }
-      if (f === 2) { wheel(452, 282, 15, 3, undefined, true); wheel(548, 282, 15, 3, undefined, true); }
-      wheel(650, 350, 22, 3, 3, true); ci(682, 350, 13, 'd');
-      const top = f === 1 ? 166 : 268;
-      pa(`M${v === 1 ? 185 : 200} ${v === 1 ? 143 : 158}L338 308L${f === 1 ? 476 : 474} ${top}L${f === 1 ? 524 : 526} ${top}L650 328L${v === 2 ? 815 : 800} ${v === 2 ? 143 : 158}`, 'd');
-    },
-    fork(v, f, r) {
-      plate(80, 930);
-      for (let i = 0; i < 5; i++) {
-        const t = i / 4, hgt = v === 0 ? 270 - t * 140 : v === 1 ? 140 + Math.sin(t * Math.PI) * 130 : 130 + t * 140, w = 46 + (v === 1 ? 10 : 18 - t * 16), x = 130 + i * 175 + (r() - .5) * 10;
-        const y0 = BASE - 60 - hgt, th = 11, R = w / 2;
-        const d = `M${n(x - R)} ${n(y0)}V${n(y0 + hgt - R)}A${n(R)} ${n(R)} 0 0 0 ${n(x + R)} ${n(y0 + hgt - R)}V${n(y0)}h${-th}V${n(y0 + hgt - R)}A${n(R - th)} ${n(R - th)} 0 0 1 ${n(x - R + th)} ${n(y0 + hgt - R)}V${n(y0)}Z`;
-        part({ k: 'fork', d, x: x - R, y: y0, w: 2 * R, h: hgt, st: i, th, ay: y0 + hgt * .55 });
-        part({ k: 'up', x: x - 6, y: y0 + hgt, w: 12, h: 38, solid: true }); re(x - 26, BASE - 22, 52, 22, 'd'); screw(x - 16, BASE - 11); screw(x + 16, BASE - 11);
-        const fy = y0 + 18 + r() * 20;
-        if (f === 0) { re(x - R - 4, fy, th + 8, 18); re(x + R - th - 4, fy, th + 8, 18); }
-        if (f === 1) { ci(x - R + th / 2, fy + 8, 9); ci(x + R - th / 2, fy + 8, 9); }
-        if (f === 2) for (const dy of [0, 12]) { re(x - R - 3, fy + dy, th + 6, 6, 'f'); re(x + R - th - 3, fy + dy, th + 6, 6, 'f'); }
-        if (i % 2 === (v % 2)) { const R2 = R - th - 5; if (R2 > 9) pa(`M${n(x - R2)} ${n(y0 + 30)}V${n(y0 + hgt - R)}A${n(R2)} ${n(R2)} 0 0 0 ${n(x + R2)} ${n(y0 + hgt - R)}V${n(y0 + 30)}`, 'f'); }
-      }
-    },
-    bellows(v, f, r) {
-      plate(70, 940);
-      part({ k: 'rect', x: 80, y: 250, w: 120, h: 150, st: 0, solid: true }); re(92, 262, 96, 30, 'f');
-      if (f === 0) wheel(140, 345, 40, 6);
-      if (f === 1) { wheel(118, 350, 22, 5); wheel(162, 350, 22, 5); wheel(140, 312, 16, 4); }
-      if (f === 2) for (const x of [96, 134, 172]) { part({ k: 'up', x: x - 7, y: 160, w: 18, h: 90 }); re(x - 10, 152, 24, 8); }
-      const yl = v === 0 ? 210 : v === 1 ? 290 : 250, yr = v === 0 ? 290 : v === 1 ? 210 : 250, folds = 12;
-      let d = `M210 ${yl}`, d2 = '';
-      for (let i = 1; i <= folds; i++) { const x = 210 + i * 200 / folds, y = yl + (yr - yl) * i / folds; d += `L${n(x - 100 / folds)} ${n(y + (i % 2 ? 14 : 0))}L${n(x)} ${n(y)}`; d2 += `M${n(x)} ${n(y)}V${BASE}`; }
-      part({ k: 'path', d: d + `L410 ${BASE}H210Z`, x: 210, y: Math.min(yl, yr), w: 200, h: BASE - Math.min(yl, yr), st: 1, hollow: true });
-      pa(d2, 'f'); re(206, yl - 8, 10, 8); re(404, yr - 8, 10, 8);
-      part({ k: 'rect', x: 418, y: 300, w: 56, h: 100, st: 2 }); ci(446, 340, 14, 'd'); ln(436, 330, 456, 350, 'f');
-      const bank = (x0, x1, count, tall, st, wide) => { for (let i = 0; i < count; i++) {
-        const t = i / Math.max(1, count - 1), shape = v === 0 ? 1 - t * .6 : v === 1 ? .4 + t * .6 : .7 + Math.sin(t * Math.PI) * .3, hgt = tall * shape, w = wide, x = x0 + (x1 - x0 - w) * t;
-        const y = BASE - 10 - hgt;
-        part({ k: 'up', d: `M${n(x + w * .3)} ${BASE - 10}L${n(x)} ${n(y + hgt * .72)}V${n(y)}H${n(x + w)}V${n(y + hgt * .72)}L${n(x + w * .7)} ${BASE - 10}Z`, x, y, w, h: hgt, st: i === Math.floor(count / 2) ? st : undefined, hollow: true });
-        ln(x + 3, y + hgt * .72 - 8, x + w - 3, y + hgt * .72 - 8, 'f'); re(x + w * .25, y + hgt * .6, w * .5, 8, 'd'); } };
-      bank(486, 690, 5 + (L.key % 3), 230, 3, 26); bank(708, 930, 6 + (L.key >> 3) % 4, 190, 4, 18);
-    },
-    valve(v, f, r) {
-      plate(80, 930);
-      const coil = (x, st) => {
-        if (f === 0) { part({ k: 'rect', x, y: 270, w: 120, h: 130, st, solid: true }); ribs(x, 270, 120, 130, 7, false); re(x - 6, 262, 132, 10); }
-        if (f === 1) { wheel(x + 60, 330, 62, 16, st); for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283; ln(x + 60 + Math.cos(a) * 30, 330 + Math.sin(a) * 30, x + 60 + Math.cos(a) * 52, 330 + Math.sin(a) * 52, 'f'); } }
-        if (f === 2) for (let k = 0; k < 3; k++) { part({ k: 'rect', x: x + 6, y: 360 - k * 46, w: 108, h: 40, st: k ? undefined : st, solid: true }); ribs(x + 6, 360 - k * 46, 108, 40, 6, false); }
-      };
-      coil(90, 0); coil(800, 4);
-      const valve = (cx, w, hgt, st) => {
-        const x = cx - w / 2, y = BASE - 24 - hgt;
-        part({ k: 'up', d: `M${n(x)} ${BASE - 24}V${n(y + hgt * .38)}C${n(x)} ${n(y + hgt * .08)} ${n(x + w * .2)} ${n(y)} ${n(cx)} ${n(y)}C${n(x + w * .8)} ${n(y)} ${n(x + w)} ${n(y + hgt * .08)} ${n(x + w)} ${n(y + hgt * .38)}V${BASE - 24}Z`, x, y, w, h: hgt, st, hollow: true });
-        re(x - 8, BASE - 24, w + 16, 24, 'd'); re(cx - w * .28, y + hgt * .3, w * .56, hgt * .5, 'd'); ribs(cx - w * .28, y + hgt * .3, w * .56, hgt * .5, 7);
-        ln(cx, y - 14, cx, y + 6, 'd'); ci(cx, y - 18, 4, 'd');
-      };
-      const xs = v === 0 ? [[300, 92, 190, 1], [500, 110, 240, 2], [700, 92, 190, 3]] : v === 1 ? [[270, 54, 120, 1], [345, 54, 120], [500, 110, 240, 2], [655, 54, 120, 3], [730, 54, 120]] : [[290, 96, 210, 1], [450, 70, 160, 2], [550, 70, 160], [710, 96, 210, 3]];
-      for (const [cx, w, h2, st] of xs) valve(cx, w, h2 * (.94 + r() * .1), st);
-    },
-    pin(v, f, r) {
-      plate(70, 940);
-      if (f === 0) wheel(170, 290, 96, 6, 0);
-      if (f === 1) { wheel(130, 260, 46, 5, 0); wheel(220, 260, 46, 5); wheel(130, 352, 40, 5); wheel(220, 352, 40, 5); }
-      if (f === 2) { wheel(170, 210, 58, 6, 0); wheel(170, 338, 58, 6); ln(170, 268, 170, 280); }
-      part({ k: 'up', x: 290, y: 220, w: 22, h: 180, st: 1, solid: true }); ln(301, 236, 270, 270); ln(301, 236, 332, 270); ci(270, 276, 10); ci(332, 276, 10);
-      const drums = v + 1, room = 380, dw = (room - (drums - 1) * 20) / drums, pins = L.rand(L.key ^ 0x9e1);
-      for (let i = 0; i < drums; i++) {
-        const x = 350 + i * (dw + 20); part({ k: 'round', d: `M${n(x)} 240h${n(dw)}v150h${n(-dw)}Z`, x, y: 240, w: dw, h: 150, st: i === Math.floor((drums - 1) / 2) ? 2 : undefined, dp: 150, solid: true });
-        re(x - 6, 234, dw + 12, 8, 'd'); re(x - 6, 388, dw + 12, 8, 'd');
-        for (let y = 252; y < 384; y += 11) for (let px = x + 8; px < x + dw - 4; px += 11) if (pins() > .62) ci(px, y, 1.8, 'f');
-      }
-      ln(260, 315, 780, 315, 'c');
-      part({ k: 'round', x: 760, y: 270, w: 86, h: 86, st: 3, dp: 20 }); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; ln(803 + Math.cos(a) * 36, 313 + Math.sin(a) * 36, 803 + Math.cos(a) * 43, 313 + Math.sin(a) * 43, 'd'); }
-      pa('M773 262L803 248L833 262L823 270L803 260L783 270Z', 'd');
-      part({ k: 'rect', x: 866, y: 300, w: 18, h: 100, st: 4, solid: true }); pa('M875 300V250H925V230', 'o'); re(915, 206, 20, 26, 'd');
-    },
-    subsonic(v, f, r) {
-      /* a carriage on wheels instead of a plate: two or three axles, as the fittings say */
-      part({ k: 'rect', x: 80, y: 376, w: 700, h: 16, dp: 200, solid: true });
-      const axles = f === 2 ? [150, 430, 710] : [170, 690], wr = f === 2 ? 40 : 48;
-      for (const x of axles) wheel(x, 392 + wr * .55, wr, 8);
-      if (f === 1) wheel(130, 310, 50, 6, 0);
-      else { const d = Array.from({ length: 9 }, (_, i) => `L${100 + i * 9 + (i % 2 ? 5 : 0)} ${i % 2 ? 266 : 260 + i}`).join('');
-        part({ k: 'path', d: `M96 266${d}L180 262V376H96Z`, x: 96, y: 256, w: 84, h: 120, st: 0, hollow: true }); ribs(96, 270, 84, 106, 9); }
-      ln(150, 256, 150, 214, 'd'); part({ k: 'round', x: 122, y: 160, w: 56, h: 56, dp: 18 }); ci(150, 188, 22, 'f');
-      for (let i = 0; i <= 8; i++) { const a = (-120 + i * 30) * Math.PI / 180; ln(150 + Math.sin(a) * 20, 188 - Math.cos(a) * 20, 150 + Math.sin(a) * 25, 188 - Math.cos(a) * 25, 'f'); }
-      S += '<path class="o bp-needle" d="M150 188L150 168" transform="rotate(-120 150 188)"/>';
-      const dx = 300, dy = 270, R = 96;
-      part({ k: 'round', x: dx - R, y: dy - R, w: 2 * R, h: 2 * R, st: 1, dp: 110, hollow: true });
-      ci(dx, dy, R * .8, 'd');
-      let lace = ''; for (let i = 0; i <= 28; i++) { const a = i / 28 * 6.283, rr = i % 2 ? R * .8 : R; lace += (i ? 'L' : 'M') + n(dx + Math.cos(a) * rr) + ' ' + n(dy + Math.sin(a) * rr); } pa(lace, 'f');
-      for (const s of [-1, 1]) { ln(dx - 34 * s, dy - 40, dx + 30 * s, dy + 34); ci(dx + 34 * s, dy + 38, 9); }
-      /* the return bow: the pipe folds back above the drum once or twice, as the form says */
-      const bow = v === 1 ? [[396, 270], [470, 270], [470, 150], [330, 150], [330, 110], [540, 110], [540, 300]] : [[396, 270], [480, 270], [480, 160], [380, 160], [380, 120], [540, 120], [540, 300]];
-      /* the corners bent round (a quarter of a circle of 24), so the pipe keeps its width through every fold */
-      const pts = [bow[0]];
-      for (let i = 1; i < bow.length - 1; i++) {
-        const [a, b, c] = [bow[i - 1], bow[i], bow[i + 1]], u = [Math.sign(b[0] - a[0]), Math.sign(b[1] - a[1])], w = [Math.sign(c[0] - b[0]), Math.sign(c[1] - b[1])], rr = Math.min(24, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, Math.hypot(c[0] - b[0], c[1] - b[1]) / 2);
-        for (let k = 0; k <= 8; k++) { const t = k / 8, p0 = [b[0] - u[0] * rr, b[1] - u[1] * rr], p2 = [b[0] + w[0] * rr, b[1] + w[1] * rr];
-          pts.push([(1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * b[0] + t * t * p2[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * b[1] + t * t * p2[1]]); }
-      }
-      pts.push(bow.at(-1));
-      part({ k: 'path', d: along(pts, () => 13, 0, 0), x: 330, y: 100, w: 220, h: 210, st: 2, hollow: true, ax: v === 1 ? 400 : 430, ay: v === 1 ? 150 : 160 });
-      for (const x of [420, 500]) { pa(`M${x} 376v-24`, 'd'); for (let k = 0; k < 4; k++) ln(x - 10, 370 - k * 5, x + 10, 366 - k * 5, 'f'); }
-      part({ k: 'round', x: 522, y: 284, w: 40, h: 40, st: 3, dp: 60 }); pa('M522 376L530 324H554L562 376', 'd'); ln(586, 376, 552, 314, 'd');
-      if (v === 2) { for (const cy of [250, 330]) part({ k: 'path', d: flare(560, cy, 230, 26, 120, 0), x: 560, y: cy - 60, w: 230, h: 120, st: 4, hollow: true, ax: 740, ay: cy }); }
-      else part({ k: 'path', d: flare(560, 304, v === 1 ? 260 : 300, 30, v === 1 ? 230 : 300, v === 1 ? 170 : 40), x: 560, y: 140, w: 300, h: 320, st: 4, hollow: true, ax: v === 1 ? 760 : 800, ay: v === 1 ? 200 : 290 });
-    },
-  };
-
-  /* plan and section, from the parts: the plan looks down on the base, the section cuts it along the centre line */
-  function plan() {
-    let s = `<path class="c" d="M40 ${PY}H960"/>`;
-    for (const p of parts) {
-      const dp = p.dp, x = p.x, w = p.w, cx = x + w / 2;
-      if (p.k === 'up') s += `<path class="o" d="${circlePath(cx, PY, w / 2)}"/><circle class="f" cx="${n(cx)}" cy="${PY}" r="${n(w / 3)}"/>`;
-      else if (p.k === 'fork') s += `<path class="o" d="${circlePath(x + p.th / 2, PY, p.th / 2 + 2)}${circlePath(x + w - p.th / 2, PY, p.th / 2 + 2)}"/><path class="f" d="M${n(x + p.th / 2)} ${PY}H${n(x + w - p.th / 2)}"/>`;
-      else if (p.k === 'path' && p.hollow) s += `<path class="o" d="M${n(x)} ${n(PY - p.h / 4)}L${n(x + w)} ${n(PY - p.h / 2.2)}V${n(PY + p.h / 2.2)}L${n(x)} ${n(PY + p.h / 4)}Z"/><path class="f" d="M${n(x + w * .5)} ${n(PY - p.h / 3.1)}V${n(PY + p.h / 3.1)}"/>`;
-      else { s += `<rect class="o" x="${n(x)}" y="${n(PY - dp / 2)}" width="${n(w)}" height="${n(dp)}"/>`;
-        if (dp > 60 && w > 30) s += `<path class="f" d="M${n(x + 6)} ${n(PY - dp / 2 + 6)}h${n(w - 12)}M${n(x + 6)} ${n(PY + dp / 2 - 6)}h${n(w - 12)}"/>`; }
+    hornBody(id, v, isolated);
+    if (id === 0 && kit === 1) for (const x of [133, 173]) {
+      if (v === 1) { circle(x, 0, 19, I, 2, P); circle(x, 0, 13); }
+      else { const y = x === 133 ? -110 : -154; rect(x - 12, y, 24, -y - 8, v === 2 ? HA : P, I, 2); rect(x - 18, y, 36, 9, P, I, 2); rect(x - 16, -71, 32, 12, P, I, 2); if (!simple) line(x - 6, y + 9, x - 6, -71); }
     }
-    return s;
+    if (id === 2 && kit === 2) { if (v === 1) rect(374, -88, 116, 31, P, I, 2); else wheel(432, 0, 71, 7); }
   }
-  function section() {
-    let s = '';
-    for (const p of parts) {
-      if (p.hollow) s += `<path class="bp-wall" d="${p.d}"/><path class="o" d="${p.d}"/>`;   // a hollow body: its wall cut, hatched
-      else s += `<path class="o${p.solid ? ' bp-cut' : ''}" d="${p.d}"/>`;
+  function hornBody(id, v, isolated) {
+    const k = variant(), fins = (simple ? [5, 4, 6] : [11, 7, 14])[k], bell = [122, 61, 114][k], rad = 65 + K % 19;
+    if (v === 2) {
+      const [l, u] = bounds(id), h = [46, 66, rad, 37, 0][id];
+      if (id === 4) {
+        for (const d of [-1, 1]) { group(603, 0); S += `<g transform="scale(1 ${d})">`; path(`M0 27 Q156 27 257 ${bell}v-10 Q156 17 0 17Z`, I, 2, 1, HA); rect(257, bell - 14, 21, 21, P, I, 2); end(); end(); }
+        return;
+      }
+      rect(l, -h, u - l, 2 * h, HA, I, 2); rect(l, -h + 12, u - l, 2 * h - 24, P, I);
+      if (id === 2) wheel((l + u) / 2, 0, h - 14, 7);
+      else for (const d of [-1, 1]) { line(l, 13 * d, u, 13 * d); repeat(id === 1 ? fins : 3, j => rect(l + 6 + (u - l - 8) * j / (id === 1 ? fins : 3), d > 0 ? 14 : -h + 12, 4, h - 26, HA, I)); }
+      return;
     }
-    return s + `<path class="c" d="M40 ${PY + 46}H960"/>`;
+    if (v === 1 && id === 2) {
+      rect(360, -rad, 143, rad * 2, P, I, 2); rect(377, -57, 109, 114, P, I);
+      repeat(simple ? 4 : 7, j => rect(390 + j * (simple ? 22 : 13), -39, 6, 78, P, I));
+      for (const x of [368, 494]) for (const y of [-54, 54]) screw(x, y);
+      return;
+    }
+    if (id === 0) {
+      if (!v && !isolated && fitting() === 0) for (let j = 0; j < (simple ? 2 : 3); j++) { const n = j * 6; path(`M159 -35V-${64 + n} Q159 -${94 + n} 191 -${94 + n}H277 Q306 -${94 + n} 306 -67`, I, 2); }
+      if (!v && !isolated && fitting() === 0) for (const x of [195, 262]) rect(x, -109, 6, 18, P, I, 1.3);
+      rect(108, -21, 68, 42, P, I, 1.8);
+      for (let j = 0; j < (simple ? 3 : 6); j++) washer(110 + j * (simple ? 10 : 5), 3, 23, 1);
+      path('M196 -56H172Q146 -56 146 -27V27Q146 56 172 56H196Z', I, 2, 1, P);
+      for (let y = -48; y <= 48; y += simple ? 16 : 8) line(Math.max(147, 147 + (Math.abs(y) - 30) * .5), y, 195, y, I, .8);
+      washer(182, 10, 57); washer(193, 7, 67);
+    } else if (id === 1) {
+      rect(200, -59, 155, 118, P, I, 1.8);
+      for (let y = -55; y <= 55; y += simple ? 20 : 9) line(200, y, 355, y, I, .8);
+      for (let j = 0; j < fins; j++) {
+        const x = 207 + 137 * j / fins, h = [68 + 8 * Math.sin(j * Math.PI / (fins - 1)), 81 - j * 3, 63 + j * 1.35][k % 3];
+        washer(x, 6, h); if (!simple) line(x + 3, -h, x + 3, h, I, .75);
+      }
+      for (const y of [-32, 32]) { rect(196, y - 3, 165, 6, P, I, 1.25); for (const x of [190, 350]) { rect(x, y - 6, 9, 12, P, I, 1.3); line(x, y - 2, x + 9, y - 2, I, .8); } }
+      washer(349, 11, 77);
+    } else if (id === 2) {
+      washer(361, 19, rad + 8); washer(381, 104, rad); washer(486, 16, rad + 8);
+      for (let y = -rad + 12; y < rad - 8; y += simple ? 26 : 13) for (let x = 390; x < 483; x += simple ? 26 : 13) circle(x, y, 2.1, I, .9);
+      for (const x of [370, 494]) for (const y of [-rad + 4, -28, 28, rad - 4]) screw(x, y, 4.8);
+      rect(395, -19, 76, 38, P, I, 1.5); if (!simple) rect(399, -15, 68, 30, 'none', I, .8);
+      if (!simple || isolated) txt(433, 5, ref(), 15);
+      for (const x of [402, 464]) screw(x, 0, 2.2);
+    } else if (id === 3) {
+      washer(503, 23, 61); washer(526, 12, 65); washer(539, 34, 41);
+      for (let x = 542; x <= 569; x += simple ? 10 : 5) washer(x, 3, 43, 1);
+      washer(571, 10, 48); washer(582, 21, 30);
+      for (const y of [-49, -27, 27, 49]) screw(532, y);
+    } else {
+      /* the exponential bell and its ribs */
+      const a1 = [681, 622, 771][k] + K % 11 - 5, a2 = [793, 684, 841][k], ribs = simple ? 3 : 9;
+      for (let j = -ribs; j <= ribs; j++) { const p = Math.sin(j / ribs * Math.PI / 2); path(`M603 ${r(27 * p)}C${a1} ${r(27 * p)} ${a2} ${r((bell * .47) * p)} 860 ${r(bell * p)}`, I, Math.abs(j) === ribs ? 2.4 : 1); }
+      for (const t of simple ? [.37, .74] : [[.18, .24, .25, .49, .52, .76, .77, .94], [.1, .2, .3, .4, .5, .6, .7, .8, .9], [.16, .17, .19, .57, .58, .61, .92]][k % 3]) {
+        const u = 1 - t, x = 603 * u ** 3 + 3 * a1 * u * u * t + 3 * a2 * u * t * t + 860 * t ** 3, h = 27 * u ** 3 + 81 * u * u * t + bell * 1.41 * u * t * t + bell * t ** 3;
+        line(x, -h, x, h, I, .9);
+      }
+      washer(859, 6, bell + 2); washer(866, 10, bell + 7); washer(877, 4, bell + 5);
+    }
+  }
+  function pedestal() {
+    for (const x of [219, 477]) {
+      path(`M${x - 10} 47v30l-11 20h42l-11 -20V47Z`, I, 1.6, 1, HA);
+      rect(x - 28, 97, 56, 8, P, I, 1.6);
+      for (const b of [x - 22, x + 22]) rect(b - 3, 93, 6, 4, P, I, 1);
+    }
+    rect(163, 105, 391, 10, P, I, 1.8); line(163, 109, 554, 109, I, .8);
+    for (const x of [185, 518]) rect(x, 116, 14, 4, P, I);
+  }
+  function stand(v) {
+    if (fam === 0) {
+      if (!v) pedestal();
+      if (v === 1) { rect(163, -94, 391, 188, P, I, 2); for (const x of [176, 541]) for (const y of [-81, 81]) screw(x, y, 6); }
+      return;
+    }
+    const y = v === 1 ? -87 : 103;
+    rect(95, y, 790, v === 1 ? 174 : 24, v === 2 ? HA : P, I, 2);
+    if (v === 1) { for (const x of [106, 874]) for (const y2 of [-76, 76]) screw(x, y2, 5); return; }
+    line(95, 110, 885, 110);
+    for (const x of [121, 807]) { rect(x, 127, 52, 10, P, I, 2); rect(x + 5, 137, 42, 4, P, I); for (const k of [x, x + 52]) screw(k, 118, 3); }
   }
 
-  /* ------------------------------------------------------------ the figure */
-  let view = 'elev', cache = null;
-  function build() {
-    const k = kind(), sig = [k, L.key].join(':');
-    if (cache?.sig === sig) return cache;
-    S = ''; parts = []; anchors = [];
-    B[k](variant(), fitting(), L.rand(Math.imul(L.key, 2654435761) ^ k.length));
-    const xs = parts.map(p => p.x), xe = parts.map(p => p.x + p.w);
-    return cache = { sig, k, elev: S, plan: plan(), section: section(), anchors: anchors.slice(), x0: Math.min(...xs), x1: Math.max(...xe) };
+  /* 1 · loop transport: each spool its axis height and flange radius */
+  function spools(j) {
+    const large = 120 - K % 5;
+    if (variant() === 1 && j === 0 || variant() === 2 && j === 4) return [[-89, 61], [37, 61]];
+    if (variant() === 2 && j === 0) return [[-44, 104]];
+    return [[96 - large, large]];
   }
-  /* the rows of the parts list: the tracks of the release that leads here */
+  function tapeRun(v) {
+    if (v === 1) { rect(229, -4, 522, 8, P, I, 1); return; }
+    const [y, R] = spools(0)[0], [b, B] = spools(4)[0], top = [-24, -117, -70][fitting()];
+    path(`M230 ${y - R + 8}Q354 ${y - R + 8} 374 19L454 ${top}H526L606 19Q630 ${b - B + 8} 750 ${b - B + 8}`, I, 2);
+    for (const j of [0, 4]) if (spools(j).length > 1) { const x = j === 0 ? 230 : 750; for (const d of [-1, 1]) line(x + d * 61, -89, x + d * 61, 37, I, 2); }
+  }
+  function reels(j, v) {
+    const k = variant(), [l, u] = bounds(j), x = (l + u) / 2, w = u - l - 10;
+    group(x, 0);
+    if (j === 0 || j === 4) {
+      const list = spools(j);
+      if (v !== 1) rect(-36, list[0][0], 72, 103 - list[0][0], P, I, 2);
+      for (const [y, R] of v === 1 ? list.slice(0, 1) : list) {
+        if (v === 1) {
+          rect(-R, -49, 2 * R, 98, P, I, 2);
+          for (const d of [-1, 1]) rect(-R, 48 * d - 4, 2 * R, 8, P, I, 2);
+          rect(-18, -72, 36, 144, P, I, 2); rect(-10, -81, 20, 162, P, I);
+          if (!simple) repeat(9, i => line(-R, i * 9 - 36, R, i * 9 - 36, I, .85));
+        } else if (v === 2) {
+          circle(0, y, R, I, 2, HA); circle(0, y, R - 12, I, 1, P);
+          for (const b of [.7, .54, .42, .3, .2]) circle(0, y, b * R, I, 1, b === .54 ? HA : P);
+        } else {
+          wheel(0, y, R, R < 70 ? 5 : [6, 4, 9][k], k !== 1);
+          if (!simple && R > 90) repeat(5, i => circle(0, y, R * .73 + i * 2));
+        }
+      }
+    } else {
+      const h = j === 2 ? 98 : 70;
+      if (v === 1) {
+        rect(-w / 2, -55, w, 110, P, I, 2);
+        for (const d of [-1, 1]) circle(0, d * 31, 19, I, 2, P);
+        rect(-w * .36, -10, w * .72, 20, P, I);
+      } else {
+        rect(-w / 2, 104 - h, w, h, P, I, 2, 1, 'rx="6"');
+        if (j === 2) {
+          if (fitting() === 1) { rect(-17, -98, 34, 101, v === 2 ? HA : P, I, 2); wheel(0, -65, 52, 5, true); }
+          else if (fitting() === 2) for (const d of [-1, 1]) { rect(d * 29 - 7, -50, 14, 55, P, I, 2); circle(d * 29, -50, 20, I, 2, P); circle(d * 29, -50, 14); screw(d * 29, -50); }
+          rect(-42, -15, 84, 38, P, I, 2);
+          for (const d of [-1, 1]) { rect(d * 21 - 12, -24, 24, 38, P, I, 1.6); screw(d * 21, 2); }
+          repeat(simple ? 3 : 6, i => line(-35, 36 + i * 9, 35, 36 + i * 9));
+        } else for (const y of [19, 75]) { circle(0, y, 26, I, 2, P); circle(0, y, 20); screw(0, y, 7); }
+        if (v === 2) { rect(-w / 2, 44, w, 12, HA, I); rect(-w / 4, 56, w / 2, 47, P, I, 2); }
+      }
+    }
+    end();
+  }
+
+  /* 2 · fork array */
+  function forks(j, v) {
+    const x = 186 + j * 152, k = variant(), h = [[240, 207, 181, 160, 142], [163, 213, 250, 213, 163], [146, 168, 196, 216, 240]][k][j], b = [39, 48, 33][k], t = 16 + k * 3;
+    group(x, 0);
+    if (v === 1) {
+      rect(-63, -62, 126, 124, P, I, 2, 1, 'rx="15"');
+      for (const d of [-1, 1]) { rect(d * b - t / 2, -41, t, 82, P, I, 1.7); for (const y of [-51, 51]) screw(d * 49, y); }
+      circle(0, 0, 14); screw(0, 0, 7);
+      if (k === 1 || k === 2 && j % 2 === 0) for (const d of [-1, 1]) rect(d * (k === 1 ? 22 : 14) - 5, -29, 10, 58, P, I, 2);
+    } else {
+      rect(-54, 85, 108, 18, P, I, 2); rect(-29, 72, 58, 13, P, I, 2);
+      rect(-10, 30, 20, 42, v === 2 ? HA : P, I, 2);
+      for (const d of [-1, 1]) screw(40 * d, 94, 5);
+      const y = 96 - h + Math.round(rnd(K + j) * 7), B = b + t / 2, D = b - t / 2;
+      path(`M-${B} ${y}V0 A${B} ${B} 0 0 0 ${B} 0V${y}h-${t}V0 A${D} ${D} 0 0 1 -${D} 0V${y}Z`, I, 2, 1, v === 2 ? HA : P);
+      for (const d of [-1, 1]) {
+        const X = d * b;
+        if (fitting() === 1) { circle(X, y + 26, 20, I, 2, P); circle(X, y + 26, 13); }
+        else if (fitting() === 2) for (const dy of [12, 47]) rect(X - t / 2 - 6, y + dy, t + 12, 12, P, I, 2);
+        else rect(X - t / 2 - 5, y + 14, t + 10, 29, P, I, 2);
+        if (!simple) { screw(X, y + 28); line(X, y + 45, X, 0, I, .8); if (!fitting()) line(X - 13, y + 20, X + 13, y + 20); }
+      }
+      if (k === 1 || k === 2 && j % 2 === 0) {
+        const q = k === 1 ? 22 : 14;
+        path(`M-${q} ${y + 32}V-8 Q-${q} 14 0 14T${q} -8V${y + 32}`, I, 2);
+        rect(-5, 14, 10, 26, P, I, 2);
+        for (const d of [-1, 1]) rect(d * q - 5, y + 27, 10, 18, P, I, 1.6);
+      }
+      if (v === 2) { rect(-5, 56, 10, 47, P, I); circle(0, -12, 10); } else { circle(0, 57, 12, I, 1.6, P); screw(0, 57); }
+    }
+    end();
+  }
+
+  /* 3 · bellows organ */
+  function bellows(j, v) {
+    const [l, u] = bounds(j), w = u - l, k = variant();
+    group(l, 0);
+    if (j >= 3) {
+      const n = (simple ? [3, 2, 3] : [5, 3, 6])[k], s = w / n;
+      repeat(n, i => {
+        const t = j - 3 + i / n, h = Math.round([246 - t * 72, 143 + 53 * t, 245 - Math.abs(t - 1) * 110][k]) - K % 11, b = s * .39;
+        group(s * (i + .5), 0);
+        if (v === 1) for (const d of [-1, 1]) { circle(0, d * 32, b, I, 2, P); circle(0, d * 32, b - 5); }
+        else {
+          const y = 92 - h;
+          path(`M-${r(b)} ${y}h${r(2 * b)}V65L5 92H-5L-${r(b)} 65Z`, I, 2, 1, P);
+          rect(-b - 2, y, 2 * b + 4, 7, P, I, 1.6);
+          rect(-b * .77, 32, b * 1.54, 16, v === 2 ? HA : P, I, 1.6);
+          if (!simple || v === 2) { line(-b + 4, y + 7, -b + 4, 65); line(b - 4, y + 7, b - 4, 65); }
+        }
+        end();
+      });
+      rect(0, v === 1 ? -10 : 92, w, v === 1 ? 20 : 11, P, I, 2);
+    } else if (j === 1) {
+      const n = simple ? 5 : 9 + k * 2, top = v === 1 ? -53 : [-97, -38, -116][k], delta = v === 1 ? 0 : [67, -88, 0][k];
+      for (const d of [-1, 1]) rect(d < 0 ? 0 : w - 10, top + (d < 0 ? 0 : delta) - 9, 10, 98 - top - (d < 0 ? 0 : delta), P, I, 2);
+      repeat(n, i => {
+        const s = (w - 20) / n, x = 10 + i * s, y = top + i * delta / n, b = v === 1 ? 54 : 87;
+        path(`M${r(x)} ${r(y)}l${r(s / 2)} -10l${r(s / 2)} ${r(10 + delta / n)}V${b}l-${r(s / 2)} 10l-${r(s / 2)} -10Z`, I, 1.6, 1, P);
+        line(x + s / 2, y - 9, x + s / 2, b + 10);
+        if (v === 2) line(x, y, x + s, b, I, .8);
+      });
+      if (!v) line(0, top - 12, w, top + delta - 12, I, 2);
+    } else {
+      const t = v === 1 ? -70 : j === 2 ? -71 : -36, h = (v === 1 ? 70 : 103) - t;
+      rect(0, t, w, h, P, I, 2);
+      if (j === 0) {
+        if (fitting() === 0) wheel(64, t + h / 2, 51, 6);
+        else if (fitting() === 1) { if (v !== 1) { rect(32, -92, 64, 56, P, I, 2); wheel(64, -69, 59, 7); } for (const x of [36, 92]) wheel(x, t + h * .56, 27, 4, true); }
+        else for (let i = 0; i < 3; i++) {
+          const x = 25 + i * 39;
+          if (v === 1) { circle(x, 0, 16, I, 2, P); circle(x, 0, 9); }
+          else { const y = -132 + i * 26; rect(x - 12, y, 24, 201 - i * 26, v === 2 ? HA : P, I, 2); for (const b of [y, -20, 52]) rect(x - 15, b, 30, 9, P, I, 2); }
+        }
+      } else { rect(8, t + 12, w - 16, h - 24, v === 2 ? HA : P, I); for (const y of [t + 32, t + h - 32]) screw(w / 2, y, 9); }
+      for (const b of [8, w - 8]) for (const y of [t + 8, t + h - 8]) screw(b, y);
+    }
+    end();
+  }
+
+  /* 4 · valve bridge */
+  const pairedValves = j => j > 0 && j < 4 && (variant() === 1 ? j !== 2 : variant() === 2 && j === 2);
+  function valves(j, v) {
+    const [l, u] = bounds(j), x = (l + u) / 2;
+    if (pairedValves(j)) for (const d of [-1, 1]) { group(x + d * (u - l) * .246, v === 1 ? 0 : 43, .58); group(-x, 0); valveBody(j, v); end(); end(); }
+    else if ((j === 0 || j === 4) && fitting() === 1) {
+      group(x, v === 1 ? 0 : 25);
+      if (v !== 1) rect(-54, 18, 108, 60, P, I, 2);
+      for (const b of [77, 69, 41, 33]) circle(0, 0, b, I, 2, v === 2 && b === 69 ? HA : P);
+      const n = simple ? 12 : 28;
+      repeat(n, i => { rotate(i * 360 / n); rect(37, -4, 36, 8, P, I, 1.6); end(); });
+      screw(0, 0, 9); end();
+    } else if ((j === 0 || j === 4) && fitting() === 2) {
+      group(x, 0);
+      if (v === 1) for (const b of [76, 63, 38, 12]) circle(0, 0, b, I, 2, P);
+      else {
+        rect(-25, -142, 50, 245, v === 2 ? HA : P, I, 2);
+        for (const y of [-133, -55, 23]) {
+          rect(-64, y, 128, 65, P, I, 2, 1, 'rx="18"');
+          for (let n = 1; n < (simple ? 4 : 8); n++) line(-62, y + n * (simple ? 16 : 8), 62, y + n * (simple ? 16 : 8));
+          for (const a of [-1, 1]) rect(-75, y + (a < 0 ? -2 : 61), 150, 7, P, I, 1.6);
+        }
+      }
+      end();
+    } else valveBody(j, v);
+  }
+  function valveBody(j, v) {
+    const [l, u] = bounds(j), x = (l + u) / 2, k = variant(), B = (u - l) * .34;
+    group(x, 0);
+    if (j === 0 || j === 4) {
+      let h = [151, 207, 125][k] + (j === 4 ? 15 : 0); const y = v === 1 ? -69 : 103 - h;
+      if (v === 1) h = 138;
+      rect(-77, y, 154, h, P, I, 2, 1, 'rx="9"');
+      rect(-60, y + 9, 120, h - 18, v === 2 ? HA : P, I, 1.6);
+      const n = simple ? 6 : 15;
+      repeat(n, i => { const b = y + 17 + i * (h - 34) / (n - 1); line(-60, b, 60, b); });
+      for (const d of [-1, 1]) { rect(40 * d - 6, y, 12, h, P, I, 1.6); for (const b of [y + 8, y + h - 8]) screw(40 * d, b); }
+    } else if (v === 1) {
+      for (const R of [B + 13, B + 8, B, B - 9, 11]) circle(0, 0, R, I, 1.6, P);
+      repeat(8, i => { rotate(i * 45); screw(B - 18, 0); end(); });
+    } else {
+      const y = [-96, -62, -121][k] + K % 13 - (j === 2 ? 31 : 0), neck = [.65, .91, .52][k] * B;
+      for (const d of [-1, 1]) {
+        group(); S += `<g transform="scale(${d} 1)">`;
+        path(`M0 ${y - 12}Q2 ${y} 13 ${y}Q${r(B)} ${y} ${r(B)} ${y + 44}C${r(B)} -10 ${r(neck)} -20 ${r(neck)} 56`, I, 2);
+        if (!simple) path(`M18 ${y + 7} Q${r(B - 6)} ${y + 9} ${r(B - 6)} ${y + 49}`, I, 1);
+        for (const t of [9, 20]) line(t, y + 37, t, 80, I, 1);
+        rect(12, y + 36, 14, 1 - y, v === 2 ? HA : P, I, 1.6);
+        end(); end();
+      }
+      const n = simple ? 4 : 9;
+      repeat(n, i => line(-19, y + 48 + (8 - y) * i / n, 19, y + 48 + (8 - y) * i / n));
+      rect(-B, 55, 2 * B, 27, P, I, 2); rect(-B - 7, 82, 2 * B + 14, 21, v === 2 ? HA : P, I, 2);
+      line(-B, 65, B, 65);
+      for (const d of [-1, 1]) screw(d * (B - 8), 92);
+    }
+    end();
+  }
+
+  /* 5 · pin sequencer */
+  function sequencer(j, v) {
+    const k = variant(), [l, u] = bounds(j), w = u - l;
+    group(l, 0);
+    if (j === 0) {
+      if (v === 1) for (const x of fitting() === 1 ? [62, 178] : [120]) {
+        const b = [109, 54, 88][fitting()];
+        rect(x - b, -44, b * 2, 88, P, I, 2);
+        repeat(simple ? 3 : 7, i => line(x - b, -33 + i * (simple ? 33 : 11), x + b, -33 + i * (simple ? 33 : 11)));
+      } else {
+        rect(72, 0, 96, 103, P, I, 2);
+        if (fitting() === 1) for (const x of [62, 178]) { rect(x - 19, -57, 38, 160, P, I, 2); wheel(x, -54, 57, 5, true); wheel(x, 60, 41, 5, true); }
+        else if (fitting() === 2) { wheel(120, 12, 88, 9); rect(107, -125, 26, 125, P, I, 2); wheel(120, -105, 49, 6); }
+        else wheel(120, -17, 116, 8);
+      }
+    } else if (j === 2) {
+      const drums = k + 1, pitch = w / drums;
+      rect(0, -12, w, 24, P, I, 2);
+      repeat(drums, b => {
+        group(b * pitch, 0);
+        const dw = pitch - (b < drums - 1 ? 18 : 0), h = [[92], [62, 102], [60, 105, 60]][k][b], n = Math.ceil((simple ? 8 : 15 + k * 3) / drums);
+        rect(0, -h, dw, h * 2, v === 2 ? HA : P, I, 2);
+        if (v === 2) { rect(0, -h + 16, dw, h * 2 - 32, P, I, 2); rect(0, -12, dw, 24, P, I, 2); }
+        repeat(n, i => {
+          const x = 17 + (dw - 34) * i / (n - 1);
+          if (v !== 2) line(x, -h, x, h, I, .8);
+          repeat(v === 2 ? 1 : simple ? 3 : 6, t => { const y = v === 2 ? -h : (rnd(K + i * 7 + t) > .53 ? 1 : -1) * Math.round((t + 1) * (h - 9) / (simple ? 3 : 6)); rect(x - 3, y - 3, 6, 6, P, I); });
+          if (i % 3 === 0) rect(x - 3, -h - 9, 6, 9, P, I);
+        });
+        for (const x of [0, dw - 10]) washer(x, 10, h + 5);
+        end();
+      });
+    } else if (j === 4) {
+      rect(0, -7, w, 14, P, I, 2);
+      const y = v === 1 ? -52 : -92 + k * 24;
+      rect(24, y, 16, 104 - y - (v === 1 ? 40 : 0), P, I, 2);
+      rect(18, y - 5, 84, 22, P, I, 2, 1, 'rx="9"'); screw(32, y + 6, 7);
+      wheel(32, 0, 29, 4);
+    } else {
+      rect(3, -65, w - 6, v === 1 ? 130 : 168, v === 2 ? HA : P, I, 2);
+      for (const y of [-70, 0, 59]) wheel(w / 2, y, w * .46, 5, true);
+      if (v !== 1) rect(0, 84, w, 19, P, I, 2);
+    }
+    end();
+  }
+
+  /* 6 · subsonic projector, on its carriage */
+  function carriage(v) {
+    const wheels = [[[224, 66], [604, 52]], [[167, 42], [356, 42], [592, 42]], [[222, 45], [544, 74]]][fitting()];
+    if (v === 1) {
+      rect(111, -68, 556, 136, P, I, 2, 1, 'rx="12"');
+      for (const [x, R] of wheels) { rect(x - 6, -90, 12, 180, P, I, 2); for (const s of [-1, 1]) { rect(x - R, s * 82 - 10, 2 * R, 20, P, I, 2, 1, 'rx="5"'); line(x - R, s * 82, x + R, s * 82); } }
+      return;
+    }
+    for (const [x, R] of wheels) path(`M${x - 41} 76h82l-41 ${98 - R}Z`, I, 2, 1, HA);
+    rect(107, 65, 568, 22, v === 2 ? HA : P, I, 2, 1, 'rx="6"');
+    line(108, 73, 675, 73);
+    for (const x of [119, 300, 390, 501, 662]) screw(x, 79);
+    if (variant() === 0) for (const x of [485, 535]) { rect(x - 6, 1, 12, 31, P, I, 2); rect(x - 12, 20, 24, 7, P, I, 1.6); }
+    rect(411, 32, 158, 9, P, I, 2);
+    for (const x of [433, 546]) { rect(x - 4, 41, 8, 24, P, I); repeat(simple ? 3 : 5, i => line(x - 13, 45 + i * (simple ? 8 : 4), x + 13, 41 + i * (simple ? 8 : 4), I, 1.6)); }
+    for (const [x, R] of wheels) {
+      const y = 174 - R;
+      if (v === 2) { circle(x, y, R, I, 2, HA); circle(x, y, R - 10, I, 1, P); circle(x, y, 15, I, 2, HA); screw(x, y, 8); }
+      else if (simple) { circle(x, y, R, I, 2, P); circle(x, y, R - 10); group(x, y); repeat(6, i => { rotate(i * 60); line(0, 0, R - 10, 0); end(); }); end(); circle(x, y, 10, I, 2, P); }
+      else wheel(x, y, R, R < 55 ? 6 : 9);
+    }
+    line(109, 175, 688, 175, I, .7, .65);
+  }
+  function chargeDial(v) {
+    group(163, v === 1 ? 0 : -139);
+    if (v === 1) {
+      rect(-42, -14, 84, 28, P, I, 2); rect(-36, -19, 72, 5, P, I);
+      repeat(simple ? 5 : 17, i => line(-34 + i * (simple ? 17 : 4.25), -12, -34 + i * (simple ? 17 : 4.25), i % 4 ? -7 : -3, I, 1));
+      moving('travel'); path('M-3 10V3L0 -3L3 3V10Z', I, 1, 1, I); end();
+      end(); return;
+    }
+    rect(-8, 34, 16, 46, P, I, 2); rect(-14, 47, 28, 9, P, I, 2);
+    circle(0, 0, 40, I, 2, P); circle(0, 0, 35);
+    const n = simple ? 6 : 24;
+    repeat(n + 1, i => { rotate(i * 240 / n - 120); line(0, -33, 0, i % (n / 6) ? -29 : -25, I, i % (n / 6) ? 1 : 2); end(); });
+    if (!simple) txt(0, 21, 'CHG', 10);
+    moving('charge'); path('M-3 9L0 -29L3 9Z', I, 1, 1, I); end();
+    circle(0, 0, 5, I, 1, P); end();
+  }
+  function drum(v) {
+    group(339, v === 1 ? 0 : -35);
+    if (v === 1) {
+      rect(-99, -52, 198, 104, P, I, 2);
+      for (const s of [-1, 1]) { rect(-99, s * 52 - 7, 198, 14, P, I, 2); rect(-82, s * 63 - 3, 164, 6, P, I); }
+      const n = simple ? 4 : 8;
+      repeat(n, i => { const x = -99 + i * 198 / n; path(`M${r(x)} 45l${r(99 / n)} -90l${r(99 / n)} 90`, I, 1.6); for (const d of [-1, 1]) rect(x - 3 + (d < 0 ? 99 / n : 0), d * 52 - 8, 6, 16, P, I); });
+    } else {
+      for (const b of [99, 93, 76, 71]) circle(0, 0, b, I, b === 99 || b === 76 ? 2 : 1, v === 2 && b === 93 ? HA : P);
+      const n = simple ? 8 : 18;
+      repeat(n, i => { rotate(360 * i / n); if (!simple) path('M93 0L74 13L87 32', I, 1); if (simple) line(76, 0, 98, 0, I, 1); else screw(93, 0, 4); end(); });
+      if (v === 2) { for (const d of [-1, 1]) path(`M${d * 49} -50Q${-d * 20} 0 ${d * 49} 50`, I, 2); rect(-8, -70, 16, 140, HA, I, 2); }
+      else for (const d of [-1, 1]) { rotate(35 * d); rect(-3, -34, 6, 84, P, I, 2); oval(0, -40, 10, 14, 2, P); if (!simple) line(-10, -40, 10, -40); end(); }
+      circle(0, 0, 8, I, 2, P);
+    }
+    end();
+  }
+  function returnBow(v) {
+    const k = variant(), n = [2, 1, 3][k];
+    if (v === 1) { pipe('M414 0H588', 34, v); for (const x of [450, 530, 561]) rect(x, -22, 9, 44, P, I, 2); return; }
+    const y = [-116, -88, -126][k]; let d;
+    if (n === 1) d = 'M391 -88H512Q551 -88 551 -50Q551 -12 515 -12H470';
+    if (n === 3) d = 'M390 -69Q390 -126 436 -126H530Q566 -126 566 -107Q566 -88 530 -88H481Q451 -88 451 -69Q451 -50 481 -50H530Q567 -50 567 -31Q567 -12 530 -12H485';
+    if (n === 2) d = 'M388 -67Q388 -116 432 -116H545a26 26 0 0 1 0 52H480a26 26 0 0 0 0 52H588';
+    if (n !== 2) d += 'q-21 0 -21 19q0 18 21 18H562Q580 25 580 6V-12H588';
+    pipe(d, [34, 37, 25][k], v);
+    if (k === 1) { rect(473, -133, 19, 45, P, I, 2); oval(482, -132, 34, 22, 2, v === 2 ? HA : P); }
+    if (!simple) for (const x of (k === 1 ? [505] : [491, 528])) { const b = [19, 20, 14][k]; rect(x - 4, y - b, 8, b * 2, P, I, 1.6); rect(x - 4, -12 - b, 8, b * 2, P, I, 1.6); }
+  }
+  const bellProfile = v => { const k = variant(), twin = k === 2 && v !== 1;
+    return { twin, B: [151, 109, 64][k], len: k === 2 ? 192 : 188, angle: v === 1 ? 0 : [-12, -24, -6][k], a1: [105, 47, 131][k], a2: [153, 128, 172][k], t: twin ? 13 : 20 }; };
+  function projectorBell(v) {
+    const { twin, B, len, angle, a1, a2, t } = bellProfile(v);
+    if (twin) pipe('M657 -88Q636 -88 636 -67V37Q636 58 657 58', 28, v);
+    for (const d of twin ? [-1, 1] : [0]) {
+      const y = v === 1 ? 0 : twin ? -15 + d * 73 : -12;
+      group(656, y); rotate(angle);
+      const rib = (p, inset = 0) => `M0 ${r(p * (t - inset))}C${a1} ${r(p * (t - inset))} ${a2} ${r(p * (B * .42 - inset))} ${len} ${r(p * (B - inset))}`;
+      for (const s of [-1, 1]) {
+        if (v === 2) { path(rib(s) + `v${-s * 8}C${a2} ${r(s * (B * .42 - 8))} ${a1} ${s * (t - 8)} 0 ${s * (t - 8)}Z`, I, 2, 1, HA); rect(len - 4, s * B - 8, 14, 16, P, I, 2); }
+        else { const n = simple ? 3 : twin ? 5 : 9; repeat(n, i => path(rib(s * Math.cos(i / n * Math.PI / 2)), I, i ? 1 : 2)); }
+      }
+      if (v !== 2) {
+        line(0, 0, len, 0, I, .8);
+        for (const q of simple ? [.57] : [.21, .26, .56, .59, .82, .94]) {
+          const u = 1 - q, x = 3 * a1 * u * u * q + 3 * a2 * u * q * q + len * q ** 3, h = t * u ** 3 + 3 * t * u * u * q + B * 1.26 * u * q * q + B * q ** 3;
+          line(x, -h, x, h, I, 1);
+        }
+        if (v === 1) { washer(len - 4, 13, B + 4); if (!simple) washer(len + 10, 5, B + 1); }
+        else { const rx = twin ? 12 : 22; oval(len, 0, rx, B + 4, 2, P); oval(len + 6, 0, rx, B + 4, 2, P); oval(len + 7, 0, rx - 5, B - 6, 1.6); if (!simple) oval(len + 10, 0, rx - 9, B - 15, .8); }
+      }
+      washer(-6, 13, t + 4); end(); end();
+    }
+  }
+  function projector(j, v) {
+    const k = fitting();
+    if (j === 0) {
+      group(0, v === 1 ? 0 : -12);
+      if (k === 1 && v === 1) { rect(104, -29, 126, 58, P, I, 2); rect(157, -55, 18, 110, P, I, 2); }
+      else if (k === 1) { rect(127, 0, 62, 77, P, I, 2); wheel(166, 0, 63, 7); }
+      else {
+        const n = simple ? 6 : 10;
+        repeat(n, i => {
+          const x = 110 + 118 * i / n, w = 118 / n, h = v === 1 ? 43 : k === 2 ? 31 + i * 27 / (n - 1) : 57 - i * 18 / (n - 1);
+          path(`M${r(x)} ${r(-h)}l${r(w / 2)} -9l${r(w / 2)} 9V${r(h)}l-${r(w / 2)} 9l-${r(w / 2)} -9Z`, I, 1.6, 1, v === 2 ? HA : P);
+          if (!simple) line(x + w / 2, -h - 9, x + w / 2, h + 9, I, .8);
+        });
+      }
+      for (const x of [100, 228]) washer(x, 10, v === 1 ? 62 : 76);
+      end(); chargeDial(v);
+    } else if (j === 1) drum(v);
+    else if (j === 2) returnBow(v);
+    else if (j === 3) {
+      if (v === 1) { rect(598, -75, 38, 150, P, I, 2); for (const s of [-1, 1]) rect(588, s * 61 - 9, 58, 18, P, I, 2); }
+      else { path('M588 65L608 -15H626L646 65Z', I, 2, 1, v === 2 ? HA : P); rect(606, 20, 20, 45, P, I, 2); repeat(simple ? 4 : 8, i => line(604, 25 + i * (simple ? 9 : 5), 628, 20 + i * (simple ? 9 : 5))); rect(587, 54, 59, 6, P, I, 2); }
+      group(0, v === 1 ? 0 : -12); washer(584, 72, 21); washer(585, 9, 27);
+      if (v !== 1) { circle(617, 0, 30, I, 2, P); circle(617, 0, 23); screw(617, 0, 12); }
+      end();
+    } else projectorBell(v);
+  }
+  function projectorPoint(j, v, n) {
+    const k = variant();
+    if (v === 1) { const xs = [[110, 162, 200, 232], [256, 311, 376, 421], [450, 481, 531, 565], [590, 610, 627, 649], [660, 720, 803, 847]]; return [xs[j][n], j === 2 ? 0 : [-8, 0, 7, -10][n]]; }
+    if (j === 0) return [[105, -39], [163, -139], [185, -12], [233, 5]][n];
+    if (j === 1) return [[268, -67], [312, -115], [362, -35], [420, 9]][n];
+    if (j === 2) return [[451, [-116, -88, -126][k]], [498, [-116, -88, -126][k]], [531, [-64, -12, -50][k]], [570, k === 0 ? -90 : 25]][n];
+    if (j === 3) return [[590, -18], [617, -12], [622, 45], [648, -17]][n];
+    const { twin, B, len, angle, a1, a2, t } = bellProfile(v), q = [0, .29, .62, .94][n], u = 1 - q, th = angle * Math.PI / 180;
+    const x = 3 * a1 * u * u * q + 3 * a2 * u * q * q + len * q ** 3, y = -(t * u ** 3 + 3 * t * u * u * q + B * 1.26 * u * q * q + B * q ** 3);
+    return [656 + x * Math.cos(th) - y * Math.sin(th), (twin ? -88 : -12) + x * Math.sin(th) + y * Math.cos(th)];
+  }
+
+  const component = (j, v, isolated) => [horn, reels, forks, bellows, valves, sequencer, projector][fam](j, v, isolated);
+  function frame(v) {   // what the stations stand on: it is there from the start, and inks as the release is heard
+    if (fam === 6) carriage(v); else stand(v);
+    if (fam === 1) tapeRun(v);
+    if (fam === 5) rect(200, -9, 645, 18, P, I, 2);
+  }
+  /* where a station's balloon points (a point on its body, in its own place) */
+  function hornPoint(x, y, v) {
+    if (v === 1) return [x, y];
+    if (variant() === 1) return [x, y - 67];
+    if (variant() !== 2) return [x, y];
+    const t = -Math.PI / 18; return [603 + (x - 603) * Math.cos(t) - y * Math.sin(t), (x - 603) * Math.sin(t) + y * Math.cos(t)];
+  }
+  function target(j, v) {
+    const [l, u] = bounds(j), m = (l + u) / 2, f = fam;
+    if (f === 6) return projectorPoint(j, v, j === 4 ? 2 : 1);
+    if (f === 4 && pairedValves(j)) return [m - (u - l) * .246, v === 1 ? 0 : 24];
+    if (f === 5 && j === 0 && fitting() === 1) return [162, v === 1 ? 0 : -54];
+    if (f === 5 && j === 2 && variant() === 1) return [m, 0];
+    if (f === 0 && j === 4) return hornPoint(867, -38, v);
+    if (v === 1) return [f === 2 ? m - [39, 48, 33][variant()] : j === 4 && f === 5 ? 784 : m, -34];
+    if (f === 0) return [[160, -32], [266, -54], [415, -45], [553, -27], [830, -49]][j];
+    if (f === 1) { if (j === 0 || j === 4) { const [y, R] = spools(j)[0]; return [m, y - R * .54]; } return [m, j === 2 ? [0, -65, -16][fitting()] : 18]; }
+    if (f === 2) return [m - [39, 48, 33][variant()], -30];
+    if (f === 3) return [m, [-11, -27, -34, -23, -58][j]];
+    if (f === 4) return [m, j === 0 || j === 4 ? 0 : -38];
+    return [j === 4 ? 784 : m, [-70, -66, variant() === 1 ? 0 : -69, -67, -28][j]];
+  }
+  const SINGLE = [2, 0, 2, 3, 2, 2, 1];   // the station a single builds, per machine
+
+  /* the drawing of one machine in one view, as strings: its frame and its five stations (cached) */
+  const cache = new Map();
+  function build(k, v, simpler) {
+    const sig = [k, L.key, v, simpler].join(':');
+    if (cache.has(sig)) return cache.get(sig);
+    fam = TYPES.indexOf(k); K = L.key; simple = simpler;
+    const vv = { elev: 0, plan: 1, section: 2 }[v];
+    const m = { sig, k, frame: capture(() => frame(vv)), st: [0, 1, 2, 3, 4].map(j => capture(() => component(j, vv, false))),
+      single: [0, 1, 2, 3, 4].map(j => capture(() => component(j, vv, true))), at: [0, 1, 2, 3, 4].map(j => target(j, vv)),
+      x0: 95, x1: fam === 6 ? 902 : 885, one: SINGLE[fam] };
+    if (cache.size > 12) cache.clear();
+    cache.set(sig, m); return m;
+  }
+
+  /* ------------------------------------------------------------ the release that builds it */
   const box = () => $('.feat') || $('[data-part~="release"]');
-  const rows = () => { const b = box(); return b ? $$('.tracks .row', b) : []; };
-  /* which station a track points to: one balloon per track up to five; more are grouped into assemblies A–E */
-  const stationOf = (i, count) => count <= 1 ? 2 : count <= 5 ? Math.round(i * 4 / (count - 1)) : Math.min(4, Math.floor(i * 5 / count));
+  /* the track rows (a long list on the home page may skip some: a row's own number says which track it is) */
+  const rows = () => { const b = box(); return b ? $$('.tracks .row', b).filter(x => !x.classList.contains('gap')) : []; };
+  const numOf = (row, i) => { const v = parseInt(row.querySelector(':scope > .n')?.textContent, 10); return v > 0 ? v - 1 : i; };
+  /* which tracks build a station: up to five tracks, each one or two stations; past five, the stations are assemblies */
+  const tracksOf = (j, count) => count >= 5 ? Array.from({ length: count }, (_, i) => i).filter(i => Math.min(4, Math.floor(i * 5 / count)) === j) : [Math.floor(j * count / 5)];
+  const stationOf = (i, count) => count >= 5 ? Math.min(4, Math.floor(i * 5 / count)) : Math.ceil(i * 5 / count);   // a track's first station
+  /* what was heard on this visit, per release: how far each track has come (0–1); in this page's memory, nothing stored */
+  const heard = new Map();
+  const heardOf = rel => { if (!heard.has(rel)) heard.set(rel, []); return heard.get(rel); };
 
-  function balloons(m, count, on) {
-    let s = ''; const many = count > 5, shown = many ? 5 : Math.max(1, count);
-    for (let b = 0; b < shown; b++) {
-      const st = many ? b : stationOf(b, count), [ax, ay] = m.anchors[st] || m.anchors.find(Boolean) || [500, 300];
-      const bx = shown === 1 ? Math.min(900, ax + 120) : 120 + b * 760 / (shown - 1), by = 44, lit = on === b;
-      s += `<g class="bp-bal${lit ? ' on' : ''}"><path class="l" d="M${n(bx)} ${by + 18}L${n(bx)} ${by + 40}L${n(ax)} ${n(ay)}"/><circle class="d" cx="${n(ax)}" cy="${n(ay)}" r="3"/>`
-        + `<circle class="d bp-paper" cx="${n(bx)}" cy="${by}" r="17"/><text x="${n(bx)}" y="${by + 5.5}" text-anchor="middle">${many ? 'ABCDE'[b] : b + 1}</text></g>`;
-    }
-    return s;
-  }
-  let uid = 0;
+  let uid = 0, view = 'elev';
   function figure() {
     const id = ++uid;
     const el = L.el('figure.bp-fig', { 'data-view': view },
       L.el('div.bp-tabs', { role: 'group', 'aria-label': 'Views of the drawing' }, ...[['elev', '01 Elevation'], ['plan', '02 Plan'], ['section', '03 Section']].map(([v, t]) =>
         L.el('button.bp-tab', { type: 'button', 'data-v': v, 'aria-pressed': String(v === view), onclick: () => { view = v; draw(true); } }, t))),
       L.el('div.bp-draw', { html: `<svg class="lk-art" viewBox="0 0 ${W} ${H}" aria-hidden="true" focusable="false" style="--hatch:url(#bp-h${id})"><defs>
-        <pattern id="bp-h${id}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="f" d="M0 0V9"/></pattern>
-        <clipPath id="bp-k${id}"><rect class="bp-ink-r" x="0" y="0" width="${W}" height="${H}"/></clipPath></defs><g class="bp-body"></g>
-        <g class="bp-ink" clip-path="url(#bp-k${id})"></g><g class="bp-over"></g></svg>` }),
+        <pattern id="bp-h${id}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="f" d="M0 0V7"/></pattern>
+        ${[0, 1, 2, 3, 4, 'f'].map(j => `<clipPath id="bp-c${id}-${j}"><rect class="bp-cr" x="0" y="-400" width="0" height="800"/></clipPath>`).join('')}</defs>
+        <g class="bp-m"></g><g class="bp-over"></g></svg>` }),
       L.el('figcaption.bp-cap', {}, L.el('span.bp-fn'), L.el('span.bp-ty')));
     el.dataset.id = id; return el;
   }
-  let lastSig = '';
+  /* one layer twice: faint (the construction drawing) and inked, the ink cut off where the clip ends */
+  const layer = (body, id, j) => `<g class="bp-gh">${body}</g><g class="bp-in" clip-path="url(#bp-c${id}-${j})">${body}</g>`;
+
+  let lastSig = '', D = null;   // D: what the figure holds now (for tick)
   function draw(force) {
     const fig = $('[data-look-own="bp-figure"]'); if (!fig) return;
-    const m = build(), rs = rows(), count = rs.length, onRow = rs.findIndex(r => r.classList.contains('on'));
-    const on = onRow < 0 ? -1 : count > 5 ? stationOf(onRow, count) : onRow;
-    const sig = [m.sig, view, count, on].join(':');
+    const rs = rows(), count = rs.length ? Math.max(rs.length, ...rs.map(numOf).map(x => x + 1)) : 5;
+    const on = rs.find(x => x.classList.contains('on')), onI = on ? numOf(on, rs.indexOf(on)) : -1;
+    const simpler = (fig.clientWidth || 800) < 500, k = kind(), m = build(k, view, simpler);
+    const sig = [m.sig, count, onI].join(':');
     if (sig === lastSig && !force) return tick(L.now());
-    /* past five tracks each row says its assembly, under its number (the letter sits on the number, which CSS can read) */
-    rs.forEach((r, i) => { for (const x of [r, r.querySelector(':scope > .n')].filter(Boolean)) if (count > 5) x.dataset.bpAs = 'ABCDE'[stationOf(i, count)]; else delete x.dataset.bpAs; });
-    lastSig = sig; shown = ''; fig.dataset.view = view;
+    rs.forEach((x, i) => { const t = numOf(x, i); for (const e of [x, x.querySelector(':scope > .n')].filter(Boolean)) if (count > 5) e.dataset.bpAs = 'ABCDE'[stationOf(t, count)]; else delete e.dataset.bpAs; });
+    lastSig = sig; fig.dataset.view = view;
     $$('.bp-tab', fig).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === view)));
-    const body = view === 'elev' ? m.elev : view === 'plan' ? m.plan : m.section;
-    $('.bp-body', fig).innerHTML = body;
-    $('.bp-ink', fig).innerHTML = body;
-    const pts = view === 'plan' ? m.anchors.map(a => a && [a[0], PY]) : m.anchors;
-    $('.bp-over', fig).innerHTML = balloons({ anchors: pts }, count || 5, on) + `<g class="bp-dim"><path class="l" d=""/><text text-anchor="middle"></text></g><g class="bp-pen"><path class="c" d=""/><path class="bp-tip" d=""/></g>`;
+    const id = fig.dataset.id, g = $('.bp-m', fig), one = count === 1;
+    if (one) {
+      /* a single: one station alone, larger, its pieces pulled apart around it */
+      g.innerHTML = `<g class="bp-one"><g class="bp-pieces">${m.single[m.one]}</g></g>`;
+      const pieces = $('.bp-pieces', g), bb = pieces.getBBox(), z = Math.min(2.4, 640 / bb.width, 300 / bb.height);
+      const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
+      $('.bp-one', g).setAttribute('transform', `translate(${r(W / 2)} ${r(258)}) scale(${r(z)}) translate(${r(-cx)} ${r(-cy)})`);
+      /* the pieces: the station's drawing below the groups that only place it */
+      let kids = [...pieces.children];
+      while (kids.length === 1 && kids[0].tagName === 'g' && kids[0].children.length) kids = [...kids[0].children];
+      const pb = kids[0].parentNode.getBBox(), qx = pb.x + pb.width / 2, qy = pb.y + pb.height / 2;
+      D = { one: true, fig, m, z, cx, cy, pieces: kids.map((el, i) => { const b = el.getBBox(), px = b.x + b.width / 2 - qx, py = b.y + b.height / 2 - qy, far = Math.hypot(px, py);
+        const out = far > 6 ? [px / far * (10 + far * .2), py / far * (10 + far * .2)] : [0, i % 2 ? -20 : 20];
+        el.classList.add('bp-piece'); return { el, out, at: i / kids.length, shown: '' }; }),
+        x0: W / 2 - bb.width * z / 2, x1: W / 2 + bb.width * z / 2, anchors: [[W / 2 + (m.at[m.one][0] - cx) * z, 258 + (m.at[m.one][1] - cy) * z]] };
+    } else {
+      g.innerHTML = `<g transform="translate(0 ${OY})"><g class="bp-frame">${layer(m.frame, id, 'f')}</g>`
+        + m.st.map((s, j) => `<g class="bp-st" data-j="${j}">${layer(s, id, j)}</g>`).join('')
+        + `<path class="c" d="M${m.x0 - 15} 0H${m.x1 + 15}"/></g>`;
+      /* each station's drawn extent, for its clip (measured once: a bell or a wheel reaches past the station's span) */
+      const ext = [0, 1, 2, 3, 4].map(j => { const b = $(`.bp-st[data-j="${j}"] .bp-gh`, g).getBBox(); return [b.x - 4, b.x + b.width + 4]; });
+      const fb = $('.bp-frame .bp-gh', g).getBBox();
+      D = { one: false, fig, m, ext, fext: [fb.x - 4, fb.x + fb.width + 4], els: [0, 1, 2, 3, 4].map(j => ({ g: $(`.bp-st[data-j="${j}"]`, g), cr: $(`#bp-c${id}-${j} rect`, fig), shown: '' })),
+        fcr: $(`#bp-c${id}-f rect`, fig), fshown: '', anchors: m.at.map(([x, y]) => [x, y + OY]), x0: m.x0, x1: m.x1 };
+      for (const j of [0, 1, 2, 3, 4]) D.els[j].cr.setAttribute('x', r(ext[j][0]));
+      D.fcr.setAttribute('x', r(D.fext[0]));
+    }
+    D.count = count; D.onI = onI; D.onSt = onI < 0 ? -1 : one ? 0 : count >= 5 ? stationOf(onI, count) : stationOf(onI, count);
+    $('.bp-over', fig).innerHTML = balloons(D) + `<g class="bp-dim"><path class="l" d=""/><text text-anchor="middle"></text></g><g class="bp-pen"><path class="c" d=""/><path class="bp-tip" d=""/></g>`;
+    D.leaders = $$('.bp-bal', fig).map(b => ({ path: $('path', b), dot: $('circle', b), bx: +b.dataset.bx }));
     $('.bp-fn', fig).textContent = `Fig. ${{ elev: '01', plan: '02', section: '03' }[view]}`;
     $('.bp-ty', fig).textContent = `${NAMES[m.k]}, ${{ elev: 'elevation', plan: 'plan', section: 'section A–A' }[view]}`;
-    tick(L.now());
+    shown = ''; tick(L.now());
   }
-  /* the music moved: the ink follows the position, the dimension measures it, the projector's needle charges */
-  /* what the figure shows of the song: the ink drawn in up to the position (a pen at its edge), and the dimension under the
-     machine measuring the time played. With reduced motion nothing draws in: the drawing is whole and the dimension, a state,
-     still says where the song is, in whole seconds. A frame that would draw what is already there writes nothing */
+  /* the balloons: one per track up to five (a track of a short release points to its first station), else A–E */
+  function balloons(d) {
+    const many = d.count > 5, list = d.one ? [0] : many ? [0, 1, 2, 3, 4] : Array.from({ length: d.count }, (_, i) => stationOf(i, d.count));
+    return list.map((st, b) => {
+      const [ax, ay] = d.anchors[d.one ? 0 : st], bx = list.length === 1 ? Math.min(900, ax + 140) : 120 + b * 760 / (list.length - 1), by = 34;
+      const lit = d.one ? d.onI >= 0 : many ? d.onSt === b : d.onI === b;
+      return `<g class="bp-bal${lit ? ' on' : ''}" data-st="${d.one ? 0 : st}" data-bx="${r(bx)}"><path class="l" d="M${r(bx)} ${by + 16}L${r(bx)} ${by + 34}L${r(ax)} ${r(ay)}"/><circle class="d" cx="${r(ax)}" cy="${r(ay)}" r="3"/>`
+        + `<circle class="d p" cx="${r(bx)}" cy="${by}" r="15"/><text x="${r(bx)}" y="${by + 5}" text-anchor="middle">${many ? 'ABCDE'[b] : b + 1}</text></g>`;
+    }).join('');
+  }
+
+  /* the music moved. Each station: how much of its tracks was heard decides where it stands (it travels in over the first
+     quarter) and how far it is inked; the frame inks with the whole release. Writes only what changed */
+  const ease = t => 1 - (1 - t) ** 3;
   let shown = '';
   function tick(now) {
-    const fig = $('[data-look-own="bp-figure"]'); if (!fig) return;
-    const m = build(), still = L.reduced.matches, started = !!now.title && now.dur > 0, going = started && !still;
-    const p = started ? (still ? Math.floor(now.t) / now.dur : now.p) : 1, x = m.x0 + (m.x1 - m.x0) * Math.min(1, Math.max(0, p));
-    const sig = `${m.k}|${fig.dataset.view}|${going}|${started}|${Math.round(x)}|${started ? fmt(now.t) : ''}`;
-    if (sig === shown && fig.dataset.bpShown) return;
-    shown = sig; fig.dataset.bpShown = '1';
-    $('.bp-ink-r', fig).setAttribute('width', n(going ? x : W));
-    fig.classList.toggle('bp-going', going);
-    const dim = $('.bp-dim', fig), y = 506, e = started ? x : m.x1, t = $('text', dim);
-    $('path', dim).setAttribute('d', `M${n(m.x0)} ${y}H${n(e)}M${n(m.x0)} ${y - 9}V${y + 9}M${n(e)} ${y - 9}V${y + 9}`);
-    t.setAttribute('x', n(Math.max(m.x0 + 40, (m.x0 + e) / 2))); t.setAttribute('y', y - 8);
-    t.textContent = started ? fmt(now.t) : String(Math.round(m.x1 - m.x0));
-    const pen = $('.bp-pen', fig);
+    if (!D || !D.fig.isConnected) return;
+    const still = L.reduced.matches, started = !!now.title && now.dur > 0 && D.onI >= 0, p = Math.min(1, Math.max(0, now.p || 0));
+    const h = heardOf(now.release ?? 'x');
+    if (started) h[D.onI] = Math.max(h[D.onI] || 0, p);
+    const of = i => { const v = h[i] || 0; return still ? (v > 0 ? 1 : 0) : v > .97 ? 1 : v; };   // calm: a track begun is a station in place
+    if (D.one) {
+      const f = of(D.onI >= 0 ? D.onI : 0);
+      for (const pc of D.pieces) {
+        const t = still ? (f > 0 ? 1 : 0) : Math.min(1, Math.max(0, (f - pc.at) * D.pieces.length * 1.6)), e = ease(t), s = `${r(e)}`;
+        if (s === pc.shown) continue; pc.shown = s;
+        pc.el.setAttribute('transform', `translate(${r(pc.out[0] * (1 - e))} ${r(pc.out[1] * (1 - e))})`);
+        pc.el.classList.toggle('bp-set', e >= 1);
+      }
+    } else {
+      let total = 0;
+      for (let j = 0; j < 5; j++) {
+        const tr = tracksOf(j, D.count), el = D.els[j];
+        let f, first;
+        if (D.count >= 5) { f = tr.reduce((a, i) => a + of(i), 0) / tr.length; first = Math.max(...tr.map(of)); }
+        else {   // a track of a short release builds two or three stations: they travel in together and are inked one after the other
+          const mine = [0, 1, 2, 3, 4].filter(s => tracksOf(s, D.count)[0] === tr[0]), tf = of(tr[0]);
+          first = tf; f = Math.min(1, Math.max(0, tf * mine.length - mine.indexOf(j)));
+        }
+        const move = still ? (first > 0 ? 1 : 0) : ease(Math.min(1, first / .25)), dx = (j - 2) * SPREAD * (1 - move), [a, b] = D.ext[j], wd = still ? (f > 0 ? b - a : 0) : (b - a) * f;
+        const s = `${r(dx)}|${Math.round(wd)}|${move >= 1}`; el.dx = dx; el.edge = a + wd + dx;
+        if (s !== el.shown) { el.shown = s; el.g.setAttribute('transform', `translate(${r(dx)} 0)`); el.cr.setAttribute('width', Math.round(wd)); el.g.dataset.place = move >= 1 ? 'in' : 'apart'; }
+      }
+      for (let i = 0; i < D.count; i++) total += of(i);
+      const fw = Math.round((D.fext[1] - D.fext[0]) * total / D.count);
+      if (String(fw) !== D.fshown) { D.fshown = String(fw); D.fcr.setAttribute('width', fw); }
+      /* the balloons' leaders follow their stations */
+      for (const l of D.leaders) { const st = +l.path.parentNode.dataset.st, [ax, ay] = D.anchors[st], x = ax + D.els[st].dx;
+        if (l.x !== x) { l.x = x; l.path.setAttribute('d', `M${l.bx} 50L${l.bx} 68L${r(x)} ${r(ay)}`); l.dot.setAttribute('cx', r(x)); } }
+    }
+    /* the dimension under the machine: the time played, or the machine's length at rest; the pen at the playing station's ink */
+    const sig = `${started}|${still}|${started ? fmt(now.t) : ''}|${Math.round(p * 400)}`;
+    if (sig === shown) return; shown = sig;
+    const fig = D.fig, y = 506, x0 = D.x0, e = started ? x0 + (D.x1 - x0) * (still ? Math.floor(now.t) / now.dur : p) : D.x1;
+    const dim = $('.bp-dim', fig), t = $('text', dim);
+    $('path', dim).setAttribute('d', `M${r(x0)} ${y}H${r(e)}M${r(x0)} ${y - 9}V${y + 9}M${r(e)} ${y - 9}V${y + 9}`);
+    t.setAttribute('x', r(Math.max(x0 + 40, (x0 + e) / 2))); t.setAttribute('y', y - 8);
+    t.textContent = started ? fmt(now.t) : D.one ? '' : String(Math.round(D.x1 - x0));
+    fig.classList.toggle('bp-going', started && !still);
+    const pen = $('.bp-pen', fig), going = started && !still && !D.one;
     pen.style.display = going ? '' : 'none';
-    if (going) { $('.c', pen).setAttribute('d', `M${n(x)} 74V${H - 46}`); $('.bp-tip', pen).setAttribute('d', `M${n(x - 7)} 66h14l-7 10z`); }
-    for (const nd of $$('.bp-needle', fig)) nd.setAttribute('transform', `rotate(${n(-120 + 240 * (started ? p : 0))} 150 188)`);
+    if (going) { const px = D.els[D.onSt].edge; $('.c', pen).setAttribute('d', `M${r(px)} 74V${H - 50}`); $('.bp-tip', pen).setAttribute('d', `M${r(px - 7)} 66h14l-7 10z`); }
+    for (const mv of $$('.bp-mv', fig)) mv.setAttribute('transform', mv.dataset.mv === 'charge' ? `rotate(${r(-120 + 240 * (started ? p : 0))})` : `translate(${r(68 * (started ? p : 0) - 34)} 0)`);
   }
 
   /* ------------------------------------------------------------ the sheet: border, grid references, registration marks */
   function sheet() {
     const old = $('[data-look-own="bp-sheet"]');
     const el = old || L.el('div.bp-sheet', { 'aria-hidden': 'true' });
-    const w = innerWidth, h = innerHeight, m = w < 600 ? 7 : 12, cols = w < 600 ? 4 : 8, rows = Math.max(3, Math.round(h / (w < 600 ? 160 : 180)));
+    const w = innerWidth, h = innerHeight, m = w < 600 ? 7 : 12, cols = w < 600 ? 4 : 8, rws = Math.max(3, Math.round(h / (w < 600 ? 160 : 180)));
     let s = `<svg class="lk-art" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect class="d" x="${m}" y="${m}" width="${w - 2 * m}" height="${h - 2 * m}"/>`;
-    for (let i = 0; i <= cols; i++) { const x = m + (w - 2 * m) * i / cols; if (i && i < cols) s += `<path class="f" d="M${n(x)} 0V${m}M${n(x)} ${h - m}V${h}"/>`;
-      if (i < cols) { const cx = m + (w - 2 * m) * (i + .5) / cols; s += `<text x="${n(cx)}" y="${m - 2.5}" text-anchor="middle">${'ABCDEFGH'[i]}</text>`; } }
-    for (let i = 0; i <= rows; i++) { const y = m + (h - 2 * m) * i / rows; if (i && i < rows) s += `<path class="f" d="M0 ${n(y)}H${m}M${w - m} ${n(y)}H${w}"/>`;
-      if (i < rows) { const cy = m + (h - 2 * m) * (i + .5) / rows; s += `<text x="${m / 2}" y="${n(cy + 3)}" text-anchor="middle">${i + 1}</text><text x="${w - m / 2}" y="${n(cy + 3)}" text-anchor="middle">${i + 1}</text>`; } }
+    for (let i = 0; i <= cols; i++) { const x = m + (w - 2 * m) * i / cols; if (i && i < cols) s += `<path class="f" d="M${r(x)} 0V${m}M${r(x)} ${h - m}V${h}"/>`;
+      if (i < cols) { const cx = m + (w - 2 * m) * (i + .5) / cols; s += `<text x="${r(cx)}" y="${m - 2.5}" text-anchor="middle">${'ABCDEFGH'[i]}</text>`; } }
+    for (let i = 0; i <= rws; i++) { const y = m + (h - 2 * m) * i / rws; if (i && i < rws) s += `<path class="f" d="M0 ${r(y)}H${m}M${w - m} ${r(y)}H${w}"/>`;
+      if (i < rws) { const cy = m + (h - 2 * m) * (i + .5) / rws; s += `<text x="${m / 2}" y="${r(cy + 3)}" text-anchor="middle">${i + 1}</text><text x="${w - m / 2}" y="${r(cy + 3)}" text-anchor="middle">${i + 1}</text>`; } }
     for (const [x, y] of [[m, m], [w - m, m], [m, h - m], [w - m, h - m]]) s += `<circle class="f" cx="${x}" cy="${y}" r="${m * .45}"/><path class="f" d="M${x - m * .8} ${y}h${m * 1.6}M${x} ${y - m * .8}v${m * 1.6}"/>`;
     el.innerHTML = s + '</svg>';
     L.own('bp-sheet', el, document.body, 'append');
   }
 
+  let resized = 0;
+  addEventListener('resize', () => { cancelAnimationFrame(resized); resized = requestAnimationFrame(() => { sheet(); draw(); }); });
   L.use({
     view(where) {
       sheet();
@@ -336,7 +755,7 @@
       let place = null;
       if (where === 'home') { const feat = $('.feat'); place = feat ? [feat, 'prepend'] : $('[data-part~="hero"]') ? [$('[data-part~="hero"]'), 'append'] : null; }
       else if (where === 'release') { const main = $('[data-part~="main"]'); if (main && $('.tracks', main)) place = [main, 'prepend']; }
-      if (!place) { $('[data-look-own="bp-figure"]')?.remove(); return; }
+      if (!place) { $('[data-look-own="bp-figure"]')?.remove(); D = null; return; }
       const fig = $('[data-look-own="bp-figure"]') || figure();
       L.own('bp-figure', fig, place[0], place[1]);
       if (fig.parentNode !== place[0]) place[0][place[1]](fig);

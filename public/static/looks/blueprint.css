@@ -94,22 +94,29 @@
 .lk-on .bp-tab:hover { color: var(--fg); }
 .lk-on .bp-tab:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
 .lk-on .bp-draw svg { display: block; width: 100%; height: auto; overflow: visible; }
-.lk-on .bp-draw :is(path, rect, circle) { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.lk-on .bp-draw :is(path, rect, circle, ellipse) { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .lk-on .bp-draw .o { stroke-width: 1.7; }
 .lk-on .bp-draw .d { stroke-width: 1; }
 .lk-on .bp-draw :is(.f, .l) { stroke-width: .6; }
 .lk-on .bp-draw .c { stroke-width: .6; stroke-dasharray: 18 4 3 4; }
-.lk-on .bp-draw .bp-cut { fill: var(--hatch); }
-.lk-on .bp-draw .bp-wall { stroke: var(--hatch); stroke-width: 12; }
-.lk-on .bp-draw .bp-paper { fill: var(--bg); }
+/* fills: paper (a body hides what is behind it), hatch (a cut surface), ink */
+.lk-on .bp-draw .p { fill: var(--bg); }
+.lk-on .bp-draw .h { fill: var(--hatch); }
+.lk-on .bp-draw .k { fill: currentColor; }
+/* a pipe is drawn as nested strokes whose widths are the pipe's own (they scale with the drawing) */
+.lk-on .bp-draw :is(.pi, .pp, .ph) { vector-effect: none; stroke-linecap: butt; }
+.lk-on .bp-draw .pp { stroke: var(--bg); }
+.lk-on .bp-draw .ph { stroke: var(--hatch); }
 .lk-on .bp-draw pattern path { stroke-width: .6; }
 .lk-on .bp-draw text { fill: currentColor; stroke: none; font: 600 15px var(--mono); }
+.lk-on .bp-draw text.bp-plate { letter-spacing: .08em; }
 .lk-on .bp-draw .bp-dim text { font-size: 14px; }
-/* the drawing as far as the song has come; ahead of the pen, faint */
-.lk-on .bp-fig:not(.bp-going) .bp-body { display: none; }
-.lk-on .bp-fig.bp-going .bp-body { opacity: .3; }
+/* the construction drawing: what has not been heard is faint, its stations pulled apart; the heard is inked */
+.lk-on .bp-gh { opacity: .32; }
+.lk-on .bp-piece { opacity: .32; }
+.lk-on .bp-piece.bp-set { opacity: 1; }
 .lk-on .bp-bal.on { color: var(--acc); }
-.lk-on .bp-bal.on circle.bp-paper { stroke-width: 2; }
+.lk-on .bp-bal.on circle.p { stroke-width: 2; }
 .lk-on .bp-pen { color: var(--acc); }
 .lk-on .bp-pen .bp-tip { fill: currentColor; stroke: none; }
 .lk-on .bp-cap { display: flex; gap: var(--sp-4); color: var(--fg); padding-top: var(--sp-1); }

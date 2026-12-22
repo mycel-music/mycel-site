@@ -258,6 +258,25 @@ async function design(page, at, look, name, was, sz) {
         check(await page.locator('.bp-fig .bp-bal').count() === Math.min(5, await page.locator('.feat .tracks .row').count()), `${at}: a balloon for every track of the release (five assemblies past five)`);
         await page.locator('.bp-tab[data-v="plan"]').click(); await page.waitForTimeout(200);
         check(await page.locator('.bp-fig').getAttribute('data-view') === 'plan' && await page.locator('.bp-tab[data-v="plan"]').getAttribute('aria-pressed') === 'true', `${at}: the Plan tab shows the plan`);
+        /* the release builds the machine: each station in place (no shift) and inked (its clip open) once its track was heard;
+           what was heard stays while the page is open, and nothing of it is stored */
+        await page.locator('.bp-tab[data-v="elev"]').click(); await page.waitForTimeout(200);
+        const built = () => page.evaluate(() => [...document.querySelectorAll('.bp-st')].map(g => {
+          const k = g.querySelector('.bp-in').getAttribute('clip-path').match(/#([^)]+)/)[1];
+          return g.dataset.place + (+document.getElementById(k).firstElementChild.getAttribute('width') > 0 ? '+ink' : '');
+        }).join());
+        const store = () => page.evaluate(() => JSON.stringify([...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter(k => /bp|blue|heard|built|machine/i.test(k))));
+        const kept = await store(), rowsN = await page.locator('.feat .tracks .row:not(.off)').count();
+        check(rowsN === 5 && await built() === 'apart,apart,apart,apart,apart', `${at}: before anything is heard the machine stands apart, not inked`, await built());
+        const hear = async i => { await page.locator('.feat .tracks .row:not(.off)').nth(i).click(); await page.waitForTimeout(900);
+          await page.evaluate(() => { const a = document.querySelector('body > audio'); a.pause(); a.currentTime = a.duration * .5; }); await page.waitForTimeout(400); };
+        await hear(1);
+        check(await built() === 'apart,in+ink,apart,apart,apart', `${at}: the second track builds the second station`, await built());
+        await hear(3);
+        check(await built() === 'apart,in+ink,apart,in+ink,apart', `${at}: skipping to the fourth track builds the fourth station only, and the second stays`, await built());
+        check(await store() === '[]' && kept === '[]', `${at}: nothing of what was heard is stored`, await store());
+        await page.reload(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(600);
+        check(await built() === 'apart,apart,apart,apart,apart', `${at}: a new visit starts apart again`, await built());
       }
     }
   }
