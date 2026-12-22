@@ -20,6 +20,9 @@ const only = process.argv[2], engines = only ? [only] : ['webkit', 'chromium'];
 const dir = mkdtempSync(join(tmpdir(), 'mycel-first-')), shots = process.env.SHOTS && resolve(process.env.SHOTS);
 if (shots) mkdirSync(shots, { recursive: true });
 let bad = 0, count = 0;
+/* a new site has every admin page but the five that leave the menu with their feature, which starts off there:
+   Superfans, Superfan pass, Promo list, Team and QR scans (simple.mjs) */
+const PAGES_NEW = 29 - 5;
 const check = (ok, name, note = '') => { count++; if (!ok) bad++; console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${note ? `  (${note})` : ''}`); return !!ok; };
 const sizes = { phone: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } };
 const EMPTY = { artist: 'My music', tagline: '', bio: '', socials: [], legal_name: '', legal_address: '', look_preset: 'original', first_steps: '', adm_menu: 'fold' };
@@ -139,7 +142,7 @@ try {
       check(await page.locator('.adm-pg .sec h2').allInnerTexts().then(x => x.join()) === 'Features,Admin menu,First steps', 'Features has “Admin menu” and “First steps”');
       await scan(page, 'Features'); await shot(page, '05-features');
       await page.locator('[data-menu="open"]').click(); await page.waitForTimeout(900);
-      check(await rows(page) === 29 && !await page.locator('.adm-fold-h').count() && (await settings()).adm_menu === 'open' && await page.locator('[data-menu="open"]').getAttribute('aria-pressed') === 'true', '“Every page open” shows all 29 pages and is saved', `${await rows(page)} rows`);
+      check(await rows(page) === PAGES_NEW && !await page.locator('.adm-fold-h').count() && (await settings()).adm_menu === 'open' && await page.locator('[data-menu="open"]').getAttribute('aria-pressed') === 'true', `“Every page open” shows all ${PAGES_NEW} pages and is saved`, `${await rows(page)} rows`);
       await page.locator('[data-menu="fold"]').click(); await page.waitForTimeout(900);
       check(await rows(page) === 8 && (await settings()).adm_menu === 'fold', '“Folded into groups” folds them again', `${await rows(page)} rows`);
       { /* the button over the list: the same choice, without looking for it in the settings */
@@ -147,9 +150,9 @@ try {
         check(await all.innerText() === 'Show every page' && box.y + box.height <= first.y + 1 && box.y < 300, 'a button over the list says “Show every page”', JSON.stringify(box));
         await go(page, '/admin/profile'); await page.locator('[data-set="tagline"], .adm-pg input[type=text]').first().evaluate(e => { e.value = 'half typed'; });
         await all.click(); await page.waitForTimeout(700);
-        check(await rows(page) === 29 && await all.innerText() === 'Fold into groups' && (await settings()).adm_menu === 'open' && await page.evaluate(() => [...document.querySelectorAll('.adm-pg input')].some(e => e.value === 'half typed')), 'pressed, every page shows, it is saved, and text being typed on the page stays', `${await rows(page)} rows`);
+        check(await rows(page) === PAGES_NEW && await all.innerText() === 'Fold into groups' && (await settings()).adm_menu === 'open' && await page.evaluate(() => [...document.querySelectorAll('.adm-pg input')].some(e => e.value === 'half typed')), 'pressed, every page shows, it is saved, and text being typed on the page stays', `${await rows(page)} rows`);
         await shot(page, '05-menu-open'); await page.reload(); await page.waitForTimeout(900);
-        check(await rows(page) === 29, 'and it stays that way after a reload', `${await rows(page)} rows`);
+        check(await rows(page) === PAGES_NEW, 'and it stays that way after a reload', `${await rows(page)} rows`);
         await all.click(); await page.waitForTimeout(700);
         check(await rows(page) === 1 + 5 - 1 && await page.locator('.adm-fold.open').getAttribute('data-g') === 'Your page' && (await settings()).adm_menu === 'fold', 'pressed again, the groups are back, the one of this page open', `${await rows(page)} rows`);
         await shot(page, '05-menu-folded');

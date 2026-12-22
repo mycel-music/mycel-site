@@ -1308,7 +1308,7 @@ function trackRow(t, i, p, ctx, o = {}) {
       o.edit && h('button.ic', { title: 'Remove from playlist', onclick: o.remove }, I('close'))));
 }
 
-function sortable(list, done, row = '.row') {   // row: what one line of the list is
+function sortable(list, done, row = '.row', key = 'tid') {   // row: what one line of the list is; key: its data-* that names it
   let drag = null;
   list.addEventListener('pointerdown', e => {
     const g = e.target.closest('.grip'); if (!g) return;
@@ -1321,7 +1321,7 @@ function sortable(list, done, row = '.row') {   // row: what one line of the lis
     const next = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
     if (next) { if (next !== drag.nextElementSibling) list.insertBefore(drag, next); } else if (list.lastElementChild !== drag) list.append(drag);
   });
-  const end = () => { if (!drag) return; drag.classList.remove('dragging'); drag = null; done([...list.querySelectorAll(row)].map(r => r.dataset.tid)); };
+  const end = () => { if (!drag) return; drag.classList.remove('dragging'); drag = null; done([...list.querySelectorAll(row)].map(r => r.dataset[key])); };
   list.addEventListener('pointerup', end); list.addEventListener('pointercancel', end); list.addEventListener('lostpointercapture', end);
 }
 
@@ -4137,7 +4137,7 @@ const ADM_GROUPS = [
 /* the menu folded into groups (B3c, the setting adm_menu): each group is one row with this drawing */
 const ADM_GROUP_IC = { Music: 'releases', 'Your page': 'profile', People: 'team', Money: 'shop', Activity: 'feedback', 'Set-up': 'features' };
 const ADM_OLD = { library: 'releases', media: 'mixes', pool: 'promo', list: 'newsletter', removed: 'deleted', settings: 'profile' };
-const ADM_MOD = { promo: 'promo', team: 'team', qr: 'qr' };
+const ADM_MOD = { promo: 'promo', team: 'team', qr: 'qr', superfans: 'superfan', pass: 'superfan' };   // admin pages that leave the menu with their feature (Chat has none of its own)
 const ADM_SET = ['profile', 'look', 'sections', 'legal', 'donations', 'visitors', 'qr', 'features', 'address', 'email', 'bot', 'storage', 'password'];
 const admPage = k => ADM_GROUPS.flatMap(g => g[1].map(p => ({ k: p[0], t: p[1], d: p[2], who: p[3], q: p[4], g: g[0] }))).find(p => p.k === k);
 /* a quiet line that points to the page where the other half of something is: 'People → Superfans' as a link */
@@ -4395,11 +4395,23 @@ async function viewAdmin(tab, quiet) {
       toast(r.sent ? `Sign-in link mailed to ${u.email} (and copied)` : 'Sign-in link copied — send it to them');
     };
     const name = inp('Name, e.g. Maya'), email = inp('Email', 'email'), role = select({ 'aria-label': 'Role' }, t.roles);
-    const roleHint = h('p.mut');
-    const showRole = () => { const R = t.role_rights.find(r => r.name === role.value), n = viaRole(t, R).size;
+    const roleHint = h('p.mut'), picked = new Set(), picks = h('div.add-rels');
+    /* which releases, in the same step as the role: what the role gives is said, the rest can be ticked for them alone */
+    const showRole = () => { const R = t.role_rights.find(r => r.name === role.value), via = viaRole(t, R), n = via.size, rest = closedOf(t).filter(pl => !via.has(pl.id));
       roleHint.textContent = !R ? '' : !R.rights.listen ? `The ${role.value} role may not open releases yet (Roles, below).` : R.all ? `As ${role.value} they can open everything unreleased, also what you add later.`
-        : n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} (set in Roles, below). You can give them more after adding.` : `The ${role.value} role has no releases yet: pick them in Roles, below, or give them some after adding.`; };
+        : n ? `As ${role.value} they can open ${n} release${n > 1 ? 's' : ''} (set in Roles, below).` : `The ${role.value} role has no releases of its own yet (Roles, below).`;
+      for (const id of [...picked]) if (!rest.some(pl => pl.id === id)) picked.delete(id);
+      picks.replaceChildren(...(R && R.rights.listen && !R.all ? [h('div.acc-h', h('b', 'Which releases?'), h('small', rest.length ? (n ? 'On top of the role, for them alone.' : 'Tick what they may open. Public releases need no tick.') : '')),
+        rest.length ? relTicks(rest, picked, (id, on) => on ? picked.add(id) : picked.delete(id)) : h('p.mut', closedOf(t).length ? 'The role already gives everything that is not public.' : 'Nothing unreleased yet: public releases need no tick.')] : [])); };
     role.onchange = showRole; showRole();
+    /* no mail went out (the site has no mail set up, Set-up → Email & alerts): said plainly, with the link to send by hand */
+    const handOver = (who, link) => { openModal(h('div.dlg', h('h2', `${who} is on your team`),
+      h('p.dlg-lead', 'No email went out: this site has no mail set up yet. Send them this sign-in link yourself, by message or mail. It works once, for 7 days.'),
+      h('div.inline', h('input.copy-link', { type: 'text', readOnly: true, value: link, 'aria-label': 'Sign-in link', onfocus: e => e.target.select() }),
+        h('button.btn.solid', { type: 'button', onclick: e => copyText(link, 'Link', e.currentTarget) }, 'Copy link')),
+      h('p.msg', 'To have links mailed by the site, set up mail under ', h('a', { href: '/admin/email', onclick: () => closeModal() }, 'Set-up → Email & alerts'), '.'),
+      h('div.dlg-btns', h('button.btn', { type: 'button', onclick: () => closeModal() }, 'Done'))));
+      $('#modal .sheet').classList.add('sheet-dlg'); };
     const remove = async u => {   // the links they made outlive them unless you say otherwise
       let q = '';
       if (u.links) { const r = await ask({ title: `Remove ${u.name}?`, lead: `They are signed out at once. They made ${u.links} link${u.links > 1 ? 's' : ''} to your releases: keep ${u.links > 1 ? 'those' : 'it'} working, or take ${u.links > 1 ? 'them' : 'it'} back too?`,
@@ -4422,13 +4434,13 @@ async function viewAdmin(tab, quiet) {
           h('div.person-edit',
             h('label.person-role', h('span.t-cap', 'Role'), select({ 'aria-label': `Role of ${u.name}`, value: u.role, onchange: async e => { try { await api('admin/team/' + u.id, { role: e.target.value }); toast('Saved'); again(); } catch (x) { toast(x.message); } } }, t.roles)),
             acc))); })),
-      subSection('Add someone', h('div.two', name, email), h('div.inline.mt-3', role,
-        h('button.btn.solid', { onclick: async () => {
-          try { const r = await api('admin/team', { name: name.value, email: email.value, role: role.value });
-            await navigator.clipboard.writeText(r.link).catch(() => {});
-            toast(r.sent ? 'Added — invite mailed (link copied too)' : 'Added — invite link copied, send it to them'); again(); }
-          catch (e) { toast(e.message); } } }, 'Add & invite')),
-        roleHint)),
+      subSection('Add someone', h('div.two', name, email), h('div.inline.mt-3', h('span.t-cap', 'Role'), role), roleHint, picks,
+        h('div.actions.mt-3', h('button.btn.solid', { onclick: async () => {
+          try { const who = name.value.trim(), r = await api('admin/team', { name: name.value, email: email.value, role: role.value });
+            for (const id of picked) await api('admin/access', { playlist: id, user: r.id, on: true });
+            if (r.sent) toast(`Added — the sign-in link is mailed to ${email.value.trim()}`); else handOver(who, r.link);
+            again(); }
+          catch (e) { toast(e.message); } } }, 'Add & invite')))),
       rolesPanel(t, again, del, inp));
   }
 
@@ -5030,7 +5042,8 @@ async function viewAdmin(tab, quiet) {
     catch (e) { fold = !fold; put(); toast(`Not saved: ${e.message}`); }
     finally { all.disabled = false; } } }, allText());
   const nav = h('nav.adm-nav', { 'aria-label': 'Admin pages' },
-    h('div.adm-who', avatarEl(st.artist), h('div', h('b', { title: st.artist }, st.artist), h('small', location.host))),
+    /* the way back to the public page: the artist's name at the top of the admin is a link to it, and says so */
+    h('a.adm-who', { href: '/', title: `Your page at ${location.host}` }, avatarEl(st.artist), h('div', h('b', { title: st.artist }, st.artist), h('small', 'See your page'))),
     h('label.adm-find', admIc('search'), find),
     /* the first steps: on a laptop one row that leads to the Overview, on a phone the path itself, above the list of pages */
     runs && h('a.adm-item.fs-navrow', { href: '/admin' }, fsMoon(dealt / steps.length), h('span', 'First steps'), h('span.tag', `${steps.filter(x => x.done).length} of ${steps.length}`)),
@@ -5095,13 +5108,15 @@ async function sectionsEditor(st) {
   function draw() {
     const look = L.lookOf(st), move = (i, d) => { const o = [...look.order], j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; save({ look_order: o.join(',') }); };
     el.replaceChildren(...look.order.map((k, i) => { const off = look.hidden.includes(k);
-      return h('div.look-ord' + (off ? '.off' : ''), { 'data-sec': k }, h('span', h('b', names[k]), !has[k] && h('small', 'nothing in it yet')),
+      return h('div.look-ord' + (off ? '.off' : ''), { 'data-sec': k }, h('span.grip', { title: 'Drag to move', 'aria-hidden': 'true' }, I('grip')), h('span', h('b', names[k]), !has[k] && h('small', 'nothing in it yet')),
         h('button', { type: 'button', 'aria-label': `Move ${names[k]} up`, title: 'Up', disabled: i === 0, onclick: () => move(i, -1) }, admIc('up')),
         h('button', { type: 'button', 'aria-label': `Move ${names[k]} down`, title: 'Down', disabled: i === look.order.length - 1, onclick: () => move(i, 1) }, admIc('down')),
         h('button', { type: 'button', 'aria-label': off ? `Show ${names[k]}` : `Hide ${names[k]}`, title: off ? 'Show' : 'Hide', 'aria-pressed': String(off),
           onclick: () => save({ look_hidden: (off ? look.hidden.filter(x => x !== k) : [...look.hidden, k]).join(',') }) }, admIc(off ? 'eyeoff' : 'eye'))); }));
   }
   draw();
+  /* drag a section by its handle (44 px, as big as a fingertip); held, it lifts. The arrows do the same by keyboard */
+  sortable(el, order => { if (order.join() !== L.lookOf(st).order.join()) save({ look_order: order.join(',') }); }, '.look-ord', 'sec');
   return el;
 }
 /* Admin → Look, first section: the design of the page (static/look.js, DESIGNS; the designs are static/looks/). Each one
@@ -5294,10 +5309,13 @@ async function updNewest() {
 }
 /* which of the six states: off, ok, coming, paused, undone, late; or none when the build said nothing (wrangler dev,
    or a site built before this) */
+/* after Open GitHub in "Turn on updates" the site needs a new build before it knows (about three minutes): until then,
+   or for 20 minutes at most, it says it is turning on instead of offering the button again (user test, 22 Dec) */
+const UPD_TURN_MIN = 20, updTurning = () => Date.now() - store.get('upd_on', 0) < UPD_TURN_MIN * 60e3;
 function updState(newest) {
   const m = S.site.mycel || {}, st = m.stamp;
   if (!st?.repo) return { k: 'none' };
-  if (!st.workflow) return { k: 'off' };
+  if (!st.workflow) return { k: updTurning() ? 'turning' : 'off' };
   const next = newest && newest.version > m.version ? newest : null, undid = /^Undo Mycel update (\S+)/.exec(st.last?.subject || '');
   if (st.paused) return undid ? { k: 'undone', undid: undid[1], since: st.paused, next } : { k: 'paused', since: st.paused, next };
   if (next) return { k: Date.now() - Date.parse(next.date) > UPD_LATE_DAYS * 864e5 ? 'late' : 'coming', next };
@@ -5318,7 +5336,7 @@ const UPD_DLG = {
 };
 function updDialog(k) {
   const [t, lead, steps, why] = UPD_DLG[k], st = S.site.mycel.stamp;
-  const go = h('a.btn.solid', { target: '_blank', rel: 'noopener', onclick: () => setTimeout(closeModal, 300) }, 'Open GitHub', I('out')), msg = h('p.msg');
+  const go = h('a.btn.solid', { target: '_blank', rel: 'noopener', onclick: () => k === 'on' ? setTimeout(updWait, 300) : setTimeout(closeModal, 300) }, 'Open GitHub', I('out')), msg = h('p.msg');
   if (k !== 'on') go.href = `https://github.com/${st.repo}/actions/workflows/mycel-update.yml`;
   else {   // the file comes from the site's own channel, so it is always the one that goes with this version
     go.classList.add('off'); go.setAttribute('aria-disabled', 'true'); go.textContent = 'Getting the file…';
@@ -5331,6 +5349,27 @@ function updDialog(k) {
     h('div.dlg-btns', h('button.btn', { type: 'button', onclick: () => closeModal() }, 'Cancel'), go)));
   $('#modal .sheet').classList.add('sheet-dlg');
 }
+/* the window after Open GitHub in "Turn on updates": it stays, says what happens next and how long it takes, and
+   looks every 20 seconds whether the new build has come; then it says so. Closing it is fine: the page waits too */
+function updWait() {
+  store.set('upd_on', Date.now());
+  const state = h('p.msg', { role: 'status' }, 'Waiting for your site’s new build…'), done = h('button.btn', { type: 'button', onclick: () => closeModal() }, 'Close');
+  openModal(h('div.dlg.upd-wait', h('h2', 'Turning on updates'),
+    h('p.dlg-lead', 'In GitHub, press the green Commit changes, then Commit changes again. Cloudflare then builds your site again with the updates in it: that takes about three minutes.'),
+    h('p.msg.upd-why', 'You can close this window: the Updates page says when it is done. Nothing about your music, texts or look changes.'), state, h('div.dlg-btns', done)));
+  $('#modal .sheet').classList.add('sheet-dlg');
+  const box = $('#modal .upd-wait');
+  const look = async () => {
+    if (!box.isConnected) return;
+    await loadSite().catch(() => {});
+    if (S.site.mycel?.stamp?.workflow) { store.set('upd_on', 0); state.textContent = 'Updates are on. From now on your site keeps up with Mycel by itself.'; done.textContent = 'Done'; done.classList.add('solid');
+      if (location.pathname === '/admin/updates') viewAdmin('updates', true); return; }
+    setTimeout(look, 20000);
+  };
+  setTimeout(look, 20000);
+  if (location.pathname === '/admin/updates') viewAdmin('updates', true);   // the page behind says it too (route() would close this window)
+}
+let updLook = null;
 async function admUpdates() {
   const m = S.site.mycel || {}, newest = m.stamp?.repo && m.stamp.workflow ? await updNewest() : null, s = updState(newest);
   const fact = (a, b) => h('div.ov-fact', h('span.t-cap', a), h('i'), h('span', b));
@@ -5338,7 +5377,11 @@ async function admUpdates() {
   /* a version gets its date the day it reaches stable: until then (a site that follows main) it has none */
   const day = d => d ? dateWords(String(d).slice(0, 10)).replace(/ /g, '\u00a0') : '';   // a date never breaks in two
   const out = v => v?.date ? `came out on ${day(v.date)}` : 'is out';
+  clearTimeout(updLook);
+  if (s.k === 'turning') updLook = setTimeout(async () => { await loadSite().catch(() => {}); if (location.pathname === '/admin/updates') viewAdmin('updates', true); }, 20000);   // look again until the build is there
   const C = {
+    turning: ['Turning on updates', 'Once the file is committed in GitHub, Cloudflare builds your site again with the updates in it. That takes about three minutes; this page then says Up to date by itself.',
+      [['Your version', m.version], ['Updates', 'Turning on']], [act('Open GitHub again', 'on')], `Still here after ${UPD_TURN_MIN} minutes? Then the file was probably not committed, and you can turn updates on again.`],
     off: ['Updates are not on yet', 'Turn them on once, and your site keeps up with Mycel by itself: fixes and new features arrive within a day, and you can pause or undo any update.',
       [['Your version', m.version], ['Updates', 'Not on']], [act('Turn on updates', 'on', true)], 'It takes a minute in GitHub, where your site’s code is kept. Nothing about your music, texts or look changes.'],
     ok: ['Up to date', newest ? 'Your site runs the newest version of Mycel. The next one arrives by itself within a day of coming out.'
@@ -5434,7 +5477,7 @@ const fsSet = async change => { const f = new Set(fsFlags(S.site.settings)); cha
 function fsSteps(d) {
   const st = d.settings, skip = fsFlags(st), n = d.tracks.length;
   const done = { name: st.artist !== FS_NAME && st.artist, music: n > 0 && (n === 1 ? '1 track' : n + ' tracks'), look: lookTouched(st) && lookName(st),
-    profile: !!(st.bio || st.socials.length) && 'written', legal: !!(st.legal_name && st.legal_address) && 'filled in', updates: S.site.mycel?.stamp?.workflow && 'on' };
+    profile: !!(st.bio || st.socials.length) && 'written', legal: !!(st.legal_name && st.legal_address) && 'filled in', updates: S.site.mycel?.stamp?.workflow ? 'on' : updTurning() && 'turning on' };
   return FS_STEPS.filter(([k]) => k !== 'updates' || S.site.mycel?.stamp?.repo).map(([k, ic, t, about, act]) => ({ k, ic, t, about, act, done: done[k] || '', skipped: !done[k] && skip.includes(k) }));
 }
 /* the moon: new (a dotted ring) to full, lit from the right; k from 0 to 1 */
@@ -5624,6 +5667,7 @@ Object.assign(UP_ART, {
     <circle cx="80" cy="50" r="26" fill-opacity=".05"/><g filter="url(#up-g-upd-off)"><circle cx="80" cy="50" r="26" fill-opacity="0" stroke="url(#up-a-uo)" stroke-width="1.4"/></g>`,
   'upd-ok': `<circle cx="80" cy="50" r="33" fill-opacity=".1"/>` + updMoon(80, 26, 'upd-ok'),
   'upd-coming': updNext(94, 22, 'upd-coming') + updMoon(68, 22, 'upd-coming'),
+  'upd-turning': updNext(94, 22, 'upd-turning') + updMoon(68, 22, 'upd-turning'),
   'upd-paused': updNext(106, 17, 'upd-paused') + updMoon(62, 22, 'upd-paused'),
   'upd-undone': `<defs><linearGradient id="up-a-uu"><stop offset="0" stop-opacity=".95"/><stop offset="1" stop-opacity=".6"/></linearGradient></defs>
     <circle cx="80" cy="50" r="26" fill-opacity=".07"/><g filter="url(#up-g-upd-undone)"><path fill="url(#up-a-uu)" d="M90.4 25.9A26 26 0 1 0 90.4 74.1A24 24 0 1 1 90.4 25.9Z"/></g>`,
@@ -6032,7 +6076,7 @@ function upPaneFiles(U) {
       : U.into ? h('p.up-sub', `Into “${U.into.title}”${U.base.length ? `, after the ${nn(U.base.length)} already there` : ''}. WAV, AIFF, FLAC or MP3, just as they are; they upload while you carry on.`)
       : empty ? h('p.up-sub', U.adding ? 'Reading your files…' : 'WAV, AIFF, FLAC or MP3, just as they are. Nothing to convert first.')
         : h('p.up-sub', U.guessed ? guess + ' ' : 'They upload while you carry on. ', U.guessed && h('button.up-link', { type: 'button', onclick: () => upStep(1) }, 'Change')),
-    !cant && empty && !U.adding && h('button.drop.up-pick', { type: 'button', onclick: () => upPick() }, h('b', folders ? 'Drop files or a folder here' : 'Choose your files'), h('span', folders ? 'or choose files' : 'WAV, AIFF, FLAC or MP3')),
+    !cant && empty && !U.adding && h('button.drop.up-pick', { type: 'button', onclick: () => upPick() }, h('b', folders ? 'Drop your files or a whole folder here' : 'Choose your files'), h('span', folders ? 'As many as you like at once, or click to choose them' : 'As many as you like at once: WAV, AIFF, FLAC or MP3')),   // "Can I drop multiple files?" (user test, 22 Dec)
     !cant && empty && !U.adding && folders && h('p.up-more', h('button.up-link', { type: 'button', onclick: () => upPick(true) }, 'Choose a folder')),
     el.held, el.list,
     !empty && h('p.up-more', h('button.up-link', { type: 'button', onclick: () => upPick() }, 'Add more files'), U.adding > 0 && h('span', ' Reading your files…')),

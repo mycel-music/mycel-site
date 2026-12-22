@@ -487,6 +487,9 @@ const schemaAt = async env => +((await env.DB.prepare("SELECT v FROM settings WH
 async function init(env) {
   if (initDone) return;
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)').run();
+  /* a new site starts simple: its database has never been set up (no migration ran on it). A site that was, even one
+     with nothing on it yet, keeps every feature as it had it; 'seeded' below makes it happen once */
+  const born = await schemaAt(env) === 0;
   for (let n = await schemaAt(env) + 1; n <= MIGRATIONS.length; n++) {
     try { await MIGRATIONS[n - 1](env); }
     catch (e) {   // another request may be making the same migration: wait for it, and go on if it is done
@@ -501,10 +504,15 @@ async function init(env) {
   if (!await env.DB.prepare("SELECT 1 FROM settings WHERE k='seeded'").first()) {
     const n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM playlists) + (SELECT COUNT(*) FROM shows) AS n').first();
     /* one batch is one transaction: each demo row goes in only while 'seeded' is not there, and 'seeded' comes last */
-    await env.DB.batch([...(n.n ? [] : seedStatements(env.DB, env.ARTIST || DEFAULTS.artist)), env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('seeded', '1')")]);
+    await env.DB.batch([...(n.n ? [] : seedStatements(env.DB, env.ARTIST || DEFAULTS.artist)), ...(born && !n.n ? startSimple(env.DB) : []), env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('seeded', '1')")]);
   }
   initDone = true;
 }
+
+/* a new site starts with the extra features switched off (Admin → Set-up → Features), so it opens on what every artist
+   needs: the music. They come on one at a time when they become useful; a site set up before keeps what it has */
+const SIMPLE_OFF = ['superfan', 'team', 'promo', 'chat', 'qr'];
+const startSimple = db => SIMPLE_OFF.map(m => db.prepare("INSERT OR IGNORE INTO settings(k, v) SELECT ?, 'off' WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='seeded')").bind('mod_' + m));
 
 function seedStatements(db, artist) {
   const t = now(), used = new Set(), out = [];

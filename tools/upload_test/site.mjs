@@ -42,9 +42,11 @@ export async function startSite(dir, o = {}) {
     const login = await fetch(base + '/api/login', { method: 'POST', headers: { 'X-Site': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: secrets.ADMIN_PASSWORD }) });
     if (!login.ok) throw new Error(`could not sign in to the local site (${login.status})`);
     session = login.headers.get('set-cookie').split('site_s=')[1].split(';')[0];
-    /* a new site starts with the first steps and a folded admin menu (firststeps.mjs tests those, with o.fresh). The other
-       tests are about the pages themselves: for them the first steps are put away and every page is open */
-    if (!o.fresh) await fetch(base + '/api/admin/settings', { method: 'POST', headers: { 'X-Site': '1', cookie: 'site_s=' + session, 'content-type': 'application/json' }, body: JSON.stringify({ first_steps: 'off', adm_menu: 'open' }) });
+    /* a new site starts with the first steps, a folded admin menu and the extra features off (firststeps.mjs and
+       simple.mjs test those, with o.fresh). The other tests are about the pages themselves: for them the first steps are
+       put away, every page is open and every feature on, as on a site that has been running a while */
+    if (!o.fresh) await fetch(base + '/api/admin/settings', { method: 'POST', headers: { 'X-Site': '1', cookie: 'site_s=' + session, 'content-type': 'application/json' },
+      body: JSON.stringify({ first_steps: 'off', adm_menu: 'open', mod_superfan: 'on', mod_team: 'on', mod_promo: 'on', mod_chat: 'on', mod_qr: 'on' }) });
   }
 
   /* rules: functions (req, body) → undefined to pass, 'drop' to cut the connection before the site sees it, 'mute' to

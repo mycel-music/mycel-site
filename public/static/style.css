@@ -522,6 +522,8 @@ body:has(.adm) { --max: 1240px; }
 .adm-ic .s { fill: currentColor; stroke: none; }
 .adm-ic .d { stroke-dasharray: 1.4 2.6; }
 .adm-nav { display: grid; align-content: start; gap: var(--sp-0); }
+a.adm-who { color: inherit; text-decoration: none; border-radius: var(--r); }
+a.adm-who:hover { background: var(--sunk); }
 .adm-who { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-1) var(--sp-2) var(--sp-3); }
 .adm-who .av { width: 36px; height: 36px; font-size: var(--fs-small); flex: none; }
 .adm-who > div { min-width: 0; }
@@ -660,8 +662,16 @@ body:has(.adm) { --max: 1240px; }
 .look-card b { align-self: end; font-size: var(--fs-text); font-weight: var(--fw-semi); }
 .look-card small { align-self: start; color: var(--mut); font-size: var(--fs-meta); line-height: var(--lh-text); }
 .look-order { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel); }
-.look-ord { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 32px); align-items: center; gap: var(--sp-1); min-height: 44px; padding: 0 var(--sp-2) 0 var(--sp-3); border-bottom: 1px solid var(--line); }
-.look-ord:last-child { border-bottom: 0; }
+.look-ord { display: grid; grid-template-columns: 44px minmax(0, 1fr) repeat(3, 32px); align-items: center; gap: var(--sp-1); min-height: 52px; padding: 0 var(--sp-2) 0 var(--sp-1); border-bottom: 1px solid var(--line); background: var(--panel);
+  transition: transform .15s ease, box-shadow .15s ease; }
+.look-ord .grip { width: 44px; height: 44px; border-radius: var(--r); color: var(--mut); }   /* the handle: a fingertip's size to grab, and drawn big enough to see */
+.look-ord .grip .i { font-size: var(--fs-title); }
+.look-ord .grip:hover { background: var(--sunk); color: var(--fg); }
+.look-ord.dragging { position: relative; z-index: 1; transform: scale(1.02); box-shadow: 0 6px 18px rgb(0 0 0 / .18); border-radius: var(--r-m); cursor: grabbing; }   /* picked up: it lifts */
+.look-ord.dragging .grip { color: var(--fg); cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { .look-ord { transition: none; } }
+.look-ord:last-child { border-bottom: 0; border-radius: 0 0 var(--r-m) var(--r-m); }
+.look-ord:first-child { border-radius: var(--r-m) var(--r-m) 0 0; }
 .look-ord b { font-weight: var(--fw-medium); font-size: var(--fs-text); }
 .look-ord small { margin-left: var(--sp-2); color: var(--mut); font-size: var(--fs-meta); }
 .look-ord.off b { color: var(--dim); text-decoration: line-through; }
@@ -2354,3 +2364,6 @@ button.lnk { color: var(--fg); text-decoration: underline; text-underline-offset
   .ord.ord-h { display: none; } .ord { grid-template-columns: 44px repeat(3, minmax(0, 1fr)); gap: var(--sp-2); } .ord .g { grid-column: 2 / -1; } .ord .r { text-align: left; } .ord .r::before { content: attr(data-l); display: block; font: var(--cap); color: var(--mut); } .ord > .g + .r { grid-column: 2; } .ord-act { grid-column: 2 / -1; justify-self: start; min-height: 40px; }
 }
 @media (max-width: 899px) { .sell-pair { grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); } }
+/* Admin → Team, adding someone: the releases in the same step, and the link to send by hand when no mail went out */
+.add-rels:not(:empty) { margin-top: var(--sp-3); }
+.copy-link { flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--fs-meta); }
