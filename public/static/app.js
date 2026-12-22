@@ -2067,8 +2067,8 @@ async function post(slug, body) {
    (authorOf), so they get no address or name fields, no human check and no promo wording, only a line saying who it
    goes out as. Strangers get the form as before. */
 function knownAs() {
-  const s = S.site || {};
-  return s.admin ? { name: ART(), as: 'you, the artist' } : s.member ? { name: s.member.name, as: 'team member' } : s.fan ? { name: s.fan.name || '', as: 'superfan' } : null;
+  const k = S.site?.known;   // from the server's signedAuthor(), so the page and the server agree
+  return !k ? null : k.kind === 'owner' ? { name: ART(), as: 'you, the artist' } : { name: k.name || '', as: k.kind === 'fan' ? 'superfan' : 'team member' };
 }
 const sentAs = k => h('p.mut.sent-as', k.name ? `Sent as ${k.name}, ${k.as}.` : `Sent as ${k.as}.`);
 function openNote() {

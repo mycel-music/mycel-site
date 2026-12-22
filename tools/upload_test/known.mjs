@@ -37,7 +37,10 @@ try {
   const MID = add.json.id, MATE = await signIn(add.json.link);
   const fan = await call('POST', '/api/admin/fan/new', { email: 'fan@example.com', name: 'Fanny', nomail: true }, OWNER);
   const FID = fan.json.id, FAN = await signIn(fan.json.link);
-  check(!!MATE && !!FAN, 'a team member and a superfan are signed in', `${MATE.slice(0, 20)} ${FAN.slice(0, 20)}`);
+  /* a superfan whose pass never had a date (made before passes had one, or by hand): still a superfan to the server */
+  const old = await call('POST', '/api/admin/fan/new', { email: 'old@example.com', name: 'Oldie', nomail: true }, OWNER);
+  const OLD = await signIn(old.json.link); sql(`UPDATE users SET fan_until=NULL WHERE id='${old.json.id}'`);
+  check(!!MATE && !!FAN && !!OLD, 'a team member and a superfan are signed in', `${MATE.slice(0, 20)} ${FAN.slice(0, 20)}`);
 
   console.log('\nthe server takes who from the sign-in');
   let r = await call('POST', '/api/feedback', { slug: 'open-sky', text: 'Lovely mix', email: 'someone.else@example.com', name: 'Not Mate' }, MATE);
@@ -78,7 +81,7 @@ try {
       as: f.querySelector('.sent-as')?.textContent || '', promo: /promo/i.test(f.textContent), text: !!f.querySelector('textarea') }; });
   const noteOf = pg => pg.evaluate(() => { Q.list = S.pl.tracks; Q.i = 0; Q.ctx = ctxOf(S.pl); openNote(); const f = document.querySelector('#modal form');
     return f && { email: !!f.querySelector('input[type=email]'), name: !!f.querySelector('input[autocomplete=name]'), consent: !!f.querySelector('.consent'), as: f.querySelector('.sent-as')?.textContent || '', save: /Save note/.test(f.textContent) }; });
-  for (const [who, cookie, as] of [['a team member', MATE, 'Sent as Mate, team member.'], ['a superfan', FAN, 'Sent as Fanny, superfan.']]) {
+  for (const [who, cookie, as] of [['a team member', MATE, 'Sent as Mate, team member.'], ['a superfan', FAN, 'Sent as Fanny, superfan.'], ['a superfan whose pass has no date', OLD, 'Sent as Oldie, superfan.']]) {
     const { pg, errs, ctx } = await page(cookie);
     const fm = await formOf(pg);
     check(fm && fm.text && !fm.email && !fm.name && !fm.consent && !fm.human && !fm.promo && fm.as === as, `${who} sees only the text and Send, and who it goes out as`, JSON.stringify(fm));
@@ -86,6 +89,8 @@ try {
     await pg.click('form.panel button[type=submit]'); await pg.waitForTimeout(600);
     const sent = await pg.evaluate(() => [...document.querySelectorAll('.panel')].map(x => x.textContent).find(t => /Thank you/.test(t)) || '');
     check(/Sent to Test Artist\. Only Test Artist reads it/.test(sent) && last().text === 'Sent from the page', `${who}: sent, and told where it went`, sent.slice(0, 120));
+    const want = { [MATE]: 'member', [FAN]: 'fan', [OLD]: 'fan' }[cookie];
+    check(last().who_kind === want, `${who}: the page and the server agree on who wrote it`, JSON.stringify(last()));
     const nt = await noteOf(pg);
     check(nt && nt.save && !nt.email && !nt.name && !nt.consent && nt.as === as, `${who}: the note popup asks for no address or name either`, JSON.stringify(nt));
     await pg.fill('#modal textarea', 'A note from the player'); calm();

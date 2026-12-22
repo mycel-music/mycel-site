@@ -807,7 +807,8 @@ async function apiSite(c) {
   const brief = p => buy.has(p.id) ? { ...plBrief(p), buy: buy.get(p.id) } : plBrief(p);
   const inbox = team ? (await c.first('SELECT COUNT(*) AS n FROM sends WHERE user_id=? AND read IS NULL AND archived IS NULL AND gone IS NULL', mb.id)).n : 0;
   return json({ settings, admin, member: team ? { name: mb.name, role: mb.role, color: mb.color, visit, inbox } : null,
-    fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email, name: mb.name || '' } : null, setup: false,
+    fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email } : null, setup: false,
+    known: admin ? { kind: 'owner' } : mb ? (({ kind, name }) => ({ kind, name }))(signedAuthor(mb)) : null,   // who a note goes out as (authorOf)
     /* a team member's private and unlisted releases, which the public lists leave out */
     shared: given.size ? (await c.all(PL_AGG + ` WHERE p.id IN (${[...given].map(() => '?').join(',')}) AND p.visibility IN ('private', 'unlisted') GROUP BY p.id ORDER BY p.created DESC`, ...given)).map(plBrief) : [],
     playlists: pls.map(p => admin ? brief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : brief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10),
@@ -988,10 +989,13 @@ async function authorOf(c, p, b) {
   if (mb) return { kind: 'member', ref: mb.id, name: mb.name, email: p._me || mb.rights.chat ? '' : mb.email || '' };
   if (p._share) return { kind: 'guest', ref: p._share.token, name: String(b.name || '').trim().slice(0, 200) || p._share.label || '', email: b.email ? normEmail(b.email) : '' };
   const w = await c.member();
-  if (w) return { kind: w.role === FAN_ROLE ? 'fan' : 'member', ref: w.id, name: w.name || w.email.split('@')[0], email: w.email };
+  if (w) return signedAuthor(w);
   return { kind: 'visitor', ref: '', name: String(b.name || '').trim().slice(0, 200), email: normEmail(b.email) };
 }
-const KNOWN = ['owner', 'member', 'fan'];   // signed in: no typed address, no human check, nothing of the promo pool
+const KNOWN = ['owner', 'member', 'fan'];
+/* someone signed in, apart from any release: a superfan by their role (whether or not their pass has a date), else a
+   team member. The page's knownAs() gets the same from apiSite's known, so both agree on who is known */
+const signedAuthor = w => ({ kind: w.role === FAN_ROLE ? 'fan' : 'member', ref: w.id, name: w.name || String(w.email || '').split('@')[0], email: w.email || '' });   // signed in: no typed address, no human check, nothing of the promo pool
 
 async function apiFeedback(c) {
   const b = await c.body();
