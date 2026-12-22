@@ -79,7 +79,7 @@ const SCHEMA = [
      date TEXT, notes TEXT, cover TEXT, links TEXT, visibility TEXT, download TEXT, created REAL, updated REAL)`,
   `CREATE TABLE IF NOT EXISTS playlist_tracks(playlist_id TEXT, track_id TEXT, pos INT, PRIMARY KEY(playlist_id, track_id))`,
   `CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY, name TEXT, role TEXT, status TEXT, note TEXT, created REAL)`,
-  `CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, playlist_id TEXT, track_id TEXT, email TEXT, name TEXT, text TEXT, created REAL)`,
+  `CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY, playlist_id TEXT, track_id TEXT, email TEXT, name TEXT, text TEXT, created REAL)`,   // + at, share, who_kind, who_ref (migrations)
   `CREATE TABLE IF NOT EXISTS shares(token TEXT PRIMARY KEY, playlist_id TEXT, label TEXT, download INT, hits INT DEFAULT 0, created REAL)`,
   `CREATE TABLE IF NOT EXISTS shows(id INTEGER PRIMARY KEY, date TEXT, venue TEXT, city TEXT, url TEXT, note TEXT)`,
   `CREATE TABLE IF NOT EXISTS merch(id INTEGER PRIMARY KEY, title TEXT, price TEXT, image TEXT, url TEXT)`,
@@ -428,6 +428,15 @@ const MIGRATIONS = [
   async env => {
     const have = (await env.DB.prepare('PRAGMA table_info(sessions)').all()).results.map(r => r.name);
     if (!have.includes('pw')) await env.DB.prepare('ALTER TABLE sessions ADD COLUMN pw TEXT').run();
+  },
+  /* 23: who wrote a note, as an author (authorOf): its kind and the id behind it; the name stays in name. Older notes
+     get it from the tag they were written with: '' was you, 'u:<id>' a team member, a link's token a guest; the rest
+     were visitors (a superfan's note from before looks like a visitor's: nothing tells them apart) */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(feedback)').all()).results.map(r => r.name);
+    if (!have.includes('who_kind')) await env.DB.batch([env.DB.prepare('ALTER TABLE feedback ADD COLUMN who_kind TEXT'), env.DB.prepare('ALTER TABLE feedback ADD COLUMN who_ref TEXT'),
+      env.DB.prepare(`UPDATE feedback SET who_kind = CASE WHEN share = '' THEN 'owner' WHEN share LIKE 'u:%' THEN 'member' WHEN share IS NOT NULL THEN 'guest' ELSE 'visitor' END,
+        who_ref = CASE WHEN share LIKE 'u:%' THEN substr(share, 3) WHEN share != '' THEN share ELSE '' END`)]);
   },
 ];
 
@@ -798,7 +807,7 @@ async function apiSite(c) {
   const brief = p => buy.has(p.id) ? { ...plBrief(p), buy: buy.get(p.id) } : plBrief(p);
   const inbox = team ? (await c.first('SELECT COUNT(*) AS n FROM sends WHERE user_id=? AND read IS NULL AND archived IS NULL AND gone IS NULL', mb.id)).n : 0;
   return json({ settings, admin, member: team ? { name: mb.name, role: mb.role, color: mb.color, visit, inbox } : null,
-    fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email } : null, setup: false,
+    fan: mb && mb.fan_until ? { active: fan, until: mb.fan_until, email: mb.email, name: mb.name || '' } : null, setup: false,
     /* a team member's private and unlisted releases, which the public lists leave out */
     shared: given.size ? (await c.all(PL_AGG + ` WHERE p.id IN (${[...given].map(() => '?').join(',')}) AND p.visibility IN ('private', 'unlisted') GROUP BY p.id ORDER BY p.created DESC`, ...given)).map(plBrief) : [],
     playlists: pls.map(p => admin ? brief(p) : p.visibility === 'teaser' ? teaserOf(p) : p.visibility === 'fan' && !fan && !given.has(p.id) ? lockedOf(p) : brief(p)), shows, merch, media, today: new Date().toISOString().slice(0, 10),
@@ -968,6 +977,22 @@ async function accessNote(c, p, admin, canDl, forSale) {
      is no bot check, and an email address is optional.
    Notes and chat come in bursts, so they get a higher limit and only the first message from someone in half an hour
    sends you an email. */
+/* Who wrote a note: an author (kind, ref, name; never an email), taken from the sign-in and never from the request.
+   Only a visitor's name is typed, and a visitor is never shown as anyone else. A guest of a private link is named as
+   before: what they typed, else the link's label. email is what feedback.email keeps: nothing for you and your team
+   on their releases (their messages belong to the team chat), the sign-in's own address for anyone else signed in,
+   and a visitor's typed one. The first use of an author for everything people write (local-docs/mycel/network-plan.md). */
+async function authorOf(c, p, b) {
+  if (await c.admin()) return { kind: 'owner', ref: '', name: c.artist, email: '' };
+  const mb = p._me || p._member;   // a team member whose role has no chat writes to you alone, as a stranger's feedback does
+  if (mb) return { kind: 'member', ref: mb.id, name: mb.name, email: p._me || mb.rights.chat ? '' : mb.email || '' };
+  if (p._share) return { kind: 'guest', ref: p._share.token, name: String(b.name || '').trim().slice(0, 200) || p._share.label || '', email: b.email ? normEmail(b.email) : '' };
+  const w = await c.member();
+  if (w) return { kind: w.role === FAN_ROLE ? 'fan' : 'member', ref: w.id, name: w.name || w.email.split('@')[0], email: w.email };
+  return { kind: 'visitor', ref: '', name: String(b.name || '').trim().slice(0, 200), email: normEmail(b.email) };
+}
+const KNOWN = ['owner', 'member', 'fan'];   // signed in: no typed address, no human check, nothing of the promo pool
+
 async function apiFeedback(c) {
   const b = await c.body();
   const admin = await c.admin();
@@ -975,8 +1000,9 @@ async function apiFeedback(c) {
   const team = admin || !!p._share || !!(p._member && p._member.rights.chat);
   const track = String(b.track || '').slice(0, 40), at = b.at === '' || b.at == null || !Number.isFinite(+b.at) ? null : Math.max(0, +b.at);
   const note = (!!track && at !== null) || (team && b.chat);
-  if (!admin) await guard(c, b, note ? 30 : 8, !team);
-  const email = admin ? '' : team && !b.email ? '' : normEmail(b.email);
+  const who = await authorOf(c, p, b), known = KNOWN.includes(who.kind);
+  if (!admin) await guard(c, b, note ? 30 : 8, who.kind === 'visitor');
+  const email = who.email;
   const text = String(b.text || '').trim().slice(0, 5000);
   if (text.length < 1 || (!note && text.length < 2)) throw new Err(400, note ? 'Please write the message.' : 'Please write a line of feedback.');
   let t = null;
@@ -984,7 +1010,7 @@ async function apiFeedback(c) {
     t = await c.first('SELECT t.title FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=? AND pt.track_id=?', p.id, track);
     if (!t) throw new Err(400, 'That track is not on this release.');
   }
-  const name = admin ? (String(b.name || '').trim() || c.artist) : p._me || p._member ? (p._me || p._member).name : String(b.name || '').trim().slice(0, 200) || (p._share && p._share.label) || '';
+  const name = who.name;
   /* one alert per person and release in half an hour. A person is a name or an email; someone who gave neither is told
      apart from the next such visitor by visitorKey() (kept in throttle, which forgets after a day) */
   const anon = !admin && !email && !name ? `note|${p.id}|${await visitorKey(c)}` : '';
@@ -992,21 +1018,21 @@ async function apiFeedback(c) {
     c.st('SELECT status FROM contacts WHERE email=?', email),
     anon ? c.st('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', anon, now() - 1800)
       : c.st("SELECT COUNT(*) AS n FROM feedback WHERE playlist_id=? AND email=? AND name=? AND (at IS NOT NULL OR track_id!='' OR ?) AND created>?", p.id, email, name, team ? 1 : 0, now() - 1800)]);
-  const row = b.website ? null : await c.first('INSERT INTO feedback(playlist_id, track_id, email, name, text, created, at, share) VALUES(?,?,?,?,?,?,?,?) RETURNING id, created',
-    p.id, track, email, name, text, now(), at, await tagOf(c, p));
+  const row = b.website ? null : await c.first('INSERT INTO feedback(playlist_id, track_id, email, name, text, created, at, share, who_kind, who_ref) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id, created',
+    p.id, track, email, name, text, now(), at, await tagOf(c, p), who.kind, who.ref);
   if (row && anon && note) c.ex.waitUntil(c.run('INSERT INTO throttle VALUES(?, ?)', anon, now()));
   /* the answer says nothing about the address: it would tell anyone who is in the promo pool, and hand out its download
      to whoever typed it. Someone in the pool gets the download link by mail, so only the address's owner opens it */
-  const status = contact[0] ? contact[0].status : 'unknown', out = { id: row && row.id, created: row && row.created, name };
-  if (!note && status === 'promo' && p.download === 'promo' && mailer(c.env)) {
+  const status = contact[0] ? contact[0].status : 'unknown', out = { id: row && row.id, created: row && row.created, name, as: who.kind };
+  if (!note && !known && status === 'promo' && p.download === 'promo' && mailer(c.env)) {
     const s = await c.settings(), link = `${canonBase(c)}/p/${encodeURIComponent(p.slug)}?g=${await makeGrant(c.env, email, p.id, 'promo')}`;
     c.ex.waitUntil(sendMail(c, email, `Your download: “${p.title}”`, `Hi,\n\nthank you for your feedback on “${p.title}”. You are in ${s.artist}'s promo pool, so here is your download (the link works for 30 days):\n${link}\n\n${s.artist}`).catch(e => console.error(e)));
   }
-  const who = `${name ? name + ' ' : ''}${email ? `<${email}>` : ''}`.trim() || 'Someone';
+  const from = `${name ? name + ' ' : ''}${email ? `<${email}>` : ''}`.trim() || 'Someone';
   const where = t ? `${t.title}${at !== null ? ' @ ' + fmtSec(at) : ''}` : (team ? 'the whole release' : '');
   if (row && !admin && !(note && recent[0].n > 0))
     notify(c, note ? `${team ? 'Team chat' : 'Notes'} on “${p.title}”` : `Feedback on “${p.title}”`,
-      `${who}${team ? '' : ' — ' + (status === 'unknown' ? 'not in the promo pool' : status)}\n\n${where ? where + ':\n' : ''}${text}` +
+      `${from}${team ? '' : ' — ' + (who.kind === 'fan' ? 'superfan' : who.kind === 'member' ? 'team member, signed in' : status === 'unknown' ? 'not in the promo pool' : status)}\n\n${where ? where + ':\n' : ''}${text}` +
       (note ? '\n\nMore from them in the next half hour shows up on the release page without another email.' : ''),
       note ? `New messages on “${p.title}” (one alert per person in half an hour)` : `New feedback on “${p.title}”`);
   return json(out);

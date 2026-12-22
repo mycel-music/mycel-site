@@ -2063,30 +2063,42 @@ async function post(slug, body) {
   T.msgs.push({ id: r.id, track_id: body.track || '', at: body.at ?? null, name: r.name, text: body.text.trim(), created: r.created, mine: 1, ...(T.meta || {}) });
   drawWave(); refreshThreads();
 }
+/* Someone the site knows (you, a team member, a superfan) writes as themselves: the server takes who from the sign-in
+   (authorOf), so they get no address or name fields, no human check and no promo wording, only a line saying who it
+   goes out as. Strangers get the form as before. */
+function knownAs() {
+  const s = S.site || {};
+  return s.admin ? { name: ART(), as: 'you, the artist' } : s.member ? { name: s.member.name, as: 'team member' } : s.fan ? { name: s.fan.name || '', as: 'superfan' } : null;
+}
+const sentAs = k => h('p.mut.sent-as', k.name ? `Sent as ${k.name}, ${k.as}.` : `Sent as ${k.as}.`);
 function openNote() {
   if (!canNote()) return;
   const t = cur(), slug = Q.ctx.slug, at = Math.floor(P.E.time), was = !P.E.paused;
   P.E.pause();
   if (T.slug === slug && (T.team || S.site.admin)) return openThread(S.pl, t, at, was);
-  const me = store.get('me', {});
+  const me = store.get('me', {}), k = knownAs();
   const text = h('textarea', { rows: 3, required: true, placeholder: 'What happens here? “Hi-hats too loud”, “love this break”…' });
   const email = h('input', { type: 'email', required: true, value: me.email || '', autocomplete: 'email', placeholder: 'you@example.com' });
   const name = h('input', { type: 'text', value: me.name || '', autocomplete: 'name', placeholder: 'Name / alias' });
-  const ask = !me.email, hp = honeypot(), hc = humanCheck(), msg = h('div.msg');
+  const ask = !k && !me.email, hp = honeypot(), hc = k ? null : humanCheck(), msg = h('div.msg');
   const f = h('form', { onsubmit: async e => {
     e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Saving…';
     try {
-      store.set('me', { email: email.value, name: name.value });
-      await api('feedback?' + qsOf(slug), { slug, track: t.id, at, text: text.value, email: email.value, name: name.value, website: hp.value, ts: await hc.token() });
+      if (!k) store.set('me', { email: email.value, name: name.value });
+      await api('feedback?' + qsOf(slug), k ? { slug, track: t.id, at, text: text.value, website: hp.value }
+        : { slug, track: t.id, at, text: text.value, email: email.value, name: name.value, website: hp.value, ts: await hc.token() });
       const all = store.get('notes', {}); (all[slug] ||= []).push({ track_id: t.id, at, text: text.value.trim(), created: Date.now() / 1000 }); store.set('notes', all);
-      closeModal(); toast(`Note saved at ${fmtTime(at)}`); drawWave(); refreshThreads();
+      closeModal(); drawWave(); refreshThreads();
+      /* where it went, at once: the notes you wrote here are listed under "Your notes" on the release page */
+      const panel = $('#notes-panel');
+      toast(`Note saved at ${fmtTime(at)}, under Your notes on this page`, panel && { label: 'Show', run: () => panel.scrollIntoView({ behavior: 'smooth', block: 'center' }) });
       if (was) P.E.play();
-    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
+    } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc?.reset(); }
   } },
-    h('p.mut', `${t.title} · ${fmtTime(at)}`), h('label.f', h('span', 'Note'), text),
+    h('p.mut', `${t.title} · ${fmtTime(at)}`), h('label.f', h('span', 'Note'), text), k && sentAs(k),
     ask && h('div.two', h('label.f', h('span', 'Email'), email), h('label.f', h('span', 'Name'), name)), hp,
     ask && h('p.consent', `Your email and notes are stored so ${ART()} can read and answer them. `, h('a', { href: '/legal#privacy' }, 'Privacy')),
-    hc.el, h('button.btn.solid', { type: 'submit' }, 'Save note'), msg);
+    hc?.el, h('button.btn.solid', { type: 'submit' }, 'Save note'), msg);
   openModal(h('h2', 'Note at ' + fmtTime(at)), f);
   setTimeout(() => text.focus(), 60);
 }
@@ -2601,6 +2613,18 @@ function gate(p) {
   }
 
   function form() {
+    const k = knownAs();
+    if (k) {   // someone the site knows: the text and Send (see knownAs)
+      const text = h('textarea', { required: true, placeholder: 'What do you think? Favourite track?' }), hp = honeypot(), msg = h('div.msg');
+      const f = h('form.panel', { onsubmit: async e => {
+        e.preventDefault(); msg.className = 'msg'; msg.textContent = 'Sending…';
+        try {
+          await api('feedback?' + qsOf(p.slug), { slug: p.slug, text: text.value, website: hp.value });
+          f.replaceWith(h('div.panel', h('h4', 'Thank you'), h('p', `Sent to ${ART()}. Only ${ART()} reads it, in their Feedback.`)));
+        } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; }
+      } }, h('h4', 'Leave feedback'), h('label.f', h('span', 'Feedback'), text), hp, sentAs(k), h('button.btn.solid', { type: 'submit' }, 'Send'), msg);
+      return f;
+    }
     const email = h('input', { type: 'email', required: true, value: me.email || '', autocomplete: 'email', placeholder: 'you@example.com' });
     const name = h('input', { type: 'text', value: me.name || '', autocomplete: 'name', placeholder: 'Name / alias' });
     const text = h('textarea', { required: true, placeholder: 'What do you think? Favourite track?' });
@@ -4239,7 +4263,7 @@ async function viewAdmin(tab, quiet) {
 
   if (tab === 'feedback' || tab === 'downloads') {
     add(tab === 'feedback' ? section('Feedback', { n: d.feedback.length + (d.feedback_more ? '+' : ''), about: (d.feedback_more ? 'The newest 300 are shown here; Export CSV has all of it. ' : '') + 'What people write in the feedback box on a release page, with the moment in the track if they picked one. Promo pool members leave it before they can download; anyone else can too (marked “outsider”).', acts: h('a.btn.sm', { href: '/api/admin/feedback.csv' }, 'Export CSV') },
-      h('div.list', d.feedback.map(f => h('div', h('div.g', h('b', f.name || f.email, h('span.tag', f.status || 'outsider')),
+      h('div.list', d.feedback.map(f => h('div', h('div.g', h('b', f.name || f.email, h('span.tag', { owner: 'you', member: 'team', fan: 'superfan', guest: 'private link' }[f.who_kind] || f.status || 'outsider')),
         h('small', [f.email, f.playlist || 'deleted playlist', f.track && (f.track + (f.at != null ? ' @ ' + fmtTime(f.at) : '')), stamp(f.created)].filter(Boolean).join(' · ')), h('p.fb', f.text)),
         h('button.ic', { onclick: del('admin/feedback/' + f.id, 'this feedback') }, I('close'))))),
       !d.feedback.length && h('p.empty', 'No feedback yet. It arrives once you send promo links or share a release.'))
