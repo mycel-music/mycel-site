@@ -215,5 +215,5 @@ export function checkSetting(key, value) {
     if (new Set(out.map(t => t.name.toLowerCase())).size !== out.length) bad('There is already a theme with this name.');
     return out.length ? JSON.stringify(out) : '';
   }
-  return v;
+  return bad('Unknown look setting.');   // a new setting needs its own rule here: look values are written into the page's CSS
 }

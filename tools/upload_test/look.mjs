@@ -53,6 +53,11 @@ console.log('the rules (static/look.js)');
       return L.contrast(c.fg, L.mix(c.bg, '#000000', d / 100)) >= 4.5 || L.contrast(c.fg, L.mix(c.bg, '#ffffff', d / 100)) >= 4.5; }));
     check(/var\(--bg\) 86%/.test(pic({})) && /var\(--bg\) 96%/.test(pic({ look_dim: '4' })) && /86%/.test(pic({ look_dim: 'lots' })) && lim < 40 && new RegExp(`var\\(--bg\\) ${100 - lim}%`).test(pic(strong)) && okAll,
       'a picture shows at 14 % unless set otherwise, and never more than keeps the text at 4.5 : 1 over its worst part', `limit for grey with black text: ${lim}`); }
+  { /* every look setting a site has (DEFAULTS in the worker) has its own rule, and one without a rule is refused */
+    const defs = [...readFileSync(new URL('../../worker/index.js', import.meta.url), 'utf8').matchAll(/\b(look_\w+): '([^']*)'/g)].map(m => [m[1], m[2]]);
+    const fail = defs.filter(([k, v]) => { try { L.checkSetting(k, v); return false; } catch { return true; } }).map(([k]) => k);
+    let unknown = false; try { L.checkSetting('look_new_thing', '}body{display:none'); } catch { unknown = true; }
+    check(defs.length >= 14 && !fail.length && unknown, 'each look setting with its standard value passes its own rule, and a look setting without a rule is refused', `${defs.length} settings, failing: ${fail.join()}, unknown refused: ${unknown}`); }
   check(!no.length && L.checkSetting('look_order', 'bio,music') === 'bio,music' && L.checkSetting('look_mine', '{"dark":{"bg":"#ABCDEF"}}') === '{"dark":{"bg":"#abcdef"}}', 'values a setting cannot have are refused', no.join());
 }
 
