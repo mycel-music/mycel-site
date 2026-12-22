@@ -3259,7 +3259,7 @@ function openTrack(t, p, story) {
     fld('Badge — e.g. Self-mastered, Pre-mix, Final master (empty = none)', t, 'stage', save),
     h('div.three', fld('BPM', t, 'bpm', save), fld('Key', t, 'key', save), fld('Year', t, 'year', save)),
     h('div.two', fld('Genre', t, 'genre', save), fld('ISRC', t, 'isrc', save)),
-    fld('Notes', t, 'notes', save, { area: true }), fld('Lyrics', t, 'lyrics', save, { area: true, rows: 6 }),
+    fld('Notes — everyone sees them, also under the hidden titles of a locked superfan playlist', t, 'notes', save, { area: true }), fld('Lyrics', t, 'lyrics', save, { area: true, rows: 6 }),
     fld('Featured in — outside playlists, charts, mixes; one link per line', t, 'links', save, { area: true, get: linksText, set: parseLinks, ph: 'Spotify playlist | https://…' }),
     appears,
     h('div.actions', h('button.btn.solid', { onclick: done }, 'Done'),

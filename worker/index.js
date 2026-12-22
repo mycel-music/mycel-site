@@ -831,9 +831,9 @@ async function apiPlaylist(c, slug) {
   }
   const p = await visible(c, slug, true);
   if (p._locked) {
-    const ts = await c.all('SELECT t.title, t.duration FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', p.id);
+    const ts = await c.all('SELECT t.title, t.duration, t.notes FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', p.id);
     return json({ ...lockedOf(p), count: ts.length, duration: ts.reduce((a, t) => a + (t.duration || 0), 0),
-      shape: ts.map(t => ({ len: Math.min(40, String(t.title || '').length || 12), d: Math.round(t.duration || 0) })) });   // lengths only: the notes are for superfans
+      shape: ts.map(t => ({ len: Math.min(40, String(t.title || '').length || 12), d: Math.round(t.duration || 0), note: String(t.notes || '').trim().slice(0, 1200) })) });   // lengths and the track notes, a teaser the artist writes for it (the admin says so)
   }
   if (p._teaser) return json(teaserOf(p));
   const admin = await c.admin();

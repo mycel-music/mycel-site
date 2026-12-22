@@ -239,12 +239,16 @@ try {
     const sent = mailTo('dj@example.com').at(-1);
     check(!!sent && /\/p\/promo-one\?g=/.test(sent.text || ''), 'the address in the promo pool gets its download link by mail', JSON.stringify(sent || {}).slice(0, 200));
     check(!mailTo('nobody@example.com').length && !mailTo('blocked@example.com').length, 'the others get no mail');
-    /* a locked superfan playlist sends no track notes */
+    /* a locked superfan playlist: its track notes show under the fogged titles (a teaser the artist writes, and the admin
+       says so), and nothing else of a track: no title, no file, no id, only the length of the title and of the track */
     sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,date,created,updated) VALUES ('fp','fan-one','For Fans','playlist','fan','off','[]','2026-06',1,1);
-      INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,notes,created,updated) VALUES ('f1','Secret Song','[]',100,0,0,9,'the secret note of this track',1,1);
-      INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('fp','f1',1)`);
+      INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,notes,lyrics,isrc,created,updated) VALUES ('secrettrack1','Secret Song Title','[]',100,0,0,9,'the teaser note of this track','secret lyrics here','XX-SEC-26-00001',1,1);
+      INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('fp','secrettrack1',1)`);
     r = await call('GET', '/api/p/fan-one');
-    check(r.status === 200 && r.json?.shape?.length === 1 && !r.text.includes('secret note'), 'a locked superfan playlist shows its shape, not its track notes', r.text.slice(0, 200));
+    const sh = r.json?.shape || [];
+    check(r.status === 200 && sh.length === 1 && sh[0].note === 'the teaser note of this track', 'a locked superfan playlist shows its track notes under the fogged titles', r.text.slice(0, 200));
+    check(JSON.stringify(Object.keys(sh[0] || {}).sort()) === '["d","len","note"]' && sh[0].len === 17 && sh[0].d === 100 && !/Secret Song|secrettrack1|secret lyrics|XX-SEC|mp3|\/audio\//i.test(r.text),
+      'and nothing else of a track: no title, id, lyrics, ISRC or file, only how long its title and the track are', r.text.slice(0, 300));
     /* spreadsheets: a cell that starts like a formula is defused; the mailing list file has the site's name */
     sql(`INSERT INTO feedback(playlist_id,track_id,email,name,text,created) VALUES ('sh','','x@example.com','=HYPERLINK("http://example.com","x")','+1 great',${T})`);
     r = await call('GET', '/api/admin/feedback.csv', null, OWNER);
