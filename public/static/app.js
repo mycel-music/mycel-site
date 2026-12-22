@@ -9,6 +9,10 @@ const tp = v => typeof v !== 'string' ? v : v
   .replace(/(\d)"/g, '$1″').replace(/(\d)'(?!\w)/g, '$1′').replace(/(\w)'(\w)/g, '$1’$2').replace(/(^|[\s(\[„])'/g, '$1‘').replace(/'/g, '’')
   .replace(/(^|[\s(\[])"/g, '$1“').replace(/"/g, '”')
   .replace(/ (?:-|—) /g, ' – ');
+/* h() makes elements from text, never markup: innerHTML, outerHTML and srcdoc are left out (a drawing goes through
+   drawn()), and a link (href, src, action) with a scheme other than https, http, mailto, blob or data:image is dropped */
+const NO_HTML = new Set(['innerHTML', 'outerHTML', 'srcdoc']), LINKY = new Set(['href', 'src', 'action', 'formAction', 'xlink:href']);
+const okLink = v => !/^\s*[a-z][a-z0-9+.-]*:/i.test(String(v)) || /^\s*(https?:|mailto:|blob:|data:image\/)/i.test(String(v));
 function h(tag, a, ...kids) {
   const [t, ...cls] = tag.split('.');
   const el = document.createElement(t || 'div');
@@ -16,7 +20,7 @@ function h(tag, a, ...kids) {
   if (a != null && (typeof a !== 'object' || a instanceof Node || Array.isArray(a))) { kids.unshift(a); a = null; }
   for (const k in a || {}) {
     const v = a[k];
-    if (v == null || v === false) continue;
+    if (v == null || v === false || NO_HTML.has(k) || (LINKY.has(k) && !okLink(v))) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k in el && !k.startsWith('data-')) { try { el[k] = v; } catch { el.setAttribute(k, v); } }
     else el.setAttribute(k, v);
@@ -27,6 +31,9 @@ function h(tag, a, ...kids) {
   if (el.childNodes.length > 1) { if (f?.classList?.contains('i')) f.classList.add('lead'); if (l?.classList?.contains('i')) l.classList.add('trail'); }
   return el;
 }
+
+/* a drawing: an element made by h() with the page's own SVG inside (never text that came from the server or a visitor) */
+function drawn(tag, a, svg) { const el = h(tag, a); el.innerHTML = svg; return el; }
 
 /* an element's new contents, with everything h() takes: lists, texts, and false for nothing */
 const setKids = (el, ...kids) => { el.replaceChildren(...h('div', ...kids).childNodes); return el; };
@@ -42,6 +49,8 @@ async function api(path, body, method) {
 }
 
 const store = {
+  /* signing out: the order links, promo unlocks, an open payment and the address typed here go too */
+  forget() { for (const k of ['owned', 'me', 'grants', 'cartPay']) try { localStorage.removeItem('site.' + k); } catch {} },
   get(k, d) { try { return JSON.parse(localStorage.getItem('site.' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('site.' + k, JSON.stringify(v)); } catch {} },
   /* once: keys saved under an older prefix (the artist's name, lower case) move to site.* */
@@ -221,7 +230,7 @@ const ICON = {
   phone: '<rect x="7" y="3" width="10" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 17.5h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
   note: '<path d="M5 5.5h14v10h-8.5L6.5 19v-3.5H5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 10.5h6" stroke="currentColor" stroke-width="1.6"/>',
 };
-const I = name => h('span.i', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${ICON[name]}</svg>` });
+const I = name => drawn('span.i', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 24 24">${ICON[name]}</svg>`);
 const linkBtns = links => (links || []).length ? h('div.links', links.map(l => h('a.btn', { href: l.url, target: '_blank', rel: 'noopener' }, l.label, I('out')))) : null;
 
 /* ------------------------------------------------------------ player */
@@ -498,19 +507,18 @@ function shell() {
     ['bio', 'Bio', st.bio || st.socials.length || st.contact]].filter(i => i[2]).map(i => [secOrder(st).indexOf(i[0]), i]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   const sw = h('div.theme', { role: 'group', 'aria-label': 'Colour theme' },
     [['light', SUN, 'Light'], ['dark', MOON, 'Dark']].map(([t, icon, label]) =>
-      h('button', { type: 'button', 'data-t': t, title: label, 'aria-label': label, 'aria-pressed': String(theme() === t), innerHTML: icon, onclick: () => setTheme(t) })));
+      drawn('button', { type: 'button', 'data-t': t, title: label, 'aria-label': label, 'aria-pressed': String(theme() === t), onclick: () => setTheme(t) }, icon)));
   /* Back: in the header beside the name; once the header has scrolled away it floats top left (see the scroll listener).
      The only back button: an admin page opened directly goes back to the list of admin pages. */
   const up = /^\/admin\/./.test(location.pathname) ? '/admin' : '/';
-  const back = !home && h('span.back-w', h('button.back', { type: 'button', 'aria-label': 'Back', title: 'Back', onclick: () => history.state?.n ? history.back() : go(up),
-    innerHTML: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 3.2L5 8l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' }));
+  const back = !home && h('span.back-w', drawn('button.back', { type: 'button', 'aria-label': 'Back', title: 'Back', onclick: () => history.state?.n ? history.back() : go(up) }, '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 3.2L5 8l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'));
   $('#top').replaceChildren(h('div.wrap.hd',
     h('div.brand-w', back, h('a.brand', { href: '/' }, h('b', st.artist), h('small', st.tagline))),
     h('nav.pill', items.map(i => h('a', { href: (home ? '' : '/') + '#' + i[0], 'data-sec': i[0] }, i[1]))),
     h('div.hd-r', (s.admin || s.member) && h('a', { href: '/admin', className: location.pathname.startsWith('/admin') ? 'on' : '' }, s.admin ? 'admin' : 'team',
         s.member?.inbox ? h('span.inbox', { title: `${s.member.inbox} new from ${st.artist}` }, String(s.member.inbox)) : null),
       s.fan && !s.admin && !s.member && h('a', { href: '#', onclick: e => { e.preventDefault(); openFanAccount(); } }, 'superfan'),
-      h('button.find', { type: 'button', 'aria-label': 'Search', title: 'Search', onclick: openSearch, innerHTML: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>' }), sw)));
+      drawn('button.find', { type: 'button', 'aria-label': 'Search', title: 'Search', onclick: openSearch }, '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>'), sw)));
   drawCartBtn();
   $('#foot').replaceChildren(h('div.wrap', h('span.foot-l', st.credit_editable && st.credit_name ? h('span', 'Made by ', st.credit_url ? h('a', { href: st.credit_url, target: '_blank', rel: 'noopener' }, st.credit_name) : st.credit_name) : h('span', 'Made with ', h('a', { href: MYCEL_URL, target: '_blank', rel: 'noopener' }, 'Mycel')), h('a', { href: '/legal#impressum' }, 'Impressum'), h('a', { href: '/legal#privacy' }, 'Privacy')),
     s.fan && !s.admin && !s.member ? h('a', { href: '#', onclick: e => { e.preventDefault(); openFanAccount(); } }, 'superfan') : h('a', { href: '/admin' }, s.admin ? 'admin' : s.member ? 'team' : 'login')));
@@ -2407,7 +2415,7 @@ function supForm(p, me, done) {
 const plain = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const ddItem = x => Array.isArray(x) ? { value: String(x[0]), label: String(x[1]) } : typeof x === 'object' ? { ...x, value: String(x.value) } : { value: String(x), label: String(x) };
 /* img: a cover; art: instead of it, a small drawing for a choice that is no release */
-const ddRow = (x, pic) => [pic && (x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : x.art ? h('span.dd-ph.dd-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 34 34">${x.art}</svg>` }) : h('span.dd-ph')), h('span.dd-t', h('b', x.label), x.sub && h('small', x.sub))];
+const ddRow = (x, pic) => [pic && (x.img ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : x.art ? drawn('span.dd-ph.dd-art', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 34 34">${x.art}</svg>`) : h('span.dd-ph')), h('span.dd-t', h('b', x.label), x.sub && h('small', x.sub))];
 const plOpt = (p, o) => ({ value: p.id, label: p.title, img: coverOf(p, true), ...o });   // a release or playlist as an option
 const ddMatch = text => { const w = plain(text).split(/\s+/).filter(Boolean); return x => w.every(y => plain(`${x.label} ${x.sub || ''}`).includes(y)); };
 const ddRows = (shown, row) => { let g; return shown.length ? shown.flatMap((x, i) => { const head = x.group && x.group !== g && h('div.dd-g', { role: 'presentation' }, x.group); g = x.group; return [head, row(x, i)].filter(Boolean); }) : [h('p.dd-none', 'Nothing matches.')]; };
@@ -2541,7 +2549,7 @@ function openSearch() {
       .map(m => row(m.thumb, m.title, [m.by, m.kind === 'press' ? 'press' : PROVIDER[m.provider]].filter(Boolean).join(' · '),
         () => m.kind === 'listen' ? (closeModal(), playMedia(mediaItems(s.media, 'listen'), mediaItems(s.media, 'listen').find(x => x.id === m.id) || m)) : window.open(m.url, '_blank', 'noopener')));
     const shows = (s.shows || []).filter(x => hit(q, x.venue, x.city, x.date, x.note)).slice(0, 6).map(x => row(null, [x.venue, x.city].filter(Boolean).join(', '), x.date && fmtDate(x.date), () => goTo('/#live')));
-    const merch = (s.merch || []).filter(x => hit(q, x.title)).slice(0, 6).map(x => row(x.image, x.title, x.price, () => x.url ? window.open(x.url, '_blank', 'noopener') : goTo('/#merch')));
+    const merch = (s.merch || []).filter(x => hit(q, x.title)).slice(0, 6).map(x => row(x.image, x.title, x.price, () => x.url && okLink(x.url) ? window.open(x.url, '_blank', 'noopener') : goTo('/#merch')));
     const paint = tr => out.replaceChildren(...group('Releases', rel), ...group('Tracks', tr), ...group('Mixes & press', media), ...group('Live', shows), ...group('Merch', merch),
       ...(rel.length + tr.length + media.length + shows.length + merch.length ? [] : [h('p.mut', tr === null ? 'Searching…' : 'Nothing found.')]));
     paint([]);
@@ -2604,26 +2612,25 @@ function gate(p) {
       try {
         store.set('me', { email: email.value, name: name.value });
         const r = await api('feedback?' + qsOf(p.slug), { slug: p.slug, email: email.value, name: name.value, text: text.value, website: hp.value, ts: await hc.token() });
-        if (r.grant) return unlock(r.grant);
-        if (promo) return f.replaceWith(choice(email.value, name.value, r.status));
+        if (promo) return f.replaceWith(choice(email.value, name.value));
         f.replaceWith(h('div.panel', h('h4', 'Thank you'), h('p', 'Your feedback has been sent.')));
       } catch (er) { msg.className = 'msg err'; msg.textContent = er.message; hc.reset(); }
     } },
       h('h4', promo ? 'Feedback → download' : 'Leave feedback'),
-      promo && h('p', 'Leave a line of feedback with your email. If you are in the promo pool, downloads unlock right away.'),
+      promo && h('p', 'Leave a line of feedback with your email. If you are in the promo pool, the download link comes to that address.'),
       h('div.two', h('label.f', h('span', 'Email'), email), h('label.f', h('span', 'Name'), name)),
       h('label.f', h('span', 'Feedback'), text), hp,
       h('p.consent', `Your email and message are stored so ${ART()} can read and answer them and manage promo access. `, h('a', { href: '/legal#privacy' }, 'Privacy')),
-      hc.el, h('button.btn.solid', { type: 'submit' }, promo ? 'Send & unlock' : 'Send'), msg);
+      hc.el, h('button.btn.solid', { type: 'submit' }, 'Send'), msg);
     return f;
   }
 
-  function choice(email, name, status) {
+  function choice(email, name) {
     const msg = h('div.msg');
     const el = h('div.panel', h('h4', 'Thank you — feedback received'),
-      h('p', status === 'requested' ? `A request to join the promo pool is already pending for ${email}.` : status === 'blocked' ? 'Downloads are not available for this address.' : `${email} is not in the promo pool yet.`));
-    if (modOn('promo') && (status === 'unknown' || status === 'donor')) el.append(h('div.actions', h('button.btn', { onclick: () => openApply({ email, name }) }, 'Apply for the promo pool')));
-    if (p.donation && status !== 'blocked') {
+      h('p', `If ${email} is in the promo pool, the download link is on its way there. Not in it yet?`));
+    if (modOn('promo')) el.append(h('div.actions', h('button.btn', { onclick: () => openApply({ email, name }) }, 'Apply for the promo pool')));
+    if (p.donation) {
       const hc = humanCheck();
       const claim = h('button.btn', { hidden: true, onclick: async () => { try { unlock((await api('claim', { slug: p.slug, email, name, ts: await hc.token() })).grant); } catch (er) { msg.textContent = er.message; hc.reset(); } } }, 'I have donated — unlock');
       el.append(h('h4.mt-5', 'Or download for a donation'), p.donation.note && h('p', p.donation.note),
@@ -2782,7 +2789,7 @@ function openFanAccount() {
     h('p.mut', `Signed in as ${f.email}. New phone or cleared cookies? Ask for a sign-in link with this address.`),
     f.active ? (mine.length ? [h('h5', 'Unlocked for you'), h('div.links', mine.map(p => h('a.btn.sm', { href: '/p/' + p.slug, onclick: closeModal }, p.title)))] : h('p.msg', 'Nothing is unlocked yet — new things show up on the home page with a Superfan tag.')) : fanBox(),
     h('h5', 'Your devices'), devs,
-    h('div.actions', h('button.btn.sm', { onclick: async () => { await api('logout', {}); await loadSite(); closeModal(); go('/'); } }, 'Sign out on this device')));
+    h('div.actions', h('button.btn.sm', { onclick: async () => { await api('logout', {}); store.forget(); await loadSite(); closeModal(); go('/'); } }, 'Sign out on this device')));
   drawDevs();
 }
 
@@ -3018,7 +3025,7 @@ const keptPct = c => c > 0 ? Math.round(kept(c, payMain(c)) / c * 100) : 0, NUDG
 function moonCard() {
   const r = 40, ring = k => Math.abs(2 * k - 1) * r;
   const lit = f => f > .999 ? `M8 48a${r} ${r} 0 1 0 80 0a${r} ${r} 0 1 0 -80 0z` : `M48 8A${r} ${r} 0 0 1 48 88A${ring(f).toFixed(2)} ${r} 0 0 ${f >= .5 ? 1 : 0} 48 8z`;
-  const pic = h('div.heart-pic', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 96 96">${grainFx('cart-g')}<circle class="m-out" cx="48" cy="48" r="${r}"/><path class="m-lit m-base"/><path class="m-lit" filter="url(#cart-g)"/><path class="m-next"/></svg>` });
+  const pic = drawn('div.heart-pic', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 96 96">${grainFx('cart-g')}<circle class="m-out" cx="48" cy="48" r="${r}"/><path class="m-lit m-base"/><path class="m-lit" filter="url(#cart-g)"/><path class="m-next"/></svg>`);
   const big = h('b'), alt = h('span'), of = h('p.heart-of'), next = h('p.heart-next'); let at = null, raf = 0;
   const el = h('section.heart', { 'aria-label': `What reaches ${ART()}` }, h('span.t-cap', `What reaches ${ART()}`), pic, h('div', { 'aria-live': 'polite' }, h('div.heart-big', big, ' ', h('span', 'of what you pay')), of), next,
     payBy().includes('sumup') ? h('p.heart-why', `${SU_FEE_SAYS}.`, payBy().length > 1 && [' ', alt]) : h('p.heart-why', `${PP_FEE_SAYS}, so one payment for several things leaves more. A buyer outside Europe or another PayPal rate gives other figures.`));
@@ -3683,7 +3690,7 @@ async function viewTeamHome() {
       h('div.meta', p.links ? `${p.links} link${p.links > 1 ? 's' : ''}` : 'no links yet'))))
       : h('p.empty', 'Nothing shared with you yet.'),
     h('p.mut.mt-6', 'Open a release to listen, talk to the team, and make a private link for each club, promoter or podcast.'),
-    h('div.actions', h('button.btn.sm', { onclick: async () => { await api('logout', {}); await loadSite(); go('/'); } }, 'Sign out'))));
+    h('div.actions', h('button.btn.sm', { onclick: async () => { await api('logout', {}); store.forget(); await loadSite(); go('/'); } }, 'Sign out'))));
 }
 
 /* A team member's own playlists: + on a track puts it into one of them (or a new one). */
@@ -4071,7 +4078,7 @@ Object.assign(ADM_ART, {   // the Overview's lines about updates, small versions
   'upd-paused': '<circle class="s" cx="8" cy="12" r="5.5"/><circle cx="18.5" cy="12" r="3.8"/>',
   'upd-late': '<circle class="d" cx="15" cy="12" r="6.5"/><circle class="s" cx="9" cy="12" r="6.5"/>',
 });
-const admIc = (k, cls = '') => h('span.adm-ic' + cls, { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${ADM_ART[k]}</svg>` });
+const admIc = (k, cls = '') => drawn('span.adm-ic' + cls, { 'aria-hidden': 'true' }, `<svg viewBox="0 0 24 24">${ADM_ART[k]}</svg>`);
 const ADM_GROUPS = [
   ['', [['overview', 'Overview', 'What is live, what needs doing, and shortcuts.', 'Only you', 'start home status to do']]],
   ['Music', [['releases', 'Releases & playlists', 'Everything you uploaded: releases, playlists, loose tracks, covers and order.', 'Depends on each release', 'library tracks covers upload add music albums'],
@@ -4428,7 +4435,7 @@ async function viewAdmin(tab, quiet) {
       cfSaveStep(`When PayPal accepts the keys, ${m === 'live' ? 'this page says “PayPal is connected”.' : 'Play money above shows a tick.'}`)];
     /* small drawings of what each step looks like at SumUp: our own, not its pages, so they stay true when those change a little */
     const suPic = k => h('div.step-pic', { 'aria-hidden': 'true' }, {
-      account: () => [h('i.sp-pic', { innerHTML: '<svg viewBox="0 0 120 56"><rect x="6" y="8" width="62" height="40" rx="4"/><circle cx="22" cy="24" r="6"/><path d="M12 40c2-8 18-8 20 0M40 20h20M40 28h20M40 36h12"/><circle cx="96" cy="28" r="19"/><circle cx="96" cy="24" r="6"/><path d="M84 41c2-10 22-10 24 0"/></svg>' }), h('span', 'ID and selfie')],
+      account: () => [drawn('i.sp-pic', {}, '<svg viewBox="0 0 120 56"><rect x="6" y="8" width="62" height="40" rx="4"/><circle cx="22" cy="24" r="6"/><path d="M12 40c2-8 18-8 20 0M40 20h20M40 28h20M40 36h12"/><circle cx="96" cy="28" r="19"/><circle cx="96" cy="24" r="6"/><path d="M84 41c2-10 22-10 24 0"/></svg>'), h('span', 'ID and selfie')],
       keys: () => [['Settings', 0], ['For Developers', 1], ['Toolkit', 2], ['API Keys', 3]].map(([t, n]) => h('span.sp-row' + (n === 3 ? '.on' : ''), { style: `--n:${n}` }, t)),
       create: () => [h('span.sp-field', location.hostname), h('span.sp-btn', 'Create')],
       copy: () => [h('span.sp-key', h('code', 'sup_pk_…'), h('span', 'public: not this one')), h('span.sp-key.on', h('code', 'sup_sk_…'), h('span', 'secret: copy this one'))] }[k]());
@@ -4781,7 +4788,7 @@ async function viewAdmin(tab, quiet) {
         ['Check them here', 'Your shop', () => [answer, h('div.sell-foot', check, no && h('button.btn', { type: 'button', onclick: () => to(0) }, 'Show me the steps again'))]]];
       if (su) parts[1][0] = 'Save it in Cloudflare, with your merchant code';
       const key = '<svg viewBox="0 0 28 12"><circle cx="6" cy="6" r="4.2"/><path d="M10.2 6H25M21 6v3.6M17 6v2.6"/></svg>';
-      const strip = h('div.sell-strip', { 'aria-hidden': 'true' }, parts.map(([, who], i) => [i > 0 && h('span.sell-keys' + (i <= at ? '.on' : ''), { innerHTML: key + key }), h('div.sell-node' + (i < at ? '.done' : i === at ? '.now' : ''), i < at ? I('check') : h('i', String(i + 1)), h('b', who))]));
+      const strip = h('div.sell-strip', { 'aria-hidden': 'true' }, parts.map(([, who], i) => [i > 0 && drawn('span.sell-keys' + (i <= at ? '.on' : ''), {}, key + key), h('div.sell-node' + (i < at ? '.done' : i === at ? '.now' : ''), i < at ? I('check') : h('i', String(i + 1)), h('b', who))]));
       const wholes = rels.map(p => twoWays(p, base).whole && p).filter(Boolean).sort((x, y) => x.price - y.price), table = [base > 0 && ['One track', base], ...[...new Set([wholes[0], wholes.at(-1)])].filter(Boolean).map(p => [p.title, p.price])].filter(Boolean);
       return [section(is ? `${who} is connected` : `Connect ${who}`, { about: `Buyers pay into your own ${who} account. Mycel takes nothing and never holds the money.${is ? '' : su ? ' To connect it, you copy a key from SumUp into Cloudflare, once.' : ' To connect it, you copy two keys from PayPal into Cloudflare, once. It has to be a business account.'}` },
           h('div.sell-cards.duo', choose('sumup', 'moon4', 'SumUp, our suggestion', 'Card, Apple Pay and Google Pay. No fixed part in its fee, so small prices leave you the most.'), choose('paypal', 'moon2', 'PayPal', 'For buyers who pay with their PayPal account. You can connect both.')), strip,
@@ -4957,7 +4964,7 @@ async function viewAdmin(tab, quiet) {
             : h('div.measure-m', box, h('div.actions', show, h('button.btn', { type: 'button', onclick: () => navigator.clipboard.writeText(box.value).then(() => toast('Key copied'), () => { box.type = 'text'; show.textContent = 'Hide'; box.select(); }) }, 'Copy'),
               h('button.btn', { type: 'button', onclick: fresh }, 'Make a new key')))),
         section('Log out', { about: 'Logs you out on every device.' },
-          h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); S.edit = false; await loadSite(); go('/'); } }, 'Log out')))]; },
+          h('div.actions', h('button.btn', { onclick: async () => { await S.saves; await api('logout', {}); store.forget(); S.edit = false; await loadSite(); go('/'); } }, 'Log out')))]; },
     };
     add(await pages[tab]());
   }
@@ -5221,7 +5228,7 @@ async function lookEditor(st) {
         own && h('button.look-reset', { type: 'button', onclick: () => { draft[mode] = null; const m = mine(); delete m[mode]; save({ look_mine: Object.keys(m).length ? JSON.stringify(m) : '' }); } }, `Back to the preset’s ${mode} colours`),
         h('h2', 'Background'),
         h('div.look-cards', [['none', 'Plain', 'Just the colour'], ['grain', 'Grain', 'A fine texture, like paper'], ['picture', 'Your picture', 'Dimmed, so text stays readable']].map(([k, t, about]) =>
-          card(saved.back === k, h('span', { innerHTML: `<svg viewBox="0 0 120 64">${LOOK_BACK_ART[k]}</svg>` }), t, about, { 'data-back': k, onclick: () => k === 'picture' && !saved.backV ? upload() : save({ look_back: k }) }))),
+          card(saved.back === k, drawn('span', {}, `<svg viewBox="0 0 120 64">${LOOK_BACK_ART[k]}</svg>`), t, about, { 'data-back': k, onclick: () => k === 'picture' && !saved.backV ? upload() : save({ look_back: k }) }))),
         saved.back === 'picture' && dimRow(saved, mode),
         saved.backV && h('button.look-reset', { type: 'button', onclick: upload }, saved.back === 'picture' ? 'Choose another picture' : 'Choose a new picture'),
         h('h2', 'Type'),
@@ -5408,7 +5415,7 @@ function fsSteps(d) {
 }
 /* the moon: new (a dotted ring) to full, lit from the right; k from 0 to 1 */
 const fsMoon = k => { const rx = (Math.abs(1 - 2 * k) * 9).toFixed(2);
-  return h('span.adm-ic.fs-moon', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 24 24">${k >= 1 ? '<circle class="s" cx="12" cy="12" r="9"/>' : k > 0 ? `<path class="s" d="M12 3A9 9 0 0 1 12 21A${rx} 9 0 0 ${k < .5 ? 0 : 1} 12 3z"/>` : ''}<circle cx="12" cy="12" r="9"${k ? '' : ' class="d"'}/></svg>` }); };
+  return drawn('span.adm-ic.fs-moon', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 24 24">${k >= 1 ? '<circle class="s" cx="12" cy="12" r="9"/>' : k > 0 ? `<path class="s" d="M12 3A9 9 0 0 1 12 21A${rx} 9 0 0 ${k < .5 ? 0 : 1} 12 3z"/>` : ''}<circle cx="12" cy="12" r="9"${k ? '' : ' class="d"'}/></svg>`); };
 function fsCard(d) {
   const st0 = d.settings, steps = fsSteps(d), total = steps.length, done = steps.filter(x => x.done).length, skipped = steps.filter(x => x.skipped), now = steps.find(x => !x.done && !x.skipped);
   const act = (x, cls) => x.k === 'name' ? h('button' + cls, { type: 'button', 'data-step': x.k, onclick: async () => { if (await fsName('step') === 'saved') route(); } }, x.act)
@@ -5446,7 +5453,7 @@ function fsName(kind) {
     const save = async () => { const n = name.value.trim(); if (!n) { msg.textContent = 'Type a name first.'; return name.focus(); }
       try { await api('admin/settings', tag ? { artist: n, tagline: tag.value.trim() } : { artist: n }); await loadSite(); end('saved'); } catch (e) { msg.textContent = `Not saved: ${e.message}`; } };
     openModal(h('form.dlg.fs-wel', { oninput: peek, onsubmit: e => { e.preventDefault(); save(); } },
-      wel && h('div.fs-wel-art', { innerHTML: FS_WEL_ART }),
+      wel && drawn('div.fs-wel-art', {}, FS_WEL_ART),
       h('h2', wel ? 'Your site is online' : up ? 'First, your name' : 'Name your site'),
       h('p.dlg-lead', wel ? [`It lives at `, h('code', host), S.site.playlists.length ? '. ' : ' and is still empty. ', 'One question before anything else: what is it called?']
         : up ? `Tracks that carry no artist name get your site’s name, and yours is still “${FS_NAME}”. What should it be?` : 'Your name stands on top of your page, in the browser tab, and on tracks that carry no artist name.'),
@@ -5481,6 +5488,9 @@ function fsBeforeUpload(files, into) {
   return true;
 }
 
+{ const q = new URLSearchParams(location.search), g = q.get('g'), m = /^\/p\/([^/]+)/.exec(location.pathname);   // the promo pool's mailed link
+  if (g && m) { const gs = store.get('grants', {}); gs[decodeURIComponent(m[1])] = g; store.set('grants', gs); q.delete('g');
+    history.replaceState(null, '', location.pathname + (q.size ? '?' + q : '') + location.hash); setTimeout(() => toast('Downloads unlocked'), 1200); } }
 { const l = new URLSearchParams(location.search).get('list');  // arriving from a confirm / unsubscribe link
   if (l) { history.replaceState(null, '', location.pathname + location.hash);
     setTimeout(() => toast({ confirmed: 'Subscription confirmed — thank you.', unsubscribed: 'You’re unsubscribed. Sorry to see you go.', email: 'Your new address is saved: sign-in links go there now.', invalid: 'That link is no longer valid.' }[l] || ''), 1200); } }
@@ -5596,7 +5606,7 @@ Object.assign(UP_ART, {
   'upd-late': updNext(94, 22, 'upd-late', true) + updMoon(68, 22, 'upd-late'),
 });
 const grainFx = id => `<filter id="${id}" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="2.3" numOctaves="2"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .75 0 0 0 .5"/><feComposite in="SourceGraphic" operator="in"/></filter>`;   // the fine grain of the drawings (also the cart's moon)
-const upArt = k => h('span.up-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice">${grainFx('up-g-' + k)}${UP_ART[k]}</svg>` });
+const upArt = k => drawn('span.up-art', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice">${grainFx('up-g-' + k)}${UP_ART[k]}</svg>`);
 const UP_STEPS = ['Type', 'Files', 'Details', 'Access', 'Done'];
 /* an existing release (Add music from its editor) can be set to something the popup has no card for: unlisted */
 const upVis = k => UP_VIS[k] || { t: 'Unlisted', done: 'Anyone with the link can hear it', dl: 'Anyone with the link.',
@@ -6134,10 +6144,10 @@ function upPeek(U, k) {
   const el = U.el; if (!el.peek || el.peek.dataset.k === k) return;
   el.peek.dataset.k = k;
   const [t, d] = upPeekText(U, k);
-  el.peek.replaceChildren(h('span.up-peek-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>` }), h('span.up-peek-t', h('span.t-cap', 'Preview'), h('b', t), h('small', d)));
+  el.peek.replaceChildren(drawn('span.up-peek-art', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>`), h('span.up-peek-t', h('span.t-cap', 'Preview'), h('b', t), h('small', d)));
   el.peek.classList.remove('in'); void el.peek.offsetWidth; el.peek.classList.add('in');
 }
-const upSide = k => h('span.up-side', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 48 48">${UP_NEXT_ART[k]}</svg>` });
+const upSide = k => drawn('span.up-side', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 48 48">${UP_NEXT_ART[k]}</svg>`);
 /* where there is no hover (phones), each side quest carries its own preview: the same wireframe, small, and what it lets you do */
 function upNextPeeks(U) {
   for (const [k, el] of Object.entries(U.el.nextPeek || {})) { const d = upPeekText(U, k)[1]; if (el.lastChild.textContent !== d) el.lastChild.textContent = d; }
@@ -6147,7 +6157,7 @@ function upPaneDone(U) {
   el.doneEye = h('p.eyebrow'); el.doneT = h('h3'); el.doneBy = h('p.up-card-by'); el.doneFacts = h('p.up-card-facts'); el.doneWho = h('p.up-card-who'); el.doneNote = h('p.msg'); el.link = h('div.up-linkrow', { hidden: true }); el.phone = h('div.up-phone', { hidden: true });
   el.nextPeek = {};
   const next = (k, t, d, run) => h('button.up-opt.up-next-o', { type: 'button', onclick: run, onpointerenter: () => upPeek(U, k), onfocus: () => upPeek(U, k) }, upSide(k), h('span.up-next-t', h('b', t), h('small', d)),
-    el.nextPeek[k] = h('span.up-next-peek', h('span.up-peek-art', { 'aria-hidden': 'true', innerHTML: `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>` }), h('small')));
+    el.nextPeek[k] = h('span.up-next-peek', drawn('span.up-peek-art', { 'aria-hidden': 'true' }, `<svg viewBox="0 0 160 112">${UP_PEEK_ART[k]}</svg>`), h('small')));
   el.next = h('div.up-opts.up-next',
     next('open', 'Open the page', 'See it the way your listeners will.', () => { const slug = U.pl.slug; upClose(); go('/p/' + slug); }),
     next('link', 'Make a private link', 'Send it to someone before it is public.', async () => {
@@ -6166,7 +6176,7 @@ function upPaneDone(U) {
       U.phoneUrl ||= `${location.origin}/p/${U.pl.slug}?k=${(await api('admin/share', { playlist: U.pl.id, label: 'My phone' })).token}`;
       const svg = (await import('/static/qr.js')).qrSvg(U.phoneUrl, 'A code that opens this release on your phone');
       el.phone.hidden = false; el.peek.hidden = true;   // the code takes the preview's place
-      el.phone.replaceChildren(svg ? h('span.up-phone-qr', { innerHTML: svg }) : h('input', { type: 'text', readOnly: true, value: U.phoneUrl, 'aria-label': 'Private link', onfocus: e => e.target.select() }),
+      el.phone.replaceChildren(svg ? drawn('span.up-phone-qr', {}, svg) : h('input', { type: 'text', readOnly: true, value: U.phoneUrl, 'aria-label': 'Private link', onfocus: e => e.target.select() }),
         h('span.up-phone-t', h('b', svg ? 'Point your phone’s camera at this code' : 'Open this link on your phone'),
           h('small', 'It opens this release through a private link called “My phone”, so you don’t have to sign in there. The link plays the music and does not download it. You can close it at any time: open the release, then Share.')));
       el.phone.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

@@ -211,6 +211,96 @@ try {
     await calm();
   }
 
+  if (part('smalls')) {
+    console.log('\n6. The small ones');
+    await calm();
+    /* the ten downloads of a file: a Range header counts too, and downloads side by side all count */
+    const O = 'live-order-token-00000000001';
+    sql(`INSERT INTO orders(token,status,env,kind,playlist_id,title,tier,cents,email,name,created,paid,expires,items,dl) VALUES
+      ('${O}','paid','live','release','sh','Saltwater Hymns','mp3',500,'buyer3@example.com','Bo',${T},${T},${T + 30 * 86400},'["s1","s2"]','{"s1:mp3":10,"s2:mp3":5}')`);
+    let r = await call('GET', `/dl/order/${O}/t/s1`, null, '', { range: 'bytes=0-' });
+    check(r.status === 429, 'a file downloaded ten times is refused also when the request asks for a range from the start', String(r.status));
+    const dlOf = () => JSON.parse(sql(`SELECT dl FROM orders WHERE token='${O}'`)[0].dl);
+    const side = await Promise.all(Array.from({ length: 8 }, () => call('GET', `/dl/order/${O}/t/s2`)));
+    check(dlOf()['s2:mp3'] === 10 && side.filter(x => x.status === 429).length === 3, 'eight downloads at once of a file downloaded five times: five more count, three are refused', `${JSON.stringify(dlOf())} ${side.map(x => x.status).join()}`);
+    /* who exists: a private release, an address in the promo pool */
+    sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,date,created,updated) VALUES ('hid','hidden-one','Hidden','release','private','off','[]','2026-06',1,1),
+      ('pr','promo-one','Promo','release','public','promo','[]','2026-06',1,1);
+      INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('pr','s2',1);
+      INSERT INTO contacts(email,name,role,status,note,created) VALUES ('dj@example.com','Dee','dj','promo','',${T}),('blocked@example.com','','','blocked','',${T})`);
+    const page = await call('GET', '/p/hidden-one'), none = await call('GET', '/p/no-such-one');
+    check(page.status === 404 && none.status === 404, 'a private release and no release at all both answer 404 to a stranger', `${page.status} ${none.status}`);
+    check((await call('GET', '/p/hidden-one', null, OWNER)).status === 200, 'the artist still opens it');
+    mails.length = 0;
+    const fb = async email => { await calm(); return (await call('POST', '/api/feedback', { slug: 'promo-one', email, name: 'X', text: 'Nice tracks' })).json || {}; };
+    const [a, b, c] = [await fb('dj@example.com'), await fb('nobody@example.com'), await fb('blocked@example.com')];
+    const shape = x => JSON.stringify(Object.keys(x).sort()) + (x.status || '') + (x.grant ? 'grant' : '');
+    check(shape(a) === shape(b) && shape(b) === shape(c) && !a.grant, 'feedback answers the same for a promo address, an unknown one and a blocked one, with no download grant', `${JSON.stringify(a)} | ${JSON.stringify(b)} | ${JSON.stringify(c)}`);
+    const sent = mailTo('dj@example.com').at(-1);
+    check(!!sent && /\/p\/promo-one\?g=/.test(sent.text || ''), 'the address in the promo pool gets its download link by mail', JSON.stringify(sent || {}).slice(0, 200));
+    check(!mailTo('nobody@example.com').length && !mailTo('blocked@example.com').length, 'the others get no mail');
+    /* a locked superfan playlist sends no track notes */
+    sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,date,created,updated) VALUES ('fp','fan-one','For Fans','playlist','fan','off','[]','2026-06',1,1);
+      INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,notes,created,updated) VALUES ('f1','Secret Song','[]',100,0,0,9,'the secret note of this track',1,1);
+      INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('fp','f1',1)`);
+    r = await call('GET', '/api/p/fan-one');
+    check(r.status === 200 && r.json?.shape?.length === 1 && !r.text.includes('secret note'), 'a locked superfan playlist shows its shape, not its track notes', r.text.slice(0, 200));
+    /* spreadsheets: a cell that starts like a formula is defused; the mailing list file has the site's name */
+    sql(`INSERT INTO feedback(playlist_id,track_id,email,name,text,created) VALUES ('sh','','x@example.com','=HYPERLINK("http://example.com","x")','+1 great',${T})`);
+    r = await call('GET', '/api/admin/feedback.csv', null, OWNER);
+    check(r.text.includes(`"'=HYPERLINK(`) && r.text.includes(`'+1 great`), 'a spreadsheet cell starting with = + - @ is defused', r.text.slice(-160));
+    r = await call('GET', '/api/admin/subscribers.csv', null, OWNER);
+    check(!/\$\{/.test(r.headers.get('content-disposition') || ''), 'the mailing list file is named after the site', r.headers.get('content-disposition'));
+    /* a title holding $' or $\` shows as written and does not copy the page into itself */
+    sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,date,created,updated) VALUES ('dl','dollar','Cash $'' and $\` back','release','public','off','[]','2026-06',1,1)`);
+    r = await call('GET', '/p/dollar');
+    check((r.text.match(/<html/g) || []).length === 1 && r.text.includes('Cash $\' and $` back'), 'a title with $\' in it stays one page with that title', `${(r.text.match(/<html/g) || []).length} pages`);
+    /* links: only https, http and mailto are stored */
+    await call('POST', '/api/admin/playlist/sh', { links: [{ label: 'Bad', url: 'javascript:alert(1)' }, { label: 'Good', url: 'https://example.com/a' }, { label: 'Mail', url: 'mailto:a@example.com' }, { label: 'Bare', url: 'example.org/b' }] }, OWNER);
+    const links = JSON.parse(sql(`SELECT links FROM playlists WHERE id='sh'`)[0].links || '[]').map(l => l.url);
+    check(links.join() === 'https://example.com/a,mailto:a@example.com,https://example.org/b', 'a release keeps https, http and mailto links and drops javascript:', links.join());
+    r = await call('POST', '/api/admin/show', { date: '2026-09-01', venue: 'Hall', city: 'Town', url: 'javascript:alert(1)' }, OWNER);
+    check(!sql(`SELECT url FROM shows WHERE id=${r.json?.id || 0}`)[0]?.url?.startsWith('javascript'), 'and so does a show', JSON.stringify(sql(`SELECT url FROM shows WHERE id=${r.json?.id || 0}`)));
+    r = await call('POST', '/api/admin/settings', { socials: [{ label: 'X', url: 'javascript:alert(1)' }, { label: 'Y', url: 'https://example.com/y' }], donation_url: 'javascript:alert(2)' }, OWNER);
+    const so = sql(`SELECT k, v FROM settings WHERE k IN ('socials', 'donation_url')`);
+    check(!JSON.stringify(so).includes('javascript'), 'and the socials and the donation link', JSON.stringify(so) + ' ' + r.status);
+    const team = await superfan('keeps@example.com', 'Kay');
+    /* in the page: h() makes no markup from text and no link with another scheme */
+    const pw = (await import('node:module')).createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
+    const br = await pw.chromium.launch();
+    try {
+      const ctx = await br.newContext(), pg = await ctx.newPage();
+      await pg.goto(site.front + '/'); await pg.waitForFunction(() => typeof h === 'function');
+      const got = await pg.evaluate(() => { const out = {};
+        for (const k of ['innerHTML', 'outerHTML', 'srcdoc']) { try { const el = h('div', { [k]: '<b id="x">x</b>' }); out[k] = !el.querySelector('#x') && !document.querySelector('#x'); } catch { out[k] = true; } }
+        out.js = h('a', { href: 'javascript:alert(1)' }).getAttribute('href') === null;
+        out.data = h('a', { href: 'data:text/html,x' }).getAttribute('href') === null;
+        out.ok = ['https://example.com/', 'mailto:a@example.com', '/p/x', '#top'].every(u => h('a', { href: u }).getAttribute('href') === u);
+        out.icon = !!I('play').querySelector('svg');
+        return out; });
+      check(got.innerHTML && got.outerHTML && got.srcdoc, 'h() makes no markup from innerHTML, outerHTML or srcdoc', JSON.stringify(got));
+      check(got.js && got.data && got.ok, 'h() drops a link with another scheme and keeps https, mailto and the site’s own', JSON.stringify(got));
+      check(got.icon, 'the drawings still draw');
+      /* signing out forgets the order links and the address typed in this browser */
+      await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front }]);
+      await pg.evaluate(() => { for (const [k, v] of [['owned', { sh: 'tok' }], ['me', { email: 'a@example.com' }], ['grants', { pr: 'g' }], ['cartPay', { order: 'x', keys: [] }]]) localStorage.setItem('site.' + k, JSON.stringify(v)); });
+      await pg.goto(site.front + '/admin/password'); 
+      await pg.locator('button', { hasText: 'Log out' }).first().click();
+      await pg.waitForFunction(() => !document.cookie.includes('nothing') && location.pathname === '/', null, { timeout: 8000 }).catch(() => {});
+      const left = await pg.evaluate(() => ['owned', 'me', 'grants', 'cartPay'].filter(k => localStorage.getItem('site.' + k) && localStorage.getItem('site.' + k) !== 'null'));
+      check(!left.length, 'signing out forgets the order links, promo unlocks, the open payment and the typed address', left.join());
+    } finally { await br.close(); }
+    /* the admin password is changed: every session made with the old one ends */
+    const back = await call('POST', '/api/login', { password: site.secrets.ADMIN_PASSWORD }, '', { 'cf-connecting-ip': '192.0.2.200' });   // signing out above ended your sessions
+    const old = (back.headers.get('set-cookie') || '').split(';')[0];
+    check((await call('GET', '/api/admin/all', null, old)).status === 200, 'signed in again with the password');
+    await site.stop(); site = await startSite(mkdtempSync(join(dir, 's-')), { state: site.state, config: CFG }); OWNER = 'site_s=' + site.session;
+    r = await call('GET', '/api/admin/all', null, old);
+    check(r.status === 401 || r.status === 403, 'a new admin password ends the sessions made with the old one', String(r.status));
+    check((await call('GET', '/api/admin/all', null, OWNER)).status === 200, 'while the new one works');
+    check((await call('GET', '/api/fan/devices', null, team.cookie)).status === 200, 'and a superfan stays signed in');
+  }
+
   if (part('money')) {
     console.log('\n3. Test money gives nothing real to strangers');
     /* a site in the cloud on test money: SumUp's sandbox keys, no stand-in on this computer */

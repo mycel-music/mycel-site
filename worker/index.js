@@ -128,8 +128,10 @@ const safeName = s => (s || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().s
 const disposition = name => `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 const json = (o, code = 200, headers = {}) =>
   new Response(JSON.stringify(o), { status: code, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
-const cleanLinks = v => JSON.stringify((Array.isArray(v) ? v : []).filter(l => l && l.url)
-  .map(l => ({ label: String(l.label || '').slice(0, 80), url: String(l.url).slice(0, 1000) })));
+/* a link to store: https, http or mailto; one without a scheme gets https://, one with another scheme (javascript:) is dropped */
+const cleanUrl = v => { const t = String(v ?? '').trim().slice(0, 1000); return !t ? '' : /^(https?:\/\/|mailto:)/i.test(t) ? t : /^[a-z][a-z0-9+.-]*:/i.test(t) ? '' : 'https://' + t.replace(/^\/+/, ''); };
+const cleanLinks = v => JSON.stringify((Array.isArray(v) ? v : []).filter(l => l && cleanUrl(l.url))
+  .map(l => ({ label: String(l.label || '').slice(0, 80), url: cleanUrl(l.url) })));
 const formatsFor = t => (t.lossless && t.flac_size ? ['flac', 'wav', 'aiff', 'mp3'] : ['mp3']);
 function normEmail(e) {
   e = String(e || '').trim().toLowerCase();
@@ -142,6 +144,15 @@ const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n+
 function crc32(bytes) { let c = 0xffffffff; for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
 
 /* ---------------------------------------------------------------- request context */
+/* your sessions carry a mark of the admin password they were made with (sessions.pw): a new password in Cloudflare ends
+   them all. A session from before the mark gets it the first time it is used */
+let PW_MARK = null;
+async function pwMark(env) { const p = String(env.ADMIN_PASSWORD || ''); if (PW_MARK?.p !== p) PW_MARK = { p, v: (await sign(env, 'pw', p)).slice(0, 16) }; return PW_MARK.v; }
+async function pwOk(c, tok, pw) {
+  const v = await pwMark(c.env);
+  if (pw == null) { c.ex.waitUntil(c.run('UPDATE sessions SET pw=? WHERE token=? AND pw IS NULL', v, tok).catch(() => {})); return true; }
+  return pw === v;
+}
 class Ctx {
   constructor(req, env, ex) {
     this.req = req; this.env = env; this.ex = ex;
@@ -174,8 +185,9 @@ class Ctx {
       const key = bearer && (this.env.ADMIN_TOKEN || await syncKey(this.env));   // read fresh: a new key counts at once
       if (bearer && key && await same(bearer, key)) w = { owner: true };
       else if (tok) {
-        const r = await this.first(`SELECT s.user_id, u.id, u.name, u.nick, u.role, COALESCE((SELECT r.color FROM roles r WHERE r.name = u.role), u.color) AS color, u.email, u.fan_until, u.seen, u.seen_prev, u.visit_start FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+        let r = await this.first(`SELECT s.user_id, s.pw, u.id, u.name, u.nick, u.role, COALESCE((SELECT r.color FROM roles r WHERE r.name = u.role), u.color) AS color, u.email, u.fan_until, u.seen, u.seen_prev, u.visit_start FROM sessions s LEFT JOIN users u ON u.id = s.user_id
           WHERE s.token=? AND s.created>?`, tok, now() - 90 * 86400);
+        if (r && !r.user_id && !await pwOk(this, tok, r.pw)) r = null;   // made with an admin password that has changed since
         if (r) w = !r.user_id ? { owner: true } : r.id ? { id: r.id, name: r.name, nick: r.nick, seen: r.seen, seen_prev: r.seen_prev, visit_start: r.visit_start, role: r.role, color: r.color, email: r.email, fan_until: r.fan_until || 0 } : null;
       }
       this._who = w;
@@ -411,6 +423,11 @@ const MIGRATIONS = [
      "mastering" opened them, a team member's too. The artist's mastering links from before the switch get it on. */
   async env => {
     await env.DB.prepare("UPDATE shares SET stems=1 WHERE role='mastering' AND created_by IS NULL AND stems IS NULL").run();
+  },
+  /* 22: the mark of the admin password a session of yours was made with (pwOk) */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(sessions)').all()).results.map(r => r.name);
+    if (!have.includes('pw')) await env.DB.prepare('ALTER TABLE sessions ADD COLUMN pw TEXT').run();
   },
 ];
 
@@ -814,9 +831,9 @@ async function apiPlaylist(c, slug) {
   }
   const p = await visible(c, slug, true);
   if (p._locked) {
-    const ts = await c.all('SELECT t.title, t.duration, t.notes FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', p.id);
+    const ts = await c.all('SELECT t.title, t.duration FROM tracks t JOIN playlist_tracks pt ON pt.track_id=t.id WHERE pt.playlist_id=? ORDER BY pt.pos', p.id);
     return json({ ...lockedOf(p), count: ts.length, duration: ts.reduce((a, t) => a + (t.duration || 0), 0),
-      shape: ts.map(t => ({ len: Math.min(40, String(t.title || '').length || 12), d: Math.round(t.duration || 0), note: String(t.notes || '').trim().slice(0, 1200) })) });
+      shape: ts.map(t => ({ len: Math.min(40, String(t.title || '').length || 12), d: Math.round(t.duration || 0) })) });   // lengths only: the notes are for superfans
   }
   if (p._teaser) return json(teaserOf(p));
   const admin = await c.admin();
@@ -978,13 +995,18 @@ async function apiFeedback(c) {
   const row = b.website ? null : await c.first('INSERT INTO feedback(playlist_id, track_id, email, name, text, created, at, share) VALUES(?,?,?,?,?,?,?,?) RETURNING id, created',
     p.id, track, email, name, text, now(), at, await tagOf(c, p));
   if (row && anon && note) c.ex.waitUntil(c.run('INSERT INTO throttle VALUES(?, ?)', anon, now()));
-  const out = { status: contact[0] ? contact[0].status : 'unknown', id: row && row.id, created: row && row.created, name };
-  if (!note && out.status === 'promo' && p.download === 'promo') out.grant = await makeGrant(c.env, email, p.id, 'promo');
+  /* the answer says nothing about the address: it would tell anyone who is in the promo pool, and hand out its download
+     to whoever typed it. Someone in the pool gets the download link by mail, so only the address's owner opens it */
+  const status = contact[0] ? contact[0].status : 'unknown', out = { id: row && row.id, created: row && row.created, name };
+  if (!note && status === 'promo' && p.download === 'promo' && mailer(c.env)) {
+    const s = await c.settings(), link = `${canonBase(c)}/p/${encodeURIComponent(p.slug)}?g=${await makeGrant(c.env, email, p.id, 'promo')}`;
+    c.ex.waitUntil(sendMail(c, email, `Your download: “${p.title}”`, `Hi,\n\nthank you for your feedback on “${p.title}”. You are in ${s.artist}'s promo pool, so here is your download (the link works for 30 days):\n${link}\n\n${s.artist}`).catch(e => console.error(e)));
+  }
   const who = `${name ? name + ' ' : ''}${email ? `<${email}>` : ''}`.trim() || 'Someone';
   const where = t ? `${t.title}${at !== null ? ' @ ' + fmtSec(at) : ''}` : (team ? 'the whole release' : '');
   if (row && !admin && !(note && recent[0].n > 0))
     notify(c, note ? `${team ? 'Team chat' : 'Notes'} on “${p.title}”` : `Feedback on “${p.title}”`,
-      `${who}${team ? '' : ' — ' + (out.status === 'unknown' ? 'not in the promo pool' : out.status)}\n\n${where ? where + ':\n' : ''}${text}` +
+      `${who}${team ? '' : ' — ' + (status === 'unknown' ? 'not in the promo pool' : status)}\n\n${where ? where + ':\n' : ''}${text}` +
       (note ? '\n\nMore from them in the next half hour shows up on the release page without another email.' : ''),
       note ? `New messages on “${p.title}” (one alert per person in half an hour)` : `New feedback on “${p.title}”`);
   return json(out);
@@ -1605,7 +1627,7 @@ async function dlTrack(c, tid) {
   const t = tracks.find(t => t.id === tid);
   if (!t) throw new Err(404, 'not found');
   const fmt = pickFmt(t, c.q.get('fmt'));
-  if (!c.req.headers.get('range') && c.q.get('as') !== 'retag' && !await zipPassOk(c, 'p:' + p.id)) logDownload(c, tid, p, via, c.q.get('as') || fmt);
+  if (dlStart(c) && c.q.get('as') !== 'retag' && !await zipPassOk(c, 'p:' + p.id)) logDownload(c, tid, p, via, c.q.get('as') || fmt);
   return serveTagged(c, t, fmt, p, safeName(`${t.artist || artist} - ${t.title}`) + '.' + fmt);
 }
 
@@ -2268,11 +2290,15 @@ async function apiOrder(c, token) {
   }
   return json(d, 200, { 'cache-control': 'no-store' });
 }
+/* the ten downloads of a file: a request counts when it starts at the beginning, with no Range or a Range from byte 0.
+   A resumed download (a Range from further on) counts apart, up to DL_MAX × 20 pieces, so a passed-on link cannot fetch
+   the file without end in pieces. Counted in one step in SQL, so downloads side by side all count */
+const dlStart = c => { const m = /^bytes=(\d*)-/.exec(c.req.headers.get('range') || ''); return !m || m[1] === '' || +m[1] === 0; };
 async function countDl(c, o, key) {
-  const dl = JSON.parse(o.dl || '{}');
-  if ((dl[key] || 0) >= DL_MAX) throw new Err(429, `This file was already downloaded ${DL_MAX} times. Write to us if you need it again.`);
-  dl[key] = (dl[key] || 0) + 1;
-  await c.run('UPDATE orders SET dl=? WHERE id=?', JSON.stringify(dl), o.id);
+  const first = dlStart(c), path = `$."${first ? key : key + '+'}"`, cur = "CASE WHEN json_valid(dl) THEN dl ELSE '{}' END";
+  const r = await c.first(`UPDATE orders SET dl=json_set(${cur}, ?, COALESCE(json_extract(${cur}, ?), 0) + 1) WHERE id=? AND COALESCE(json_extract(${cur}, ?), 0) < ? RETURNING id`,
+    path, path, o.id, path, first ? DL_MAX : DL_MAX * 20);
+  if (!r) throw new Err(429, `This file was already downloaded ${DL_MAX} times. Write to us if you need it again.`);
 }
 const orderFmt = (c, o, t) => o.tier !== 'lossless' ? 'mp3' : !t ? (['flac', ...ORIG_EXTS].includes(c.q.get('fmt')) ? c.q.get('fmt') : 'mp3')
   : ORIG_EXTS.includes(c.q.get('fmt')) || c.q.get('fmt') === 'flac' ? pickFmt(t, c.q.get('fmt')) : 'mp3';
@@ -2281,7 +2307,7 @@ async function dlOrderTrack(c, token, tid) {
   const part = with_.find(x => x.line.tier === 'lossless') || with_[0];   // bought twice in two formats: the better one counts
   if (!part) throw new Err(404, 'not found');
   const p = part.p, t = part.tracks.find(t => t.id === tid), fmt = orderFmt(c, part.line, t), as = ['wav', 'aiff'].includes(c.q.get('as')) && fmt === 'flac' ? c.q.get('as') : fmt;
-  if (!c.req.headers.get('range') && !await zipPassOk(c, 'o:' + o.token)) await countDl(c, o, `${tid}:${as}`);
+  if (!await zipPassOk(c, 'o:' + o.token)) await countDl(c, o, `${tid}:${as}`);
   return serveTagged(c, t, fmt, p, safeName(`${t.artist || p.artist || c.artist} - ${t.title}`) + '.' + fmt);
 }
 /* the bought release as one zip: MP3s, or FLAC + MP3 + cover for a lossless order. An order of several things has one zip
@@ -2326,7 +2352,7 @@ async function admShop(c) {
     ready: { live: kl.ok || ul.ok, sandbox: ks.ok || us.ok, keys: { live: key(kl), sandbox: key(ks) }, sumup: { live: key(ul), sandbox: key(us) }, codes: { live: ul.codes || [], sandbox: us.codes || [] }, by: await payWays(c), mail: mailer(e), legal: !!(s.legal_name && s.legal_address) },
     extra: llExtra(s),
     playlists: pls.map(p => ({ ...p, tracks: tracks.filter(t => t.playlist_id === p.id).map(t => ({ id: t.id, title: t.title, artist: t.artist, price: t.price, lossless: hasLossless(t), sale: forSale(t, p), whole_ok: mayWhole(t, p), auto: t.sale == null, notag: noTags(t) })) })),
-    orders: orders.map(o => ({ ...o, lines: cartOf(o), no: orderNo(o), dl: Object.values(JSON.parse(o.dl || '{}')).reduce((a, b) => a + b, 0) })) });
+    orders: orders.map(o => ({ ...o, lines: cartOf(o), no: orderNo(o), dl: Object.entries(JSON.parse(o.dl || '{}')).reduce((a, [k, n]) => k.endsWith('+') ? a : a + n, 0) })) });
 }
 const toCents = v => v === '' || v == null ? null : Math.max(0, Math.round(parseFloat(String(v).replace(',', '.')) * 100)) || 0;
 const tooLow = v => v > 0 && v < PRICE_MIN, PRICE_LOW = 'The lowest price is 1 €.';
@@ -2416,7 +2442,7 @@ async function apiLogin(c) {
     throw new Err(401, 'Wrong password.');
   }
   const tok = rid(24), dev = rid(12);
-  await c.batch([c.st('INSERT INTO sessions(token, created) VALUES(?, ?)', tok, now()), c.st('DELETE FROM throttle WHERE k=?', k)]);   // the right password clears this address's tries
+  await c.batch([c.st('INSERT INTO sessions(token, created, pw) VALUES(?, ?, ?)', tok, now(), await pwMark(c.env)), c.st('DELETE FROM throttle WHERE k=?', k)]);   // the right password clears this address's tries
   const res = json({ ok: true }, 200, { 'set-cookie': sessCookie(c, tok) });
   res.headers.append('set-cookie', `${DEVICE}=${dev}.${await sign(c.env, 'device', dev)}; Path=/api/login; HttpOnly; SameSite=Strict; Max-Age=${400 * 86400}${c.url.protocol === 'https:' ? '; Secure' : ''}`);
   return res;
@@ -2740,6 +2766,7 @@ async function admPlaylist(c, pid) {
       if (v === null) throw new Err(400, 'Choose the country from the list.');
     }
     if (k === 'links') v = cleanLinks(v);
+    else if (k === 'stems') v = cleanUrl(v);
     else if (k === 'slug') v = await uniqueSlug(c, String(v), pid);
     else if ((k === 'visibility' && !['private', 'unlisted', 'teaser', 'fan', 'public'].includes(v)) || (k === 'download' && !['off', 'promo', 'free'].includes(v)) ||
              (k === 'kind' && !PL_KINDS.includes(v))) continue;
@@ -2923,7 +2950,7 @@ async function admContact(c) {
 async function admRow(c, table) {
   const b = await c.body();
   const [name, cols] = { show: ['shows', ['date', 'venue', 'city', 'url', 'note']], merch: ['merch', ['title', 'price', 'url']] }[table];
-  const vals = cols.map(k => String(b[k] || '').slice(0, 1000));
+  const vals = cols.map(k => k === 'url' ? cleanUrl(b[k]) : String(b[k] || '').slice(0, 1000));
   if (b.id) {
     await c.run(`UPDATE ${name} SET ${cols.map(k => k + '=?').join(', ')} WHERE id=?`, ...vals, +b.id);
     return json({ id: +b.id });
@@ -2970,7 +2997,7 @@ async function admSettings(c) {
     b.site_url = u ? 'https://' + u.host : '';
   }
   const st = PUBLIC_SETTINGS.filter(k => k in b).map(k => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
-    k, k === 'socials' ? JSON.stringify(b[k]) : String(b[k]).slice(0, 20000)));
+    k, k === 'socials' ? cleanLinks(b[k]) : k === 'donation_url' ? cleanUrl(b[k]) : String(b[k]).slice(0, 20000)));
   if (st.length) await c.batch(st);
   return json({ ok: true });
 }
@@ -3146,13 +3173,15 @@ async function admShareEdit(c, tok) {
   return json({ ok: true });
 }
 
+/* a spreadsheet cell: quoted when it must be, and a cell that starts like a formula (= + - @) gets a ' in front, so a
+   spreadsheet shows it as text instead of running it (anyone can write feedback or a name) */
+const csvCell = v => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 async function admCsv(c, what) {
   const rows = what === 'contacts'
     ? await c.all('SELECT email, name, role, status, note FROM contacts ORDER BY email')
     : (await c.all('SELECT f.created, p.title AS release, f.email, f.name, f.text FROM feedback f LEFT JOIN playlists p ON p.id=f.playlist_id ORDER BY f.created DESC'))
       .map(r => ({ date: new Date(r.created * 1000).toISOString().slice(0, 16).replace('T', ' '), release: r.release, email: r.email, name: r.name, text: r.text }));
-  const cell = v => /[",\n]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '');
-  const csv = rows.length ? [Object.keys(rows[0]), ...rows.map(Object.values)].map(r => r.map(cell).join(',')).join('\r\n') : '';
+  const csv = rows.length ? [Object.keys(rows[0]), ...rows.map(Object.values)].map(r => r.map(csvCell).join(',')).join('\r\n') : '';
   return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${fileSlug(c)}-${what}.csv"`, 'cache-control': 'no-store' } });
 }
 
@@ -3529,9 +3558,9 @@ async function crawlerView(c, s, base, p) {
 
 /* A design other than Today (static/looks/): its name on <html>, its stylesheet after style.css and its script, with what
    they share (base.css, base.js), before app.js. Today writes nothing, so the page stays exactly as it was. */
-const designed = (html, d, key) => d === 'today' ? html : html.replace('<html lang="en">', `<html lang="en" data-look="${d}" data-look-key="${+key}">`)
-  .replace('<link rel="stylesheet" href="/static/style.css">', `<link rel="stylesheet" href="/static/style.css">\n<link rel="stylesheet" href="/static/looks/base.css">\n<link rel="stylesheet" href="/static/looks/${d}.css">`)
-  .replace('<script src="/static/app.js"></script>', `<script src="/static/looks/base.js"></script>\n<script src="/static/looks/${d}.js"></script>\n<script src="/static/app.js"></script>`);
+const designed = (html, d, key) => d === 'today' ? html : html.replace('<html lang="en">', () => `<html lang="en" data-look="${d}" data-look-key="${+key}">`)
+  .replace('<link rel="stylesheet" href="/static/style.css">', () => `<link rel="stylesheet" href="/static/style.css">\n<link rel="stylesheet" href="/static/looks/base.css">\n<link rel="stylesheet" href="/static/looks/${d}.css">`)
+  .replace('<script src="/static/app.js"></script>', () => `<script src="/static/looks/base.js"></script>\n<script src="/static/looks/${d}.js"></script>\n<script src="/static/app.js"></script>`);
 
 async function shell(c) {
   const s = await c.settings(), base = canonBase(c), path = c.url.pathname;
@@ -3563,7 +3592,7 @@ async function shell(c) {
         desc = `${sh.label ? `Shared with ${sh.label}. ` : ''}A private link to unreleased music — please don't forward it.`;
       }
     }
-    if (!p) status = 404;
+    if (!p || p.visibility === 'private' && !c.q.get('k') && !await c.who()) status = 404;   // a stranger can't tell a private release from none
     if (!p || !(p.visibility === 'public' || teaser)) index = false;
   } else if (path === '/legal') title = `Impressum & privacy — ${s.artist}`;
   else if (path === '/cart') { title = `Your cart — ${s.artist}`; index = false; }
@@ -3586,7 +3615,7 @@ async function shell(c) {
   /* ?look= (with ?lkey=, a key not drawn yet): the owner's previews in Admin → Look show the page in another design */
   const tryLook = DESIGNS[c.q.get('look')] ? c.q.get('look') : null, tryKey = /^\d{1,9}$/.test(c.q.get('lkey') || '') ? c.q.get('lkey') : null;
   const look = lookOf(tryLook ? { ...s, look_design: tryLook } : s), css = lookCss(look), [tl, td] = themeColors(look);
-  return new Response(designed(TEMPLATE, look.design, tryKey || keyOf(s)).replace("'#e9e8e0':'#121311'", `'${tl}':'${td}'`).replace('</head>', `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', head).replace('<main id="app"></main>', `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', `<title>${esc(title)}</title>`).replace('content="Mycel"', `content="${esc(s.artist)}"`).replace('</body>', beacon + '</body>'),
+  return new Response(designed(TEMPLATE, look.design, tryKey || keyOf(s)).replace("'#e9e8e0':'#121311'", () => `'${tl}':'${td}'`).replace('</head>', () => `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', () => head).replace('<main id="app"></main>', () => `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', () => `<title>${esc(title)}</title>`).replace('content="Mycel"', () => `content="${esc(s.artist)}"`).replace('</body>', () => beacon + '</body>'),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
 }
 
@@ -3930,8 +3959,8 @@ const ROUTES = [
   R('DELETE', '/api/admin/subscriber', async c => { await c.run('DELETE FROM subscribers WHERE email=?', c.q.get('email') || ''); return json({ ok: true }); }, true),
   R('GET', '/api/admin/subscribers\\.csv', async c => {
     const rows = await c.all("SELECT email, confirmed, token FROM subscribers WHERE status='confirmed' ORDER BY confirmed");
-    const csv = ['email,confirmed,unsubscribe_link', ...rows.map(r => `${r.email},${new Date(r.confirmed * 1000).toISOString().slice(0, 10)},${c.url.origin}/api/unsubscribe?t=${r.token}`)].join('\r\n');
-    return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="${fileSlug(c)}-mailing-list.csv"' } });
+    const csv = ['email,confirmed,unsubscribe_link', ...rows.map(r => [r.email, new Date(r.confirmed * 1000).toISOString().slice(0, 10), `${c.url.origin}/api/unsubscribe?t=${r.token}`].map(csvCell).join(','))].join('\r\n');
+    return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${fileSlug(c)}-mailing-list.csv"`, 'cache-control': 'no-store' } });
   }, true),
   R('POST', '/api/play/([\\w-]+)', async (c, id) => { if (!often(c, 'play:' + id, 1, 1800) && !often(c, 'play', 60, 3600)) c.ex.waitUntil(c.run('UPDATE tracks SET plays=plays+1 WHERE id=?', id)); return json({ ok: true }); }),
   R('GET', '/media/s/([\\w-]+)', async (c, id) => { if (!await canStream(c, id)) throw new Err(404, 'not found'); return serveObject(c, `audio/${id}.mp3`, { type: 'audio/mpeg' }); }),
