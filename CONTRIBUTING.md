@@ -147,7 +147,10 @@ in every change.
   its strength, blur and reach) and a texture over it (`look_tex`: Grain, Grid or Noise, with their sliders, each a setting of its
   own with its range in `TEX`). A site from before textures has `look_back` set to `grain`: that reads as the texture Grain and
   writes the very CSS it always did. Noise is one tile of whole pixels with the noise stitched to it, drawn at its own size,
-  so it wraps without a seam; look.mjs measures that across the tile's edge. Leaving with changes asks once (`S.hold`). The first preset, Original, with nothing changed writes nothing: the page is
+  so it wraps without a seam; look.mjs measures that across the tile's edge. The code view (Controls / Code, on a laptop) lists the values the
+  page is built from: the own colours, the heading type, and the tokens in `TOKENS` (`look_tokens`: three colours per mode,
+  corners, heading spacing, bold weight), each with its range; the CSS they make is shown under them, to read. There is no
+  free CSS: `look_tokens` is rewritten from what passes its rules, and a box colour the text could not be read on is not used. Leaving with changes asks once (`S.hold`). The first preset, Original, with nothing changed writes nothing: the page is
   then exactly `style.css`. Colours that people choose never reach the page unchecked: text needs 4.5 : 1 and the accent
   3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookPage()`), the `.le-` styles
   or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The presets an artist

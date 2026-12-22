@@ -5145,7 +5145,7 @@ document.addEventListener('click', e => {
    tab (sessionStorage), so a reload keeps it; leaving with changes asks once (S.hold: go(), Back, beforeunload).
    The preview is the artist's own home page in one frame (/?look=…, which only previews), drawn at a real width and
    made small; the editor writes the draft's look into its <style id="look">. */
-const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_tex', 'look_tex_a', 'look_tex_s', 'look_grid_w', 'look_grid_s', 'look_blur', 'look_fade', 'look_type'];
+const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_tex', 'look_tex_a', 'look_tex_s', 'look_grid_w', 'look_grid_s', 'look_blur', 'look_fade', 'look_type', 'look_tokens'];
 /* small pictures for the cards of the Design row, in the colours each design would have */
 function lookThumb(L, d, l, mode) {
   const p = L.palette({ ...l, design: d }, mode), fg = p.fg, ac = p.acc, ln = p.line, bg = p.bg;
@@ -5184,7 +5184,7 @@ async function lookPage(st) {
   const all = () => ({ ...st, ...D }), look = () => L.lookOf(all());
   const changed = () => LOOK_EDIT.filter(k => norm(k, D[k]) !== norm(k, st[k]));
   const keepDraft = () => { try { changed().length ? sessionStorage.setItem(KEEP, JSON.stringify({ live: liveSet(), draft: D })) : sessionStorage.removeItem(KEEP); } catch {} };
-  const V = { size: phone() ? 'phone' : 'laptop', mode: theme(), open: { design: true }, diff: false };
+  const V = { size: phone() ? 'phone' : 'laptop', mode: theme(), open: { design: true }, diff: false, code: false };
 
   /* what changed, in words: "Palette: Original → Clay" */
   const dzName = v => (L.DESIGNS[v || 'today'] || L.DESIGNS.today).name;
@@ -5201,6 +5201,9 @@ async function lookPage(st) {
       if (k === 'look_mine') { const ma = L.lookOf(a).mine, mb = L.lookOf(b).mine;
         for (const m of ['light', 'dark']) for (const [c, t] of [['bg', 'background'], ['fg', 'text'], ['acc', 'accent']]) { const x = ma[m]?.[c], y = mb[m]?.[c]; if (x !== y) out.push(`Own ${t}, ${m} version: ${x || 'none'} → ${y || 'none'}`); } }
       else if (k === 'look_back_v') out.push('Picture: a new one');
+      else if (k === 'look_tokens') { const ta = L.lookOf(a).tokens, tb = L.lookOf(b).tokens, own = 'the design’s own', num = (t, v) => `${v ?? t[6]}${L.tokUnit(t) && ' ' + L.tokUnit(t)}`;
+        for (const t of L.TOKENS) if (t[3] === 'colour') { for (const m of ['light', 'dark']) { const x = ta[m]?.[t[0]], y = tb[m]?.[t[0]]; if (x !== y) out.push(`${t[2]}, ${m} version: ${x || own} → ${y || own}`); } }
+          else if (ta[t[0]] !== tb[t[0]]) out.push(`${t[2]}: ${num(t, ta[t[0]])} → ${num(t, tb[t[0]])}`); }
       else if (k === 'look_back' && backName(a[k]) === backName(b[k])) continue;   // from before textures: Grain is the texture now
       else { const [t, f] = WORDS[k]; out.push(`${t}: ${f(a[k], a)} → ${f(b[k], b)}`); } }
     return out; };
@@ -5230,7 +5233,9 @@ async function lookPage(st) {
     h('div.le-tools', seg('Preview size', [['laptop', 'Laptop'], ['phone', 'Phone']], () => V.size, v => { V.size = v; fit(); }),
       seg('Preview light or dark', [['light', 'Light'], ['dark', 'Dark']], () => V.mode, v => { V.mode = v; dress(); draw(); })));
   const body = h('div.le-body'), bar = h('div.le-save');
-  const pan = h('aside.le-pan', { 'aria-label': 'Edit the look' }, h('div.le-pan-top', h('span.t-cap', 'Edit')), body, bar);
+  /* Controls or Code: the code view is the values as a list, and the CSS they make, to read (a laptop's; not on a phone) */
+  const capT = h('span.t-cap', 'Edit'), pan = h('aside.le-pan', { 'aria-label': 'Edit the look' },
+    h('div.le-pan-top', capT, seg('Controls or code', [['controls', 'Controls'], ['code', 'Code']], () => V.code ? 'code' : 'controls', v => { V.code = v === 'code'; draw(); })), body, bar);
   const el = h('div.le', h('a.le-up', { href: '/admin' }, admIc('back'), h('span', 'All pages')), h('div.le-mid', head, view, cap), pan);
 
   /* a change to the draft: the preview follows, and the panel says what is not live yet */
@@ -5263,6 +5268,8 @@ async function lookPage(st) {
     const D0 = L.DESIGNS[l.design], tones = l.preset === 'original' && D0.tones, b = L.basics(l, mode), m = l.mine[mode] || {};
     const first = !lookTouched(st) && !st.look_design && !changed().length;
     const y = body.scrollTop, kids = [];
+    capT.textContent = V.code && !ph ? 'Code: your values' : 'Edit';
+    if (V.code && !ph) { setKids(body, h('div.le-code', codeView(l, mode, p, b, m))); body.scrollTop = y; drawSave(); return; }
     if (first) kids.push(h('p.le-hello', 'Your page wears ', h('b', 'Today'), ' with its first colours. Try anything here: visitors see nothing of it until you press ', h('b', 'Make it live'), '.'));
     const looks = themes().filter(t => t.more), pals = themes().filter(t => !t.more);
     if (!ph && looks.length) kids.push(sec('looks', 'Saved looks', `${looks.length} saved`, false, note('A whole look: colours, background and type. Applying one changes the preview only.'),
@@ -5338,6 +5345,38 @@ async function lookPage(st) {
     setKids(body, kids);
     body.scrollTop = y;
     drawSave();
+  }
+  /* The code view (A): the values the page is built from, for the version shown, as a list; under it the CSS the page
+     gets, to read. Each value has its rule (look.js, checkSetting): one outside it is not taken, and the row says why */
+  function codeView(l, mode, p, b, m) {
+    const T = l.tokens, tk = T[mode] || {}, own = 'Back to the design’s own';
+    const setTok = (k, v, colour) => { const o = JSON.parse(JSON.stringify(T));
+      if (colour) { const c = { ...(o[mode] || {}) }; if (v === '') delete c[k]; else c[k] = v; if (Object.keys(c).length) o[mode] = c; else delete o[mode]; }
+      else if (v === '') delete o[k]; else o[k] = v;
+      try { set({ look_tokens: L.checkSetting('look_tokens', JSON.stringify(o)) }); return ''; } catch (e) { return e.message; } };
+    const back = (code, on, run) => h('button.le-tback', { type: 'button', disabled: !on, title: own, 'aria-label': `${code}: ${own.toLowerCase()}`, onclick: run },
+      drawn('span', { 'aria-hidden': 'true' }, '<svg viewBox="0 0 16 16"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5M4.4 2.2v2.6H7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'));
+    const row = (code, name, ctl, on, run, say) => { const msg = h('p.le-tmsg', { hidden: !say }, say || '');
+      return [h('div.le-tok', { 'data-tok': code }, h('code', code, h('small', name)), typeof ctl === 'function' ? ctl(msg) : ctl, back(code, on, run), msg)]; };
+    const refuse = (msg, why) => { msg.textContent = why; msg.hidden = !why; msg.classList.toggle('bad', !!why); };
+    const colour = (code, name, value, ph0, put, on, run, say) => row(code, name, msg => h('span.le-duo', h('input', { type: 'color', value: value || ph0, 'aria-label': `${code}, pick`, onchange: e => put(e.target.value) }),
+      h('input.le-hex', { type: 'text', value: value || '', placeholder: ph0, spellcheck: false, 'aria-label': code, onchange: e => { const v = e.target.value.trim().toLowerCase();
+        if (v && !L.isHex(v)) return refuse(msg, `${code} is written as # and six digits or letters, like #b5502f.`); refuse(msg, put(v)); } })), on, run, say);
+    const kids = [h('p.le-note', `The values your page is built from, for its ${mode} version (Light and Dark are at the top). Change one and the preview follows; a value outside its range is not taken. Nothing here can break your page or the admin.`)];
+    for (const [k, code, name] of [['bg', '--bg', 'Background'], ['fg', '--fg', 'Text'], ['acc', '--acc', 'Accent']])
+      kids.push(colour(code, name, m[k], b[k], v => { setMine(k, v); return ''; }, !!m[k], () => setMine(k, '')));
+    for (const t of L.TOKENS) {
+      if (t[3] === 'colour') { const v = tk[t[0]], used = p[t[0]];
+        const say = v && v !== used ? (t[0] === 'panel' ? 'Not used: the text could not be read on it.' : `Your page shows it ${p.light ? 'darker' : 'lighter'}, so it can be read: ${used}.`) : '';
+        kids.push(colour(t[1], t[2], v, used, x => setTok(t[0], x, true), !!v, () => setTok(t[0], '', true), say)); }
+      else kids.push(row(t[1], `${t[2]}, ${t[3] === 'em' ? `${t[4]} to ${t[5]}\u00a0em` : `${t[4]}–\u2060${t[5]}${t[3] === 'px' ? '\u00a0px' : ''}`}`, msg => h('span.le-duo', h('i'), h('input.le-hex', { type: 'text', value: T[t[0]] ?? '', placeholder: `${t[6]}${L.tokUnit(t)}`, spellcheck: false, inputmode: 'decimal', 'aria-label': t[1],
+        onchange: e => { const s = e.target.value.trim().replace(/(px|em)$/i, '').trim(); refuse(msg, setTok(t[0], s, false)); } })), T[t[0]] != null, () => setTok(t[0], '', false)));
+      if (t[0] === 'rl') kids.push(row('--f-head', 'Heading type', h('span.le-duo', h('i'), select({ name: 'look_type', value: l.type, 'aria-label': '--f-head', onchange: e => set({ look_type: e.target.value }) },
+        Object.entries(L.TYPES).map(([x, [n]]) => [x, n]))), l.type !== 'swiss', () => set({ look_type: 'swiss' })));
+    }
+    kids.push(h('div.le-sub', h('span.t-cap', 'What your page gets'), h('pre.le-css', { 'aria-label': 'The CSS your page gets, to read' },
+      L.lookCss(l).replace(/url\("data:[^"]*"\)/g, 'url(…)').replace(/;/g, ';\n  ').replace(/\{/g, ' {\n  ').replace(/\}/g, '\n}') || '/* nothing: your page is the stylesheet as it is */')));
+    return kids;
   }
   /* Blueprint's machine, in the site's own list */
   const machineSel = v => select({ name: 'look_machine', value: v, 'aria-label': 'Machine', onchange: e => set({ look_machine: e.target.value }) }, [['', 'From your key'], ...Object.entries(L.MACHINES)]);

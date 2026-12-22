@@ -683,6 +683,17 @@ body:has(.adm-lk) { --max: 1760px; }
 /* rows of small cards, all of them at once; the chosen one is ringed outside its card */
 .le-picks { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 6px; }
 /* two cards (the background's base) take the columns of the four textures under them, so they line up */
+.le-tok { display: grid; grid-template-columns: minmax(0, 1fr) 156px 32px; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; border-bottom: 1px solid var(--line); }
+.le-tok code { min-width: 0; color: var(--fg); font: var(--fs-small) var(--mono); }
+.le-tok code small { display: block; color: var(--mut); font: var(--fs-meta) var(--sans); }
+/* the code view: in its own padding; every value starts in the hex fields' column (the swatch's place is kept empty) */
+.le-code { display: grid; gap: var(--sp-3); padding: var(--sp-4); }
+.le-tok .dd { width: 100%; height: var(--h-ctl-s); min-height: 0; font-size: var(--fs-small); }
+.le-tmsg { grid-column: 1 / -1; margin: 0; color: var(--mut); font-size: var(--fs-meta); } .le-tmsg.bad { color: var(--acc); }
+.le-tback { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: none; color: var(--mut); }
+.le-tback:hover:not(:disabled) { border-color: var(--line); color: var(--fg); } .le-tback:disabled { opacity: .3; } .le-tback svg { display: block; width: 16px; height: 16px; }
+.le-css { max-height: 320px; margin: 0; overflow: auto; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--sunk); color: var(--body); font: var(--fs-meta)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 759px) { .le-pan-top .seg { display: none; } }
 .le-n2 { --n: 4; } .le-n3 { --n: 3; } .le-n4 { --n: 4; } .le-n5 { --n: 5; } .le-n6 { --n: 3; }
 .le-pick { display: grid; gap: var(--sp-1); min-width: 0; padding: 0; text-align: center; color: var(--body); font-size: var(--fs-meta); }
 .le-art { display: block; aspect-ratio: 7 / 5; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--sunk); color: var(--fg); }

@@ -73,6 +73,15 @@ console.log('the rules (static/look.js)');
     const fine = [['look_tex', ''], ['look_tex', 'noise'], ['look_tex', 'grid'], ['look_tex_a', '5'], ['look_tex_a', '80'], ['look_tex_s', '1'], ['look_grid_s', '96'], ['look_blur', '0'], ['look_blur', '24'], ['look_fade', '100']]
       .every(([k, v]) => { try { return L.checkSetting(k, v) === v; } catch { return false; } });
     check(!take.length && fine, 'the texture and picture settings take only whole numbers in their own ranges', JSON.stringify(take)); }
+  { /* the code view's values (look_tokens): rewritten from what passes, everything else refused, nothing when empty */
+    const css = st => L.lookCss(L.lookOf(st)), good = L.checkSetting('look_tokens', '{"rm":"14","light":{"panel":"#EEEEEE"},"fw":700}');
+    const refused = ['{"rm":25}', '{"rm":"1.5"}', '{"rm":true}', '{"fw":450}', '{"ls":0.1}', '{"ls":"0x1"}', '{"light":{"panel":"red"}}', '{"color":"red"}', '{"light":{"bg":"#000000"}}', '{"light":[1]}', '[1]', '{"rm":"14px; } body{display:none"}', 'nope']
+      .filter(v => { try { L.checkSetting('look_tokens', v); return true; } catch { return false; } });
+    const g = css({ look_tokens: good });
+    check(good === '{"light":{"panel":"#eeeeee"},"rm":14,"fw":700}' && !refused.length && css({ look_tokens: '' }) === '' && L.checkSetting('look_tokens', '{}') === '' && /:root\{--r-m:14px;--fw-bold:700\}/.test(g) && /--panel:#eeeeee/.test(g) && !/:root\[data-theme="dark"\]/.test(g),
+      'the code view’s values: rewritten from what passes, the rest refused; corners and weight for both versions, a colour for its own', JSON.stringify(refused));
+    const pl = L.palette(L.lookOf({ look_tokens: '{"light":{"panel":"#111111","mut":"#ffffff","line":"#ff00ff"}}' }), 'light');
+    check(pl.panel !== '#111111' && L.contrast(pl.mut, pl.bg) >= 4.5 && pl.line === '#ff00ff', 'a box the text cannot be read on is not used; quiet text is made readable; lines are as chosen', JSON.stringify([pl.panel, pl.mut])); }
   { /* every look setting a site has (DEFAULTS in the worker) has its own rule, and one without a rule is refused */
     const defs = [...readFileSync(new URL('../../worker/index.js', import.meta.url), 'utf8').matchAll(/\b(look_\w+): '([^']*)'/g)].map(m => [m[1], m[2]]);
     const fail = defs.filter(([k, v]) => { try { L.checkSetting(k, v); return false; } catch { return true; } }).map(([k]) => k);
@@ -116,7 +125,7 @@ try {
     const badt = [(await post(me, { look_themes: many })).status, (await post(me, { look_themes: '[{"preset":"moss"}]' })).status, (await post(me, { look_themes: '[{"name":"a"},{"name":"A"}]' })).status, (await post(me, { look_custom: '[1]' })).status, (await post({ 'X-Site': '1' }, { look_themes: '[{"name":"x"}]' })).status];
     check(badt.join() === '400,400,400,400,401', 'saved themes: more than twelve, one without a name, two with one name are refused; a visitor cannot save any', badt.join());
     const pub = Object.keys(s1).filter(k => k.startsWith('look_')).sort().join();
-    check(pub === 'look_accent,look_back,look_back_v,look_blur,look_design,look_dim,look_fade,look_grid_s,look_grid_w,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_tex,look_tex_a,look_tex_s,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
+    check(pub === 'look_accent,look_back,look_back_v,look_blur,look_design,look_dim,look_fade,look_grid_s,look_grid_w,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_tex,look_tex_a,look_tex_s,look_tokens,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
     { /* the answered Flyer note is the owner's: saved for them, sent to their browser only, never to a visitor or into the page */
       const sv = (await post(me, { look_flyer_note: 'flyer' })).status, bad = (await post(me, { look_flyer_note: 'seen' })).status;
       const vis = (await (await raw('/api/site')).json()).settings, own = (await (await raw('/api/site', { headers: me })).json()).settings;
@@ -375,6 +384,23 @@ try {
         check(th.length === 1 && undoDel === 'Undo', 'laptop: a preset is deleted with Undo');
         await page.evaluate(() => document.querySelector('#toast button').click()); await page.waitForTimeout(400); th = await pres();
         check(th.map(t => t.name).join() === 'Night shop,Full look', 'laptop: Undo puts it back where it was', th.map(t => t.name).join());
+        // the code view: the values as a list, the CSS under it; a value outside its range is not taken
+        await tap('.le-pan-top .seg button[data-v=code]');
+        const cv = await page.evaluate(() => ({ rows: [...document.querySelectorAll('.le-tok')].map(r => r.dataset.tok).join(), css: document.querySelector('.le-css')?.textContent || '', cap: document.querySelector('.le-pan-top .t-cap').textContent,
+          free: document.querySelectorAll('.le-pan textarea').length }));
+        check(cv.rows === '--bg,--fg,--acc,--panel,--line,--mut,--r,--r-m,--r-l,--f-head,--ls-heading,--fw-bold' && cv.cap === 'Code: your values' && /--veil|--bg/.test(cv.css) && !cv.free,
+          'laptop: Code shows the values as a list and the CSS the page gets under it, to read; there is no free CSS', JSON.stringify(cv).slice(0, 200));
+        if (shots) await shot(page, 'editor-laptop-code', false);
+        const tok = (k, v) => page.evaluate(([k, v]) => { const i = document.querySelector(`[data-tok="${k}"] input.le-hex`); i.value = v; i.dispatchEvent(new Event('change', { bubbles: true })); }, [k, v]);
+        await tok('--r-m', '99'); await page.waitForTimeout(200);
+        const err = await page.evaluate(() => { const m = document.querySelector('[data-tok="--r-m"] + .le-tmsg, [data-tok="--r-m"] .le-tmsg'); return m && !m.hidden ? m.textContent : ''; });
+        check(/0 to 24 px/.test(err) && /Everything here is live/.test((await state()).n), 'laptop: a value outside its range is not taken, and the row says why', err);
+        await tok('--r-m', '14'); await ready(); s0 = await state(); if (!s0.list.length) { await tap('.le-n'); s0 = await state(); }
+        const got = await page.evaluate(() => [document.querySelector('.le-frame').contentDocument.getElementById('look').textContent, document.querySelector('.le-css').textContent]);
+        check(/--r-m:14px/.test(got[0]) && /--r-m:14px/.test(got[1]) && s0.list.includes('Corners: 6 px → 14 px') && (await saved()).look_tokens === '', 'laptop: a value goes into the preview and the CSS below, and into the list in words; nothing is saved', s0.list.join(' | '));
+        await tap('#le-live'); await page.waitForTimeout(600); const vis4 = await (await raw('/')).text();
+        check((await saved()).look_tokens === '{"rm":14}' && /--r-m:14px/.test(vis4), 'laptop: made live, a visitor’s page has it', (await saved()).look_tokens);
+        await set({ look_tokens: '' }); await tap('.le-pan-top .seg button[data-v=controls]'); await page.reload(); await ready();
       }
       // a page that still has Flyer: it stays, is told once, and Keep answers it for good
       await set({ look_design: 'flyer' }); await page.goto(site.front + '/admin/look'); await ready();

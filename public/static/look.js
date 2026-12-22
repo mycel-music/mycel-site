@@ -35,6 +35,28 @@ export const TEXTURES = { none: 'None', grain: 'Grain', grid: 'Grid', noise: 'No
 export const TEX = { look_tex_a: [5, 80, 35, 'Texture amount'], look_tex_s: [1, 5, 3, 'Texture size'], look_grid_w: [1, 3, 1, 'Grid lines'], look_grid_s: [12, 96, 32, 'Grid spacing'],
   look_blur: [0, 24, 0, 'Picture blur'], look_fade: [20, 100, 100, 'How far the picture reaches'] };
 const texNum = (st, k) => { const v = String(st[k] ?? ''), [lo, hi, std] = TEX[k]; return /^\d{1,3}$/.test(v) && +v >= lo && +v <= hi ? +v : std; };
+/* The code view's values (look_tokens; Admin → Look → Code): tokens of the design system, each with its own rule. The
+   three base colours are the own colours (look_mine) and the heading type is look_type; these are the rest. Colours are
+   per mode, the others for both. Never free CSS: the setting is rewritten from what passes, and anything else is refused.
+   [key, token, name, kind, least, most, the stylesheet's own] */
+export const TOKENS = [
+  ['panel', '--panel', 'Boxes', 'colour'], ['line', '--line', 'Lines', 'colour'], ['mut', '--mut', 'Quiet text', 'colour'],
+  ['r', '--r', 'Small corners', 'px', 0, 12, 3], ['rm', '--r-m', 'Corners', 'px', 0, 24, 6], ['rl', '--r-l', 'Big corners', 'px', 0, 24, 8],
+  ['ls', '--ls-heading', 'Heading spacing', 'em', -0.06, 0.04, -0.035], ['fw', '--fw-bold', 'Bold weight', 'weight', 400, 900, 800],
+];
+export const tokUnit = t => t[3] === 'px' ? 'px' : t[3] === 'em' ? 'em' : '';
+export const tokRange = t => t[3] === 'px' ? `a whole number from ${t[4]} to ${t[5]} px` : t[3] === 'em' ? `from ${t[4]} to ${t[5]} em` : `from ${t[4]} to ${t[5]}, in hundreds`;
+const tokNum = (t, v) => { if (typeof v === 'string' && !/^-?\d*\.?\d+$/.test(v.trim())) return null; const n = Number(v);
+  if (v === '' || v == null || typeof v === 'boolean' || !Number.isFinite(n) || n < t[4] || n > t[5]) return null;
+  return t[3] === 'weight' ? (n % 100 ? null : n) : t[3] === 'px' ? (Number.isInteger(n) ? n : null) : Math.round(n * 1000) / 1000; };
+/* the values that pass, from look_tokens as saved. Never throws */
+export function tokensOf(v) {
+  let o = {}; try { o = JSON.parse(v || '{}') || {}; } catch {}
+  const out = {};
+  for (const m of ['light', 'dark']) { const c = {}; for (const t of TOKENS) if (t[3] === 'colour' && isHex(o?.[m]?.[t[0]])) c[t[0]] = o[m][t[0]].toLowerCase(); if (Object.keys(c).length) out[m] = c; }
+  for (const t of TOKENS) if (t[3] !== 'colour' && o?.[t[0]] != null) { const n = tokNum(t, o[t[0]]); if (n != null) out[t[0]] = n; }
+  return out;
+}
 /* The page's design (Admin → Your page → Look, above the colours): Today is the page as it always was and writes nothing.
    The others are a stylesheet and a small script each, static/looks/<name>.css and .js, loaded only when chosen, on top of
    static/looks/base.js (the named parts of the page, the playing position). tones: the look's own colours [background,
@@ -103,6 +125,7 @@ export function lookOf(st = {}) {
     tex: Object.hasOwn(TEXTURES, st.look_tex || '') ? st.look_tex : st.look_back === 'grain' ? 'grain' : 'none',
     texA: texNum(st, 'look_tex_a'), texS: texNum(st, 'look_tex_s'), gridW: texNum(st, 'look_grid_w'), gridS: texNum(st, 'look_grid_s'), blur: texNum(st, 'look_blur'), fade: texNum(st, 'look_fade'),
     order: [...first, ...keys.filter(k => !first.includes(k))], hidden: [...new Set(list(st.look_hidden))],
+    tokens: tokensOf(st.look_tokens),
   };
   if (look.back === 'picture' && !look.backV) look.back = 'none';   // no picture was ever added
   return look;
@@ -126,7 +149,8 @@ export function palette(look, mode, asIs) {
      the designs use them for words. Today keeps the colours it always had */
   const strict = !asIs && look.design && look.design !== 'today';
   const fg = asIs ? b.fg : fixed(b.fg, bg, MIN_TEXT), acc = asIs ? b.acc : fixed(b.acc, bg, strict ? MIN_TEXT : MIN_ACCENT);
-  const panel = b.ownBase ? mix(bg, fg, .05) : p[1];
+  /* the code view's colours: a box the text cannot be read on is not used; quiet text is made readable like the rest */
+  const tk = look.tokens?.[mode] || {}, panel = tk.panel && contrast(fg, tk.panel) >= MIN_TEXT ? tk.panel : b.ownBase ? mix(bg, fg, .05) : p[1];
   const on = c => contrast(c, '#ffffff') >= contrast(c, '#111111') ? '#ffffff' : '#111111';
   /* a design also sets quiet words on the sunk panel and on a background tinted a little towards the text (Field's player):
      those are checked too */
@@ -134,11 +158,11 @@ export function palette(look, mode, asIs) {
   const quiet = c => { let x = fixed(c, bg, MIN_TEXT); for (const u of under) if (contrast(x, u) < MIN_TEXT) x = fixed(x, u, MIN_TEXT); return x; };
   const ex = fixed(EX[light ? 'light' : 'dark'], bg, strict ? MIN_TEXT : MIN_ACCENT);
   return { bg, panel, sunk, 'art-bg': light ? mix(bg, '#000000', .06) : mix(bg, '#ffffff', .025),
-    fg, body: mix(fg, bg, .13), mut: b.ownBase ? quiet(mix(fg, bg, .38)) : strict ? quiet(p[3]) : p[3], dim: mix(fg, bg, .6), line: b.ownBase ? mix(bg, fg, .18) : p[4],
+    fg, body: mix(fg, bg, .13), mut: tk.mut ? quiet(tk.mut) : b.ownBase ? quiet(mix(fg, bg, .38)) : strict ? quiet(p[3]) : p[3], dim: mix(fg, bg, .6), line: tk.line || (b.ownBase ? mix(bg, fg, .18) : p[4]),
     acc, 'on-acc': on(acc), inv: fg, 'on-inv': light ? panel : bg, ex, 'on-ex': on(ex), wave: mix(bg, fg, .16), 'wave-on': fg, light };
 }
 /* is this mode still the stylesheet's own? Then nothing is written for its colours */
-const asShipped = (look, mode) => look.preset === 'original' && look.accent === 'ember' && !look.mine[mode] && look.design === 'today';
+const asShipped = (look, mode) => look.preset === 'original' && look.accent === 'ember' && !look.mine[mode] && look.design === 'today' && !look.tokens?.[mode];
 /* the fine texture of "Grain": noise in the text's colour, as a picture the size of a tile. At the standard amount and size it is
    the very texture of before, to the character */
 const grain = (dark, a = TEX.look_tex_a[2], s = TEX.look_tex_s[2]) => { const v = dark ? 1 : 0, std = a === TEX.look_tex_a[2] && s === TEX.look_tex_s[2], k = (a / TEX.look_tex_a[2]) ** .7;   // gentler than the slider: at 80 % about twice the standard
@@ -163,13 +187,15 @@ export function lookCss(look) {
     const set = [], shipped = asShipped(look, mode);
     if (!shipped) { const p = palette(look, mode);
       /* Original with another accent keeps every other colour of the stylesheet */
-      if (look.preset === 'original' && !basics(look, mode).ownBase && look.design === 'today') set.push(`--acc:${p.acc}`, `--on-acc:${p['on-acc']}`);
+      if (look.preset === 'original' && !basics(look, mode).ownBase && look.design === 'today' && !look.tokens?.[mode]) set.push(`--acc:${p.acc}`, `--on-acc:${p['on-acc']}`);
       else { for (const k in p) if (k !== 'light') set.push(`--${k}:${p[k]}`);
         set.push(`--chev:${chev(p.mut)}`, `color-scheme:${p.light ? 'light' : 'dark'}`); } }
     if (look.tex === 'grain' || look.tex === 'noise') set.push(`--grain:${(look.tex === 'grain' ? grain : noise)(shipped ? mode === 'dark' : !palette(look, mode).light, look.texA, look.texS)}`);
     if (set.length) out.push(`${mode === 'light' ? ':root,' : ''}:root[data-theme="${mode}"]{${set.join(';')}}`);
   }
   if (look.type !== 'swiss') out.push(`:root{--f-head:${TYPES[look.type][2]}}`);
+  const nums = TOKENS.filter(t => t[3] !== 'colour' && look.tokens?.[t[0]] != null).map(t => `${t[1]}:${look.tokens[t[0]]}${tokUnit(t)}`);
+  if (nums.length) out.push(`:root{${nums.join(';')}}`);
   /* Blueprint's own settings, for its script (static/looks/blueprint.js): a name from a fixed list, never the saved text */
   if (look.design === 'blueprint') out.push(`:root{--bp-machine:${look.machine || 'key'};--bp-paper:${look.paper}}`);
   /* the texture: on the page's background, or over the picture */
@@ -240,6 +266,16 @@ export function checkSetting(key, value) {
   if (key === 'look_flyer_note') return !v || DESIGNS[v]?.retired && Object.hasOwn(DESIGNS, v) ? v : bad('Unknown design.');   // the retired design whose note was answered
   if (key === 'look_back') return BACKS.includes(v) ? v : bad('Unknown background.');
   if (key === 'look_back_v') return /^\d{0,16}$/.test(v) ? v : bad('Bad picture version.');
+  if (key === 'look_tokens') {
+    if (!v) return '';
+    let o; try { o = JSON.parse(v); } catch { bad('The values could not be read.'); }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) bad('The values could not be read.');
+    for (const k of Object.keys(o)) if (!['light', 'dark'].includes(k) && !TOKENS.some(t => t[0] === k && t[3] !== 'colour')) bad('Unknown value.');
+    for (const m of ['light', 'dark']) if (o[m] != null) { if (typeof o[m] !== 'object' || Array.isArray(o[m])) bad('The values could not be read.');
+      for (const k of Object.keys(o[m])) { const t = TOKENS.find(x => x[0] === k && x[3] === 'colour'); if (!t) bad('Unknown value.'); if (!isHex(o[m][k])) bad(`${t[1]} is written as # and six digits or letters, like #b5502f.`); } }
+    for (const t of TOKENS) if (t[3] !== 'colour' && o[t[0]] != null && tokNum(t, o[t[0]]) == null) bad(`${t[1]} is ${tokRange(t)}.`);
+    const out = tokensOf(v); return Object.keys(out).length ? JSON.stringify(out) : '';
+  }
   if (key === 'look_tex') return !v || Object.hasOwn(TEXTURES, v) ? v : bad('Unknown texture.');
   if (Object.hasOwn(TEX, key)) { const [lo, hi, , name] = TEX[key]; return /^\d{1,3}$/.test(v) && +v >= lo && +v <= hi ? String(+v) : bad(`${name} is a whole number from ${lo} to ${hi}.`); }
   if (key === 'look_order' || key === 'look_hidden') return list();
