@@ -22,9 +22,9 @@ await new Promise(ok => mailer.listen(port + 5, '127.0.0.1', ok));
 let site = await startSite(join(mkdtempSync(join(dir, 's-'))), { vars: { ...pp.vars, ...su.vars, RESEND_API_KEY: 'stand-in', MAIL_FROM: 'shop@example.com', MAIL_STANDIN: `http://127.0.0.1:${port + 5}` } });
 let OWNER = 'site_s=' + site.session;
 /* a request as someone: cookie '' is a stranger */
-const call = (method, path, body, cookie = '') => ask(method, path, body, cookie).catch(e => ({ status: 0, text: String(e), json: null, headers: new Headers() }));   // 0: no answer
-const ask = async (method, path, body, cookie = '') => {
-  const r = await fetch(site.front + path, { method, redirect: 'manual', signal: AbortSignal.timeout(20000), headers: { 'X-Site': '1', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+const call = (method, path, body, cookie = '', more) => ask(method, path, body, cookie, more).catch(e => ({ status: 0, text: String(e), json: null, headers: new Headers() }));   // 0: no answer
+const ask = async (method, path, body, cookie = '', more = {}) => {
+  const r = await fetch(site.front + path, { method, redirect: 'manual', signal: AbortSignal.timeout(20000), headers: { 'X-Site': '1', 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...more }, body: body && JSON.stringify(body) });
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
   return { status: r.status, text, json, headers: r.headers };
 };
@@ -129,6 +129,38 @@ try {
     await site.api('POST', '/api/admin/role', { name: 'helper', rights: { listen: 1, share: 1 } });
     r = await call('GET', `/dl/s1?p=pv&k=${t3}`);
     check(r.status === 403, 'once their role loses downloads, their link downloads nothing', `${r.status}`);
+  }
+
+  if (part('login')) {
+    console.log('\n4. Password guesses are limited');
+    await calm();
+    const login = (password, cookie = '', ip = '203.0.113.7') => call('POST', '/api/login', { password }, cookie, { 'cf-connecting-ip': ip });
+    /* twenty guesses sent side by side from one address: only the first ten are compared at all */
+    const side = await Promise.all(Array.from({ length: 20 }, (_, i) => login('guess-' + i)));
+    const wrong = side.filter(r => r.status === 401).length, stopped = side.filter(r => r.status === 429).length;
+    check(wrong <= 10 && stopped >= 10, 'twenty guesses at once from one address: no more than ten are tried, the rest are refused', `${wrong} tried, ${stopped} refused`);
+    let r = await login(site.secrets.ADMIN_PASSWORD);
+    check(r.status === 429, 'after that even the right password waits from that address', String(r.status));
+    r = await login(site.secrets.ADMIN_PASSWORD, '', '198.51.100.9');
+    check(r.status === 200, 'but the artist, from another address, signs in as before', `${r.status} ${r.text.slice(0, 120)}`);
+    const known = (r.headers.get('set-cookie') || '').split(/,(?=\s*\w+=)/).map(x => x.split(';')[0].trim()).filter(x => x.startsWith('site_d=')).join('');
+    check(!!known, 'and that browser is remembered as one that signed in before', r.headers.get('set-cookie'));
+    /* one IPv6 network (a /64) is one address: changing the last part does not buy new guesses */
+    await calm();
+    const v6 = await Promise.all(Array.from({ length: 14 }, (_, i) => login('guess-' + i, '', `2001:db8:1:2:${(i + 1).toString(16)}::1`)));
+    check(v6.filter(r => r.status === 401).length <= 10, 'addresses of one IPv6 /64 share their ten guesses', v6.map(r => r.status).join());
+    /* many addresses together: past 200 wrong passwords in an hour new browsers wait, the artist's known one does not */
+    await calm();
+    sql(`INSERT INTO throttle(k, t) SELECT 'login:*', ${T} FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) SELECT i FROM n)`);
+    r = await login(site.secrets.ADMIN_PASSWORD, '', '192.0.2.50');
+    check(r.status === 429, 'after 200 wrong passwords from many addresses in an hour, a new browser waits', String(r.status));
+    r = await login(site.secrets.ADMIN_PASSWORD, known, '192.0.2.51');
+    check(r.status === 200, 'while a browser that signed in before still gets in', `${r.status} ${r.text.slice(0, 100)}`);
+    /* an ordinary visit writes nothing for this */
+    const before = sql(`SELECT COUNT(*) AS n FROM throttle`)[0].n;
+    await call('GET', '/api/site'); await call('GET', '/api/p/sh');
+    check(sql(`SELECT COUNT(*) AS n FROM throttle`)[0].n === before, 'page views write nothing to the guess counter');
+    await calm();
   }
 
   if (part('money')) {

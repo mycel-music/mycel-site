@@ -2373,17 +2373,35 @@ async function toolRetag(c) {   // the tag tool replaced the stored files: take 
 }
 
 /* ---------------------------------------------------------------- handlers: auth */
+/* Password guesses. Each try is written down before the password is compared, so tries sent side by side all count:
+   at most LOGIN_IP from one address (an IPv6 /64 is one address) in 15 minutes, and LOGIN_ALL from everywhere in an
+   hour. Only a try at the password writes anything, never a page view. The cap for everywhere could let a stranger
+   with many addresses keep the artist out, so a browser that signed in before (site_d, a signed mark kept 400 days)
+   is never held by it, only by its own address's ten; a new browser waits an hour at most. */
+const LOGIN_IP = 10, LOGIN_ALL = 200, DEVICE = 'site_d';
+const ipOf = c => { const ip = c.req.headers.get('cf-connecting-ip') || ''; return ip.includes(':') ? ip.toLowerCase().split(':').slice(0, 4).join(':') : ip; };   // IPv6: its /64
+const ipKey = async (c, what) => what + ':' + hex(await crypto.subtle.digest('SHA-256', enc.encode(ipOf(c) + '|' + secretOf(c.env)))).slice(0, 16);
+async function knownDevice(c) {
+  const v = (c.req.headers.get('cookie') || '').split(/;\s*/).find(x => x.startsWith(DEVICE + '='))?.slice(DEVICE.length + 1) || '', [id, sig] = v.split('.');
+  return !!(id && sig && await same(sig, await sign(c.env, 'device', id)));
+}
 async function apiLogin(c) {
   const b = await c.body();
   if (!c.env.ADMIN_PASSWORD) throw new Err(401, 'This site has no admin password yet. In Cloudflare, open Compute → Workers & Pages → this site → Settings → Variables and Secrets and add a secret named ADMIN_PASSWORD.');
+  const k = await ipKey(c, 'login'), t = now();
+  const [, , [mine], [all]] = await c.batch([c.st('INSERT INTO throttle VALUES(?, ?)', k, t), c.st("INSERT INTO throttle VALUES('login:*', ?)", t),
+    c.st('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', k, t - 900), c.st("SELECT COUNT(*) AS n FROM throttle WHERE k='login:*' AND t>?", t - 3600)]);
+  if (mine.n > LOGIN_IP) throw new Err(429, 'Too many tries from here. Please wait 15 minutes, then try again.');
+  if (all.n > LOGIN_ALL && !await knownDevice(c)) throw new Err(429, 'Too many wrong passwords on this site just now. Please wait an hour, or sign in on a device you have signed in on before.');
   if (!await same(String(b.password || ''), c.env.ADMIN_PASSWORD)) {
     await new Promise(r => setTimeout(r, 800));
     throw new Err(401, 'Wrong password.');
   }
-  const tok = rid(24);
-  await c.run('INSERT INTO sessions(token, created) VALUES(?, ?)', tok, now());
-  const secure = c.url.protocol === 'https:' ? '; Secure' : '';
-  return json({ ok: true }, 200, { 'set-cookie': sessCookie(c, tok) });
+  const tok = rid(24), dev = rid(12);
+  await c.batch([c.st('INSERT INTO sessions(token, created) VALUES(?, ?)', tok, now()), c.st('DELETE FROM throttle WHERE k=?', k)]);   // the right password clears this address's tries
+  const res = json({ ok: true }, 200, { 'set-cookie': sessCookie(c, tok) });
+  res.headers.append('set-cookie', `${DEVICE}=${dev}.${await sign(c.env, 'device', dev)}; Path=/api/login; HttpOnly; SameSite=Strict; Max-Age=${400 * 86400}${c.url.protocol === 'https:' ? '; Secure' : ''}`);
+  return res;
 }
 
 async function apiLogout(c) {
