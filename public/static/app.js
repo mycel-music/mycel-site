@@ -2359,7 +2359,7 @@ function supportersPanel(p) {
   const load = async () => {
     let d; try { d = await api('supporters/' + encodeURIComponent(p.slug) + '?' + supQs(p)); } catch { return; }
     const words = d.list.filter(x => x.text), rest = d.list.filter(x => !x.text), me = d.me;
-    const own = me.own ? h('p.sup-own', '♥ You own this', h('a', { href: '/order/' + me.own.order }, me.own.kind === 'track' ? 'your download' : 'your downloads'))
+    const own = me.own ? h('p.sup-own', '♥ You own this', me.own.order && h('a', { href: '/order/' + me.own.order }, me.own.kind === 'track' ? 'your download' : 'your downloads'))
       : me.fan ? h('p.sup-own', '♥ You have this as a superfan') : null;
     const fav = id => p.tracks.find(t => t.id === id)?.title;
     const admin = x => S.site.admin && h('span.sup-adm', x.pic && h('button', { type: 'button', onclick: () => adm(x, 'pic') }, 'remove picture'), h('button', { type: 'button', onclick: () => adm(x, 'all') }, 'hide'));
@@ -3144,7 +3144,7 @@ async function viewOrder(token) {
     return app.replaceChildren(h('div.wrap.order', head, h('div.panel', h('h4', 'You are a superfan'),
       h('p', `Your pass runs until ${until}. It does not renew by itself and nothing more is charged.`),
       d.pass?.mine ? [h('p', 'This browser is signed in. On another device, or after clearing cookies, you sign in with a link sent to this address — check that it is one you read:'),
-        h('div.inline', mail, h('button.btn', { onclick: async () => { msg.className = 'msg'; try { const r = await api('fan/email', { email: mail.value }); msg.textContent = `Saved — sign-in links go to ${r.email}.`; await loadSite(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Save address')), msg]
+        h('div.inline', mail, h('button.btn', { onclick: async () => { msg.className = 'msg'; try { const r = await api('fan/email', { email: mail.value }); msg.textContent = r.sent ? `Almost: open the link we sent to ${r.email} to use it from now on.` : `Sign-in links go to ${r.email}.`; await loadSite(); } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; } } }, 'Save address')), msg]
         : h('p', d.mail ? `A sign-in link is on its way to ${myMail}. Open it on the device you want to listen on.` : 'This browser is not signed in. Write to the artist for a sign-in link: this site cannot send email yet.'),
       mine.length ? [h('h5', 'Unlocked for you'), h('div.links', mine.map(p => h('a.btn.sm', { href: '/p/' + p.slug }, p.title)))] : null,
       h('p', h('a.btn', { href: '/' }, 'To the music')), help)));
@@ -5483,7 +5483,7 @@ function fsBeforeUpload(files, into) {
 
 { const l = new URLSearchParams(location.search).get('list');  // arriving from a confirm / unsubscribe link
   if (l) { history.replaceState(null, '', location.pathname + location.hash);
-    setTimeout(() => toast({ confirmed: 'Subscription confirmed — thank you.', unsubscribed: 'You’re unsubscribed. Sorry to see you go.', invalid: 'That link is no longer valid.' }[l] || ''), 1200); } }
+    setTimeout(() => toast({ confirmed: 'Subscription confirmed — thank you.', unsubscribed: 'You’re unsubscribed. Sorry to see you go.', email: 'Your new address is saved: sign-in links go there now.', invalid: 'That link is no longer valid.' }[l] || ''), 1200); } }
 route();
 
 /* Admin → Set-up → Features (the Worker's MODULES has the same keys) */

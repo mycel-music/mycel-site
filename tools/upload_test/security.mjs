@@ -1,0 +1,96 @@
+/* The first security read's findings, each tried against a local site as a stranger, a buyer, a superfan or a team
+   member would: what must be refused is refused, and what must keep working still works. Payments go through the
+   stand-ins for PayPal and SumUp (paypal.mjs, sumup.mjs), mail through a stand-in that keeps what it is sent.
+   PLAYWRIGHT is not needed. Run: TEST_PORT=<n> node tools/upload_test/security.mjs        ONLY=identity,links,… one part */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import http from 'node:http';
+import { startSite } from './site.mjs';
+import { startPaypal } from './paypal.mjs';
+import { startSumup } from './sumup.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'mycel-security-')), port = +process.env.TEST_PORT || 8797;
+let n = 0, bad = 0;
+const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
+const part = name => !process.env.ONLY || process.env.ONLY.split(',').includes(name);
+const pp = await startPaypal(port + 3), su = await startSumup(port + 4);
+/* the mail service: keeps what it is sent */
+const mails = [];
+const mailer = http.createServer((q, r) => { let b = ''; q.on('data', x => b += x); q.on('end', () => { mails.push(JSON.parse(b || '{}')); r.writeHead(200, { 'content-type': 'application/json' }); r.end('{"id":"m1"}'); }); });
+await new Promise(ok => mailer.listen(port + 5, '127.0.0.1', ok));
+const site = await startSite(dir, { vars: { ...pp.vars, ...su.vars, RESEND_API_KEY: 'stand-in', MAIL_FROM: 'shop@example.com', MAIL_STANDIN: `http://127.0.0.1:${port + 5}` } });
+const OWNER = 'site_s=' + site.session;
+/* a request as someone: cookie '' is a stranger */
+const call = async (method, path, body, cookie = '') => {
+  const r = await fetch(site.front + path, { method, redirect: 'manual', headers: { 'X-Site': '1', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+  const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
+  return { status: r.status, text, json, headers: r.headers };
+};
+const sql = q => site.sql(q);
+const calm = () => sql('DELETE FROM throttle');
+const T = Math.floor(Date.now() / 1000);
+/* someone signed in with a sign-in link, as the site makes them: their cookie */
+const signIn = async link => { const t = new URL(link).searchParams.get('t'); const r = await call('POST', '/api/signin', { t }); return (r.headers.get('set-cookie') || '').split(';')[0]; };
+const superfan = async (email, name) => { const r = await call('POST', '/api/admin/fan/new', { email, name, nomail: true }, OWNER); return { id: r.json.id, cookie: await signIn(r.json.link) }; };
+const mailTo = to => mails.filter(m => [].concat(m.to).includes(to));
+
+try {
+  /* a release with two tracks, the shop on (test money through the stand-ins), a superfan pass for sale */
+  sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,price,date,created,updated) VALUES ('sh','sh','Saltwater Hymns','release','public','off','[]',500,'2026-05',1,1);
+    INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,sale,price,created,updated) VALUES ('s1','Harbour Lights','[]',200,1,9,9,NULL,NULL,1,1),('s2','Paper Gulls','[]',200,1,9,9,NULL,NULL,1,1);
+    INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('sh','s1',1),('sh','s2',2)`);
+  await site.api('POST', '/api/admin/settings', { shop: 'on', fan_price: '500', artist: 'Test Artist', legal_name: 'Test Person', legal_address: 'Street 1\n10000 Town', legal_email: 'artist@example.com' });
+
+  if (part('identity')) {
+    console.log('\n1. A typed address is not who you are');
+    /* someone bought the release; somebody else paid a tip typing that buyer's address */
+    const V = 'victim-order-token-0000000001', A = 'tip-with-their-address-0000001';
+    sql(`INSERT INTO orders(token,status,env,kind,playlist_id,title,tier,cents,email,name,created,paid,expires) VALUES
+      ('${V}','paid','live','release','sh','Saltwater Hymns','mp3',500,'victim@example.com','Vic',${T},${T},${T + 30 * 86400}),
+      ('${A}','paid','live','tip',NULL,'Support','',100,'victim@example.com','Mal',${T},${T},${T + 30 * 86400})`);
+    const vf = await superfan('victim@example.com', 'Vic');   // the buyer is also a superfan
+    let r = await call('GET', '/api/supporters/sh?o=' + A);
+    check(r.status === 200 && !r.text.includes(V), 'the supporters of a release never hand out another order’s link to someone holding a tip with the same address', r.text.slice(0, 200));
+    check(r.json && !r.json.me.can && !r.json.me.fan, 'a tip with someone’s address does not make its holder that superfan, nor a buyer of the release', JSON.stringify(r.json?.me));
+    r = await call('POST', '/api/supporters/sh?o=' + A, { name: 'Not Vic', text: 'hello' });
+    check(r.status === 403, 'nor may its holder write on the supporters’ wall in their name', r.status + ' ' + r.text.slice(0, 120));
+    r = await call('GET', '/api/supporters/sh?o=' + V);
+    check(r.json?.me?.own?.order === V && r.json.me.can, 'the buyer holding their own order link still sees “you own this” with it, and may add themselves');
+    r = await call('GET', '/api/supporters/sh', null, vf.cookie);
+    check(r.status === 200 && !r.text.includes(V) && r.json.me.own && r.json.me.can, 'signed in, the buyer is told they own it, without the order link in the answer', r.text.slice(0, 200));
+
+    /* a superfan moves their sign-in address to someone else's */
+    const mf = await superfan('mallory@example.com', 'Mal');
+    await calm(); mails.length = 0;
+    r = await call('POST', '/api/fan/email', { email: 'victim2@example.com' }, mf.cookie);
+    const now = sql(`SELECT email FROM users WHERE id='${mf.id}'`)[0].email;
+    check(r.status === 200 && now === 'mallory@example.com', 'a superfan’s new address is not taken until it is confirmed', `${r.status} ${now}`);
+    const sent = mailTo('victim2@example.com').at(-1), link = /https?:\/\/\S+/.exec(sent?.text || '')?.[0];
+    check(!!link && r.json?.sent === true, 'a confirmation link goes to the new address', JSON.stringify(sent || {}).slice(0, 200));
+    if (link) {
+      const got = await fetch(link.replace(/^https?:\/\/[^/]+/, site.front), { redirect: 'manual' });
+      check(sql(`SELECT email FROM users WHERE id='${mf.id}'`)[0].email === 'victim2@example.com' && got.status < 400, 'opening that link switches the address', String(got.status));
+      const again = await fetch(link.replace(/^https?:\/\/[^/]+/, site.front), { redirect: 'manual' });
+      check(sql(`SELECT email FROM users WHERE id='${mf.id}'`)[0].email === 'victim2@example.com', 'and opening it again changes nothing', String(again.status));
+      const forged = link.replace(/victim2%40example\.com|victim2@example\.com/, 'other%40example.com');
+      await fetch(forged.replace(/^https?:\/\/[^/]+/, site.front), { redirect: 'manual' });
+      check(sql(`SELECT email FROM users WHERE id='${mf.id}'`)[0].email === 'victim2@example.com' && forged !== link, 'a link changed by hand switches nothing');
+    }
+
+    /* a pass paid at PayPal as a guest, typing an existing superfan's address (the stand-in pays as buyer@example.com) */
+    const bf = await superfan('buyer@example.com', 'Bea');
+    await calm();
+    r = await call('POST', '/api/shop/pass', { waiver: true, by: 'paypal' }, OWNER);
+    const pid = Object.keys(pp.orders).at(-1), po = pp.orders[pid];
+    const back = await fetch(`${po.back}&token=${pid}&PayerID=x`, { redirect: 'manual' });
+    const cookie = back.headers.get('set-cookie') || '';
+    const theirs = cookie && sql(`SELECT user_id FROM sessions WHERE token='${cookie.split(';')[0].split('=')[1]}'`)[0]?.user_id;
+    check(r.status === 200 && back.status === 302 && theirs !== bf.id, 'a pass bought with an existing superfan’s address does not sign its buyer in as them', `${r.status} ${back.status} ${cookie.slice(0, 40)}`);
+  }
+} finally {
+  await site.stop?.(); pp.stop?.(); su.stop?.(); mailer.close();
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log(bad ? `\nRESULT: ${bad} of ${n} checks FAILED` : `\n${n} of ${n} checks passed`);
+process.exit(bad ? 1 : 0);

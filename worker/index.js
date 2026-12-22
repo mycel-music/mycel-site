@@ -400,6 +400,13 @@ const MIGRATIONS = [
     await env.DB.batch([env.DB.prepare('CREATE TABLE IF NOT EXISTS ver(k TEXT PRIMARY KEY, v INT)'), env.DB.prepare("INSERT OR IGNORE INTO ver(k, v) VALUES('site', 1)"), env.DB.prepare("INSERT OR IGNORE INTO ver(k, v) VALUES('orders', 1)"),
       env.DB.prepare('CREATE TABLE IF NOT EXISTS stat_days(day TEXT, k TEXT, v TEXT, PRIMARY KEY(day, k))'), ...VER_TRIGGERS.map(t => env.DB.prepare(t))]);
   },
+  /* 20: when a person's address was last shown to be theirs: a sign-in link mailed there was opened, or a new address
+     was confirmed from it. Until then an address that was only typed (into a payment, or as a new address) counts for
+     nothing it would open. People who had signed in before count as confirmed: there is no telling how. */
+  async env => {
+    const have = (await env.DB.prepare('PRAGMA table_info(users)').all()).results.map(r => r.name);
+    if (!have.includes('email_ok')) await env.DB.batch([env.DB.prepare('ALTER TABLE users ADD COLUMN email_ok REAL'), env.DB.prepare('UPDATE users SET email_ok=last WHERE last IS NOT NULL')]);
+  },
 ];
 
 /* ---------------------------------------------------------------- rows read and written
@@ -984,19 +991,23 @@ async function apiListen(c) {
 
 /* Supporters, as on Bandcamp: under a release, the people who bought it (or hold a superfan pass) and chose to be
    shown there, with a line and a favourite track if they like, and a small picture or their initials. Nobody is shown
-   without asking: a row exists only once they add themselves, and they can take it away. They are known by email,
-   from their sign-in or from the order link in their browser (?o=); the email itself never leaves the server. */
+   without asking: a row exists only once they add themselves, and they can take it away. They are known by the order
+   link in their browser (?o=: that one order, if it is of this release), or by their sign-in, when their address was
+   confirmed (users.email_ok). An address that was only typed opens nothing, and no other order is ever handed out
+   because its address matches: the email itself never leaves the server, and neither does another order's link. */
+const COVERS = `(playlist_id=? OR track_id IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)
+  OR json_valid(lines) AND EXISTS (SELECT 1 FROM json_each(lines) l WHERE json_extract(l.value, '$.playlist_id')=? OR json_extract(l.value, '$.track_id') IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)))`;
 async function supporterOf(c, p) {
-  const w = await c.who(), o = c.q.get('o') ? await c.first("SELECT * FROM orders WHERE token=? AND status='paid'", c.q.get('o')) : null;
-  const email = (o && o.email || w && !w.owner && w.email || '').toLowerCase();
-  if (!email) return { email: '' };
-  const bought = await c.first(`SELECT token, kind, tier FROM orders WHERE status='paid' AND LOWER(email)=? AND kind != 'pass' AND kind != 'tip'
-    AND (playlist_id=? OR track_id IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)
-      OR json_valid(lines) AND EXISTS (SELECT 1 FROM json_each(lines) l WHERE json_extract(l.value, '$.playlist_id')=? OR json_extract(l.value, '$.track_id') IN (SELECT track_id FROM playlist_tracks WHERE playlist_id=?)))
-    ORDER BY kind='release' DESC, paid DESC LIMIT 1`, email, p.id, p.id, p.id, p.id);
-  const u = await c.first('SELECT fan_until, nick, name FROM users WHERE LOWER(email)=?', email);
-  const fan = !!(u && u.fan_until > now());
-  return { email, bought, fan, can: !!bought || fan, name: u && (u.nick || String(u.name || '').split(/\s+/)[0]) || (o && String(o.name || '').split(/\s+/)[0]) || '' };
+  const first = n => String(n || '').split(/\s+/)[0];
+  const o = c.q.get('o') ? await c.first(`SELECT token, kind, tier, email, name FROM orders WHERE token=? AND status='paid' AND kind != 'pass' AND kind != 'tip' AND ${COVERS}`, c.q.get('o'), p.id, p.id, p.id, p.id) : null;
+  if (o && o.email) return { email: o.email.toLowerCase(), bought: o, fan: false, can: true, name: first(o.name) };
+  const w = await c.who(), u = w && !w.owner && w.email ? await c.first('SELECT email, email_ok, fan_until, nick, name FROM users WHERE id=?', w.id) : null;
+  if (!u || !u.email_ok) return { email: '' };
+  const email = u.email.toLowerCase();
+  const bought = await c.first(`SELECT kind, tier FROM orders WHERE status='paid' AND LOWER(email)=? AND kind != 'pass' AND kind != 'tip' AND ${COVERS}
+    ORDER BY kind='release' DESC, paid DESC LIMIT 1`, email, p.id, p.id, p.id, p.id);   // what they own, never the link: that stays with whoever holds it
+  const fan = u.fan_until > now();
+  return { email, bought, fan, can: !!bought || fan, name: u.nick || first(u.name) };
 }
 async function apiSupporters(c, slug) {
   const p = await visible(c, slug, true), admin = await c.admin(), me = await supporterOf(c, p);
@@ -1005,7 +1016,7 @@ async function apiSupporters(c, slug) {
   const mine = rows.find(r => r.email === me.email);
   return json({ list: rows.map(r => ({ id: admin ? r.email : undefined, name: r.name, text: r.text || '', fav: r.fav || '', pic: r.pic ? '/media/sup/' + r.pic + '.jpg' : '',
       fan: fans.has(r.email), me: r.email === me.email })),
-    me: { can: !!me.can, fan: !!me.fan, own: me.bought ? { order: me.bought.token, kind: me.bought.kind, tier: me.bought.tier } : null, name: mine?.name || me.name,
+    me: { can: !!me.can, fan: !!me.fan, own: me.bought ? { order: me.bought.token || undefined, kind: me.bought.kind, tier: me.bought.tier } : null, name: mine?.name || me.name,
       row: mine ? { text: mine.text || '', fav: mine.fav || '', pic: mine.pic ? '/media/sup/' + mine.pic + '.jpg' : '' } : null } }, 200, { 'cache-control': 'no-store' });
 }
 async function apiSupporterSet(c, slug) {
@@ -2027,7 +2038,8 @@ async function apiFanDevices(c) {
   }
   return json({ max: FAN_DEVICES, devices: await Promise.all(rows.map(async r => ({ id: await sessId(r.token), label: r.ua || 'A device', since: r.created, current: r.token === cur }))) });
 }
-/* a signed-in superfan corrects the address their sign-in links go to (PayPal addresses are often old ones) */
+/* a signed-in superfan corrects the address their sign-in links go to (PayPal addresses are often old ones). The new
+   address is taken only once a link mailed to it is opened: typed, it would make anyone the owner of any address */
 async function apiFanEmail(c) {
   const b = await c.body(), u = await c.member();
   if (!u || !u.fan_until || u.role !== FAN_ROLE) throw new Err(401, 'Please sign in.');
@@ -2035,8 +2047,20 @@ async function apiFanEmail(c) {
   const email = normEmail(b.email);
   if (email === u.email) return json({ ok: true, email });
   if (await c.first('SELECT 1 AS x FROM users WHERE email=?', email)) throw new Err(409, 'That address is already in use here.');
-  await c.run('UPDATE users SET email=? WHERE id=?', email, u.id);
-  return json({ ok: true, email });
+  if (!mailer(c.env)) throw new Err(409, 'This site can’t send email yet, so a new address can’t be confirmed. Please ask the artist to change it for you.');
+  const s = await c.settings(), x = Math.floor(now()) + 86400, sig = await sign(c.env, 'email', u.id, u.email, email, x);
+  const link = `${canonBase(c)}/api/fan/email/confirm?u=${encodeURIComponent(u.id)}&e=${encodeURIComponent(email)}&x=${x}&s=${sig}`;
+  await sendMail(c, email, `Confirm your new address for the ${s.artist} site`, `Hi ${u.name},\n\nTo have your sign-in links for the ${s.artist} site sent here from now on, open this link (it works for 24 hours):\n${link}\n\nIf you didn't ask for this, ignore this mail: nothing changes.`);
+  return json({ ok: true, sent: true, email });
+}
+/* the link in that mail: signed for this person, their old address and the new one, so it works once and only as sent */
+async function apiFanEmailConfirm(c) {
+  const id = c.q.get('u') || '', email = normEmail(c.q.get('e') || ''), x = +c.q.get('x') || 0, back = q => Response.redirect(`${c.url.origin}/?list=${q}`, 302);
+  const u = await c.first('SELECT id, email FROM users WHERE id=? AND role=?', id, FAN_ROLE);
+  if (!u || x < now() || !await same(c.q.get('s') || '', await sign(c.env, 'email', u.id, u.email, email, x))) return back('invalid');
+  if (await c.first('SELECT 1 AS x FROM users WHERE email=?', email)) return back('invalid');
+  await c.run('UPDATE users SET email=?, email_ok=? WHERE id=? AND email=?', email, now(), u.id, u.email);
+  return back('email');
 }
 async function admFan(c, id) {
   const b = await c.body();
@@ -2103,9 +2127,10 @@ async function shopReturn(c) {
   o = await c.first('SELECT * FROM orders WHERE id=?', o.id);
   const u = await passOf(c, o);
   if (!u || u.role !== FAN_ROLE) return to('');   // a team member who bought a pass keeps signing in the usual way
-  /* PayPal vouches for the buyer's address. With SumUp it was only typed, so it opens no account that was there before:
-     its owner gets the sign-in link by email. And SumUp's own call may have finished the order a moment ago. */
-  if (su && (u.created < o.created || o.paid < now() - 1800)) return to('');
+  /* the address came from the payment: typed at SumUp, and at PayPal too when they pay as a guest. So a payment opens no
+     account that was there before (its owner gets the sign-in link by email), and the one it makes is signed in only
+     on the way back from paying, not later. That account's address is not confirmed until a sign-in link is opened */
+  if (u.created < o.created || o.paid < now() - 1800) return to('');
   const res = to(''); res.headers.append('set-cookie', await fanSession(c, u.id));
   return res;
 }
@@ -2512,7 +2537,7 @@ async function apiSignin(c) {
   if (!r) throw new Err(410, 'This sign-in link has expired or was already used.');
   const tok = rid(24), first = !(await c.first('SELECT last FROM users WHERE id=?', r.user_id)).last;
   await c.batch([c.st('DELETE FROM signins WHERE token=?', String(b.t)), c.st('INSERT INTO sessions(token, created, user_id, ua) VALUES(?,?,?,?)', tok, now(), r.user_id, uaLabel(c)),
-    c.st('UPDATE users SET last=? WHERE id=?', now(), r.user_id)]);
+    c.st('UPDATE users SET last=?, email_ok=? WHERE id=?', now(), now(), r.user_id)]);   // the link went to their address: it is theirs
   const isFan = !!(await c.first('SELECT 1 AS x FROM users WHERE id=? AND role=?', r.user_id, FAN_ROLE));
   if (isFan) await capSessions(c, r.user_id);
   if (first && !isFan) notify(c, `${r.name} joined the team`, `${r.name} signed in to the site for the first time.`);
@@ -3846,6 +3871,7 @@ const ROUTES = [
   R('POST', '/api/shop/tip', shopTip),
   R('POST', '/api/shop/pass', shopPass),
   R('POST', '/api/fan/email', apiFanEmail),
+  R('GET', '/api/fan/email/confirm', apiFanEmailConfirm),
   R('POST', '/api/fan/name', apiFanName),
   R('GET', '/api/fanchat/([^/]+)', (c, s) => apiFanChat(c, decodeURIComponent(s))),
   R('POST', '/api/fanchat', apiFanPost),
