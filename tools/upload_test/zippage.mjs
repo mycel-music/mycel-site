@@ -70,7 +70,7 @@ const rel = await newRel('Zip Release', ids);
 await site.api('POST', '/api/admin/cover', { kind: 'playlist', id: rel.id, name: 'zipcover01' });
 const other = await newRel('Other Release', [ids[0]]);
 sql(`UPDATE tracks SET sale=1`);
-sql(`INSERT INTO orders(token, status, env, kind, playlist_id, title, tier, cents, currency, email, created, paid, expires) VALUES('zippageorder1', 'paid', 'sandbox', 'release', '${rel.id}', 'x', 'lossless', 100, 'EUR', 'buyer@example.com', 0, 0, 9e9)`);
+sql(`INSERT INTO orders(token, status, env, kind, playlist_id, title, tier, cents, currency, email, created, paid, expires) VALUES('zippageorder1', 'paid', 'live', 'release', '${rel.id}', 'x', 'lossless', 100, 'EUR', 'buyer@example.com', 0, 0, 9e9)`);
 const dls = () => sql(`SELECT COUNT(*) AS n FROM downloads WHERE playlist_id='${rel.id}'`)[0].n;
 const dlsOther = () => sql(`SELECT COUNT(*) AS n FROM downloads WHERE playlist_id='${other.id}'`)[0].n;
 const orderDl = () => JSON.parse(sql(`SELECT dl FROM orders WHERE token='zippageorder1'`)[0].dl || '{}');

@@ -288,7 +288,7 @@ try {
   /* ---------------------------------------------------------------- a bought zip */
   console.log('\na bought zip (FLAC + MP3)');
   sql(`UPDATE tracks SET sale=1`);
-  sql(`INSERT INTO orders(token, status, env, kind, playlist_id, title, tier, cents, currency, email, created, paid, expires) VALUES('testorder1', 'paid', 'sandbox', 'release', '${rel.id}', 'x', 'lossless', 100, 'EUR', 'buyer@example.com', 0, 0, 9e9)`);
+  sql(`INSERT INTO orders(token, status, env, kind, playlist_id, title, tier, cents, currency, email, created, paid, expires) VALUES('testorder1', 'paid', 'live', 'release', '${rel.id}', 'x', 'lossless', 100, 'EUR', 'buyer@example.com', 0, 0, 9e9)`);
   await zipCheck('/dl/order/testorder1/zip?fmt=flac', 'bought release', files => {
     const out = [];
     for (const id of relOrder) for (const [dirName, f] of [['FLAC/', lossless(id) ? 'flac' : 'mp3'], ['MP3/', 'mp3']]) {

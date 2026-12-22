@@ -179,7 +179,7 @@ try {
   const zips = { 'WAV album': `/dl/zip?p=${relW.slug}&fmt=wav`, 'AIFF album': `/dl/zip?p=${relA.slug}&fmt=aiff`, 'mixed, asked for WAV': `/dl/zip?p=${relM.slug}&fmt=wav`,
     'bought, WAV + MP3': '/dl/order/origorder01/zip?fmt=wav' };
   sql(`UPDATE tracks SET sale=1`);
-  sql(`INSERT INTO orders(token, status, env, kind, playlist_id, title, tier, cents, currency, email, created, paid, expires) VALUES('origorder01', 'paid', 'sandbox', 'release', '${relW.id}', 'x', 'lossless', 100, 'EUR', 'buyer@example.com', 0, 0, 9e9)`);
+  sql(`INSERT INTO orders(token, status, env, kind, playlist_id, title, tier, cents, currency, email, created, paid, expires) VALUES('origorder01', 'paid', 'live', 'release', '${relW.id}', 'x', 'lossless', 100, 'EUR', 'buyer@example.com', 0, 0, 9e9)`);
   for (const [label, p] of Object.entries(zips)) {
     const list = await json(p.replace('?', '?list=2&'));
     const w = { names: [...list.files.map(f => f.name), 'cover.jpg'], md5: {}, sizes: list.files.map(f => f.size) };
