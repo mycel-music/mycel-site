@@ -75,7 +75,7 @@ export async function measure(busy, pw, say = () => {}) {
   await step('stats connector call', 'stats', () => post(link, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'site_stats' } }, { 'content-type': 'application/json' }));
   const ab = await pw.chromium.launch(), ctx = await ab.newContext(); await ctx.addCookies([{ name: 'site_s', value: site.session, url: base }]);
   const ap = await ctx.newPage();
-  for (const p of ['/admin', '/admin/releases', '/admin/sales', '/admin/subscribers', '/admin/team'])
+  for (const p of ['/admin', '/admin/releases', '/admin/sales', '/admin/subscribers', '/admin/team', '/admin/look'])
     await step('admin page: ' + p, 'admin-page', async () => { await ap.goto(base + p, { waitUntil: 'networkidle' }); await ap.waitForTimeout(800); });
   await ab.close();
   await step('admin: backup (all data, on request)', 'backup', () => get('/api/admin/backup', A));

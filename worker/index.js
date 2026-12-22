@@ -174,7 +174,8 @@ class Ctx {
     return this._body;
   }
   /* the session token: the current cookie, or one under the site's old name (LEGACY_COOKIE) that fetch() then renames */
-  sess() { return this.cookie(COOKIE) || (this.env.LEGACY_COOKIE && /^\w+$/.test(this.env.LEGACY_COOKIE) ? this.cookie(this.env.LEGACY_COOKIE) : null); }
+  /* the Look editor's preview asks with X-Preview: 1 and is answered as a visitor (less, never more) */
+  sess() { if (this.req.headers.get('x-preview') === '1') return null; return this.cookie(COOKIE) || (this.env.LEGACY_COOKIE && /^\w+$/.test(this.env.LEGACY_COOKIE) ? this.cookie(this.env.LEGACY_COOKIE) : null); }
   cookie(name) { const m = (this.req.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + name + '=([\\w-]+)')); return m && m[1]; }
   /* who is signed in: the owner (admin password, or the sync tool's token) or a team member (email sign-in link) */
   async who() {
@@ -2997,17 +2998,24 @@ async function admRow(c, table) {
   return json({ id: r.id });
 }
 
-/* Admin → Look: the artist's own background picture, a JPEG the page made (brand/back.jpg, served as /back.jpg) */
+/* Admin → Look: the artist's own background picture, a JPEG the page made. Each upload is a file of its own,
+   brand/back-<v>.jpg, served as /back.jpg?v=<v>, and changes no setting: the editor shows it in its preview, and the page
+   gets it only when the look with it is made live (look_back_v). Pictures neither live nor kept in a saved look go.
+   A site from before keeps its brand/back.jpg, which /back.jpg serves for a version without a file of its own. */
 async function admLookBack(c) {
   const n = +c.req.headers.get('content-length');
   if (!(n > 0 && n < 8e6)) throw new Err(400, 'Image missing or too large.');
   const buf = await c.req.arrayBuffer(), head = new Uint8Array(buf, 0, Math.min(3, buf.byteLength));
   if (buf.byteLength >= 8e6 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) throw new Err(400, 'That is not a JPEG picture, or it is too large.');
-  await c.env.BUCKET.put('brand/back.jpg', buf, { httpMetadata: { contentType: 'image/jpeg' } });
   const v = String(Date.now());
-  await c.batch([['look_back_v', v], ['look_back', 'picture']].map(([k, x]) => c.st('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, x)));
+  await c.env.BUCKET.put(`brand/back-${v}.jpg`, buf, { httpMetadata: { contentType: 'image/jpeg' } });
+  const keep = new Set([v, ...await backsKept(c)]), names = (await c.env.BUCKET.list({ prefix: 'brand/back-' })).objects.map(o => o.key);
+  const gone = names.filter(k => !keep.has(/^brand\/back-(\d+)\.jpg$/.exec(k)?.[1]));
+  if (gone.length) await c.env.BUCKET.delete(gone);
   return json({ ok: true, v });
 }
+/* the picture versions still needed: the live one (and those of saved looks, once there are such) */
+async function backsKept(c) { const s = await c.settings(); return [s.look_back_v].filter(x => /^\d{1,16}$/.test(x || '')); }
 const FIRST_STEPS = ['off', 'seen', 'name', 'music', 'look', 'profile', 'legal'];
 async function admSettings(c) {
   const b = await c.body();
@@ -3953,6 +3961,8 @@ async function brandFile(c, path) {
       { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' } });
   }
   /* sent like the covers, with their size and in parts if asked: apps that show link previews may look at the size first */
+  const v = name === 'back.jpg' && /^\d{1,16}$/.test(c.q.get('v') || '') ? c.q.get('v') : '';   // a background picture of its own version (admLookBack)
+  if (c.env.BUCKET && v) try { return await serveObject(c, `brand/back-${v}.jpg`, { cache: 'public, max-age=31536000, immutable' }); } catch (e) { if (e.code !== 404) throw e; }
   if (c.env.BUCKET) try { return await serveObject(c, 'brand/' + name, { cache: 'public, max-age=3600' }); } catch (e) { if (e.code !== 404) throw e; }
   if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req);
   throw new Err(404, 'not found');
@@ -4128,7 +4138,8 @@ const ROUTES = [
    version stays a week, for the day the database refuses (dbDown below). Plays, scans, orders and links are never kept. */
 const PUB_Q = ['g', 'look', 'lkey', 'lmach', 'lpaper', 'peaks'];   // read by apiPlaylist (a promo grant), shell (a look tried out, Blueprint's machine and paper too) and apiRadio
 const PUB = new Map(), PUB_MAX = 300, PUB_FRESH = 600, PUB_LAST = 7 * 86400;
-const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
+/* not kept: /back.jpg?v=<v> is a file of its own for each version (brandFile), sent to be kept a year by the browser */
+const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|back\.jpg$|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
 function pubKey(c, method) {
   if (method !== 'GET' || c.sess() || c.req.headers.get('authorization') || !pubPaths.test(c.url.pathname)) return null;
   const q = c.url.searchParams;

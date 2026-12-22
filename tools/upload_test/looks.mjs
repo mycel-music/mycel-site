@@ -114,60 +114,64 @@ try {
 console.log(`\n${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);
 
-/* Admin → Look: the designs as live pictures, trying one, choosing it, going back in one click, drawing another picture */
+/* Admin → Look: the designs in the editor's row, tried in its one preview, made live with the rest; Blueprint's machine and
+   paper; going back to the design before; the retired Flyer's note */
 async function admin(browser, engine) {
   await site.api('POST', '/api/admin/settings', { look_design: '', look_design_was: '', look_key: '' });
   for (const [sz, vp] of SIZES) {
     const at = `${engine} admin ${sz}`, ctx = await browser.newContext({ viewport: vp, hasTouch: sz === 'phone' });
     await ctx.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
     const page = await ctx.newPage(), errs = []; page.on('pageerror', e => errs.push(String(e)));
-    await page.goto(site.front + '/admin/look'); await page.waitForSelector('.dz-card'); await page.waitForTimeout(1500);
-    const cards = await page.locator('.dz-card').evaluateAll(cs => cs.map(c => [c.dataset.design, c.getAttribute('aria-pressed'), c.querySelector('iframe')?.getAttribute('src')]));
-    check(cards.map(c => c[0]).join() === 'today,field,signal,tape,blueprint' && cards[0][1] === 'true' && cards.every(c => c[2]?.startsWith('/?look=' + c[0])), `${at}: five designs, each a picture of the artist's own page, Today on, Flyer retired`, JSON.stringify(cards));
-    check(await page.locator('.look-presets').count() === 1, `${at}: the colours are under them`);
+    const ready = async () => { await page.waitForFunction(() => { const d = document.querySelector('.le-frame')?.contentDocument; return d?.readyState === 'complete' && d.querySelector('#app *'); }, null, { timeout: 20000 }); await page.waitForTimeout(500); };
+    const pv = () => page.evaluate(() => { const d = document.querySelector('.le-frame').contentDocument; return { src: d.location.search, look: d.documentElement.dataset.look || 'today', key: d.documentElement.dataset.lookKey }; });
+    const live = async () => { await page.locator('#le-live').click(); await page.waitForTimeout(800); return (await site.api('GET', '/api/site')).settings; };
+    await page.goto(site.front + '/admin/look'); await page.waitForSelector('.le-pan'); await ready();
+    const cards = await page.locator('[data-design]').evaluateAll(cs => cs.map(c => [c.dataset.design, c.getAttribute('aria-pressed'), !!c.querySelector('svg')]));
+    check(cards.map(c => c[0]).join() === 'today,field,signal,tape,blueprint' && cards[0][1] === 'true' && cards.every(c => c[2]) && (await pv()).look === 'today', `${at}: five designs, each a drawing, Today on, Flyer retired; the preview is the artist's own page`, JSON.stringify(cards));
     if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-look.png`) });
-    await page.locator('.dz-card[data-design="field"]').click(); await page.waitForSelector('.dz-sheet iframe');
-    check((await site.api('GET', '/api/site')).settings.look_design === '', `${at}: trying a design saves nothing`);
-    await page.locator('.dz-sheet .btn', { hasText: 'Draw another' }).click(); await page.waitForTimeout(400);
-    check(await page.locator('.dz-key').count() === 4, `${at}: Draw another shows four pictures to choose from`);
-    await page.locator('.dz-key').nth(2).click();
-    const k = (await page.locator('.dz-sheet .dz-big iframe').getAttribute('src')).match(/lkey=(\d+)/)[1];
+    const st0 = (await site.api('GET', '/api/site')).settings;
+    await page.locator('[data-design="field"]').click(); await ready();
+    check((await site.api('GET', '/api/site')).settings.look_design === '' && (await pv()).look === 'field', `${at}: trying a design shows it in the preview and saves nothing`);
+    const k0 = (await pv()).key; await page.locator('[data-key]').click();
+    /* the frame loads the new picture in place: wait until it shows the key its address asks for */
+    await page.waitForFunction(k0 => { const d = document.querySelector('.le-frame').contentDocument, m = /lkey=(\d+)/.exec(d?.location.search || '');
+      return d?.readyState === 'complete' && m && d.documentElement.dataset.lookKey === m[1] && m[1] !== k0; }, k0, { timeout: 20000 }); await ready();
+    const k = (await pv()).src.match(/lkey=(\d+)/)[1];
+    const kv = await pv(), ks = (await site.api('GET', '/api/site')).settings.look_key;
+    check(kv.key === k && ks === st0.look_key, `${at}: Another one draws another picture, in the preview only`, JSON.stringify([kv, k, ks, st0.look_key]));
     if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-try.png`) });
-    await page.locator('.dz-sheet .btn.solid').click(); await page.waitForTimeout(800);
-    let st = (await site.api('GET', '/api/site')).settings;
-    check(st.look_design === 'field' && st.look_key === k && st.look_design_was === '', `${at}: Use saves the design and the picture chosen`, JSON.stringify([st.look_design, st.look_key, k]));
+    let st = await live();
+    check(st.look_design === 'field' && st.look_key === k && st.look_design_was === '', `${at}: Make it live saves the design and the picture`, JSON.stringify([st.look_design, st.look_key, k]));
     const html = await (await fetch(site.front + '/')).text();
     check(html.includes('data-look="field"') && html.includes(`data-look-key="${k}"`), `${at}: the page now has it`);
-    await page.locator('.dz-back .btn').click(); await page.waitForTimeout(800);
-    st = (await site.api('GET', '/api/site')).settings;
-    check(st.look_design === '' && st.look_design_was === 'field' && await page.locator('.dz-card.on').getAttribute('data-design') === 'today', `${at}: Back to Today is one click`, JSON.stringify([st.look_design, st.look_design_was]));
+    await page.locator('[data-sec=design] .le-row .btn', { hasText: 'Back to Today' }).click(); await ready(); st = await live();
+    check(st.look_design === '' && st.look_design_was === 'field' && await page.locator('[data-design][aria-pressed=true]').getAttribute('data-design') === 'today', `${at}: Back to Today is one click and Make it live`, JSON.stringify([st.look_design, st.look_design_was]));
     check(!(await (await fetch(site.front + '/')).text()).includes('data-look'), `${at}: and the page is as it always was`);
-    /* Blueprint's Try window: the machine and the paper are tried in the picture and saved with Use */
-    await page.locator('.dz-card[data-design="blueprint"]').click(); await page.waitForSelector('.dz-sheet iframe');
-    for (const [name, label] of [['look_machine', 'Fork array'], ['look_paper', 'Drafting film']]) {
-      await page.locator(`.dz-opts [name="${name}"]`).click(); await page.locator('.dd-l [role="option"]', { hasText: label }).click(); await page.waitForTimeout(200); }
-    const src = await page.locator('.dz-sheet .dz-big iframe').getAttribute('src');
-    check(/lmach=fork&lpaper=film/.test(src), `${at}: Blueprint's machine and paper show in the picture`, src);
+    /* Blueprint: the machine and the paper are tried in the preview and made live with it */
+    await page.locator('[data-design="blueprint"]').click(); await ready();
+    await page.locator('.le-sub [name="look_machine"]').click(); await page.locator('.dd-l [role="option"]', { hasText: 'Fork array' }).click(); await ready();
+    await page.locator('.le-sub .seg button', { hasText: 'Drafting film' }).click(); await ready();
+    const src = (await pv()).src;
+    check(/lmach=fork&lpaper=film/.test(src), `${at}: Blueprint's machine and paper show in the preview`, src);
     if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-try-blueprint.png`) });
-    await page.locator('.dz-sheet .btn.solid').click(); await page.waitForTimeout(800);
-    st = (await site.api('GET', '/api/site')).settings;
+    st = await live();
     const bpHtml = await (await fetch(site.front + '/')).text();
-    check(st.look_design === 'blueprint' && st.look_machine === 'fork' && st.look_paper === 'film' && bpHtml.includes('--bp-machine:fork') && bpHtml.includes('#f2f1ea'), `${at}: Use saves them, and the page has the film and the fork array`, JSON.stringify([st.look_design, st.look_machine, st.look_paper]));
+    check(st.look_design === 'blueprint' && st.look_machine === 'fork' && st.look_paper === 'film' && bpHtml.includes('--bp-machine:fork') && bpHtml.includes('#f2f1ea'), `${at}: made live, the page has the film and the fork array`, JSON.stringify([st.look_design, st.look_machine, st.look_paper]));
     /* a site on Flyer keeps it: Flyer stays in its row, and the page says once that Blueprint takes its place */
     await site.api('POST', '/api/admin/settings', { look_design: 'flyer', look_design_was: '', look_machine: '', look_paper: '', look_flyer_note: '' });
-    await page.reload(); await page.waitForSelector('.dz-card'); await page.waitForTimeout(800);
-    const fl = await page.locator('.dz-card').evaluateAll(cs => cs.map(c => c.dataset.design).join());
-    check(fl === 'today,field,signal,flyer,tape,blueprint' && await page.locator('.dz-retired').isVisible(), `${at}: a Flyer page keeps Flyer in its row and is told it is retired`, fl);
+    await page.reload(); await page.waitForSelector('.le-pan'); await ready();
+    const fl = await page.locator('[data-design]').evaluateAll(cs => cs.map(c => c.dataset.design).join());
+    check(fl === 'today,field,signal,flyer,tape,blueprint' && await page.locator('[data-sec=design] .le-warn').isVisible(), `${at}: a Flyer page keeps Flyer in its row and is told it is retired`, fl);
     if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-flyer-note.png`) });
-    /* Keep Flyer saves the answer and nothing else, says nothing about a new design, and the note stays answered on every device */
+    /* Keep Flyer saves the answer and nothing else, and the note stays answered on every device */
     const before = (await site.api('GET', '/api/site')).settings;
-    await page.locator('.dz-retired .btn', { hasText: 'Keep Flyer' }).click(); await page.waitForTimeout(500);
+    await page.locator('[data-sec=design] .le-warn .btn', { hasText: 'Keep Flyer' }).click(); await page.waitForTimeout(600);
     const after = (await site.api('GET', '/api/site')).settings, changed = Object.keys({ ...before, ...after }).filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
-    check(changed.join() === 'look_flyer_note' && after.look_flyer_note === 'flyer' && after.look_design === 'flyer' && !await page.getByText('now has the design').count() && !await page.locator('.dz-retired').count(),
+    check(changed.join() === 'look_flyer_note' && after.look_flyer_note === 'flyer' && after.look_design === 'flyer' && !await page.locator('[data-sec=design] .le-warn').count() && /Everything here is live/.test(await page.locator('.le-n').innerText()),
       `${at}: Keep Flyer leaves everything as it is`, changed.join());
     const ctx2 = await browser.newContext({ viewport: vp }); await ctx2.addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);
-    const other = await ctx2.newPage(); await other.goto(site.front + '/admin/look'); await other.waitForSelector('.dz-card'); await other.waitForTimeout(800);
-    check(!await other.locator('.dz-retired').count() && await other.locator('.dz-card[data-design="flyer"]').count() === 1, `${at}: answered, the note never shows again, also on another device`);
+    const other = await ctx2.newPage(); await other.goto(site.front + '/admin/look'); await other.waitForSelector('.le-pan'); await other.waitForTimeout(800);
+    check(!await other.locator('[data-sec=design] .le-warn').count() && await other.locator('[data-design="flyer"]').count() === 1, `${at}: answered, the note never shows again, also on another device`);
     await ctx2.close();
     await site.api('POST', '/api/admin/settings', { look_design: '', look_design_was: '', look_flyer_note: '' });
     check(!errs.length, `${at}: no errors`, errs.join(' | '));

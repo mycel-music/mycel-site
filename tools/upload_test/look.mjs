@@ -5,8 +5,10 @@
    stylesheet's own colours), a look in the page itself before any script runs (no flash), every preset as the browser
    really draws it (text, quiet text, links and buttons measured on the page, light and dark), the order of the home
    sections in the menu, on the page and in what search engines get, who may change it (only the owner's own browser),
-   and the editor: presets, accents, own colours with the check and Fix it, background, picture, type, order, at both
-   sizes. SHOTS=<folder> keeps screenshots. Downloads nothing.
+   and the editor at both sizes: every change a draft in its preview, nothing live until Make it live (one request),
+   the list of changes in words, Back to live with Undo, the draft through a reload, leaving asks (a link, Back, closing
+   the tab), designs with Blueprint's paper, own colours, a picture uploaded without going live and its strength,
+   presets, the retired Flyer's note, the menu folding to a rail; the order of the sections on their own page. SHOTS=<folder> keeps screenshots. Downloads nothing.
    Clicks are made inside the page (el.click()), so the run does not depend on where the test browser's window is. */
 import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -199,165 +201,194 @@ try {
       await ctx.close(); await c2.close(); await set(STD);
     }
 
-    /* ---------- the editor */
+    /* ---------- the editor: a draft in a preview; nothing a visitor sees changes until "Make it live" */
     console.log(`\n${engine}: the editor`);
     for (const sz of ['laptop', 'phone']) {
-      await set(STD);
-      const { ctx, page, errs } = await open(sz, 'light', '/admin/look');
+      await set({ ...STD, look_back_v: '', look_design: '', look_key: '', look_machine: '', look_paper: '', look_flyer_note: '' });
+      const { ctx, page, errs } = await open(sz, 'light', '/admin/sections');
+      await page.evaluate(() => go('/admin/look'));   // from another admin page, so Back has somewhere to go
       const tap = (sel, n = 0) => page.evaluate(([sel, n]) => { const e = document.querySelectorAll(sel)[n]; if (!e) throw new Error('nothing matches ' + sel); e.click(); }, [sel, n]);
-      const saved = async () => { await page.waitForTimeout(700); return (await site.api('GET', '/api/admin/all')).settings; };
+      const saved = async () => { await page.waitForTimeout(500); return (await site.api('GET', '/api/admin/all')).settings; };
       const tok = k => page.evaluate(k => getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim(), k);
-      const st0 = await page.evaluate(() => ({ presets: [...document.querySelectorAll('.look-preset')].map(b => [b.textContent, b.classList.contains('on')]), sws: document.querySelectorAll('.look-sw').length, cards: [...document.querySelectorAll('.look-card b')].map(b => b.textContent),
-        art: [...document.querySelectorAll('.look-cards')[0].querySelectorAll('.look-art svg')].length, ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec), see: !!document.querySelector('.look-main .adm-see a[href="/admin/sections"]'), prev: !!document.querySelector('.look-site'), lines: [...document.querySelectorAll('.look-line')].map(l => l.textContent),
-        tops: [...document.querySelectorAll('.look-cards')].map(g => [...g.querySelectorAll('.look-card b')].map(b => Math.round(b.getBoundingClientRect().top))), badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent }));
-      check(st0.presets.map(p => p[0]).join() === 'Original,Moss,Clay,Slate,Mono' && st0.presets[0][1] && st0.sws === 6 && st0.cards.join() === 'Plain,Grain,Your picture,Swiss,Editorial,Typewriter' && st0.art === 3 && !st0.ord.length && st0.see && st0.prev,
-        `${sz}: five presets with Original first and chosen, six accents, three backgrounds with drawings, three type pairs, six sections, a preview`, JSON.stringify(st0));
-      if (sz === 'laptop') check(st0.tops.every(t => new Set(t).size === 1), 'laptop: the names on the cards of a row stand on one line', JSON.stringify(st0.tops));
-      check(/Text: readable \(12\.0 : 1\)/.test(st0.lines[0]) && /Accent: stands out \(4\.1 : 1\)/.test(st0.lines[1]), `${sz}: it says how readable the colours are`, st0.lines.join(' | '));
-      await shot(page, `editor-${sz}-original`);
-      // a preset, then an accent: saved, and on this page at once
-      await tap('.look-preset[data-preset=clay]'); let s = await saved();
-      check(s.look_preset === 'clay' && await tok('bg') === '#ece4da' && /--p-bg:\s*#ece4da/.test(await page.locator('.look-site').getAttribute('style')) && /^Clay/.test(await page.locator('.look-preset.on').innerText()), `${sz}: a preset is saved by itself and shows at once, here and in the preview`, s.look_preset + ' ' + await tok('bg'));
-      await tap('.look-sw[data-acc=lagoon]'); s = await saved();
-      check(s.look_accent === 'lagoon' && await tok('acc') === '#2f6f8a', `${sz}: an accent too`, s.look_accent + ' ' + await tok('acc'));
-      // the other version
-      await tap('.seg [data-mode=dark]'); await page.waitForTimeout(300);
-      check(await tok('bg') === '#16110e' && /dark version/i.test(await page.locator('.look-prev .t-cap').innerText()) && /--p-bg:\s*#16110e/.test(await page.locator('.look-site').getAttribute('style')), `${sz}: “Dark version” shows and edits the dark colours`);
-      await tap('.seg [data-mode=light]'); await page.waitForTimeout(300);
-      // own colours: a text colour that cannot be read is not saved, Fix it makes it readable and saves
-      const colour = (k, v, done = true) => page.evaluate(([k, v, done]) => { const i = document.querySelector(`.look-pick input[data-col=${k}]`); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); if (done) i.dispatchEvent(new Event('change', { bubbles: true })); }, [k, v, done]);
-      await colour('fg', '#d9cfc4', false); await page.waitForTimeout(150);
-      const live = await page.evaluate(() => ({ prev: document.querySelector('.look-site').getAttribute('style'), lines: [...document.querySelectorAll('.look-line')].map(l => l.textContent), page: getComputedStyle(document.documentElement).getPropertyValue('--fg').trim(), still: !!document.querySelector('.look-pick input[data-col=fg]') }));
-      check(/--p-fg:\s*#d9cfc4/.test(live.prev) && /Text: hard to read/.test(live.lines[0]) && live.page === '#2d2520', `${sz}: while a colour is being picked, only the preview changes, and it says “hard to read”`, JSON.stringify(live.lines));
-      await colour('fg', '#d9cfc4'); s = await saved();
-      check(!s.look_mine && await tok('fg') === '#2d2520' && /Not on your page yet/.test(await page.locator('.look-checks').innerText()) && await page.locator('.look-line button[data-fix=fg]').count() === 1, `${sz}: an unreadable text colour is not saved and not on the page; “Fix it” is offered`, s.look_mine);
-      await shot(page, `editor-${sz}-unreadable`);
-      await tap('.look-line button[data-fix=fg]'); s = await saved();
-      const mine = JSON.parse(s.look_mine || '{}').light || {};
-      check(mine.fg && L.contrast(mine.fg, mine.bg) >= 4.5 && await tok('fg') === mine.fg && !/hard to read|Not on your page/.test(await page.locator('.look-checks').innerText()), `${sz}: Fix it finds the nearest readable colour, saves it and puts it on the page`, JSON.stringify(mine));
-      await colour('bg', '#203040'); s = await saved();   // a dark background under dark text: not saved either
-      check(JSON.parse(s.look_mine).light.bg !== '#203040' && /hard to read/.test(await page.locator('.look-checks').innerText()), `${sz}: a background that makes the text unreadable is not saved either`);
-      await colour('acc', '#ff00aa');
-      await tap('.look-reset'); s = await saved();
-      check(!s.look_mine && await tok('bg') === '#ece4da' && await tok('acc') === '#2f6f8a', `${sz}: “Back to the preset’s light colours” undoes own colours`, s.look_mine);
-      await colour('acc', '#0a7a55'); s = await saved();
-      check(JSON.parse(s.look_mine).light.acc === '#0a7a55' && await tok('acc') === '#0a7a55' && !JSON.parse(s.look_mine).dark, `${sz}: a readable own colour is saved for the light version only`, s.look_mine);
-      await tap('.look-sw[data-acc=rose]'); s = await saved();
-      check(s.look_accent === 'rose' && !(JSON.parse(s.look_mine || '{}').light || {}).acc && await tok('acc') === '#a3445f', `${sz}: choosing one of the six accents replaces the own accent`, s.look_mine);
-      // a mix of one's own is never lost: it stays as "Custom", and can be kept as a theme with a name
-      const cards = () => page.evaluate(() => ({ custom: !!document.querySelector('.look-preset[data-custom]'), customOn: !!document.querySelector('.look-preset[data-custom].on'), keep: !!document.querySelector('.look-keep button'),
-        themes: [...document.querySelectorAll('.look-preset[data-theme]')].map(b => [b.dataset.theme, b.classList.contains('on')]), del: [...document.querySelectorAll('.look-del')].every(b => b.querySelector('svg') && b.getAttribute('aria-label')), on: document.querySelectorAll('.look-preset.on').length }));
-      const keepAs = async (name, all) => { await tap('.look-keep button'); await page.waitForSelector('.dlg input'); await page.evaluate(([n, all]) => { document.querySelector('.dlg input[type=text]').value = n; if (all) document.querySelector('.dlg .look-all input').click(); document.querySelector('.dlg-btns .btn.solid').click(); }, [name, all]); return saved(); };
-      const mix = s.look_mine; let c = await cards();
-      check(c.custom && c.customOn && c.keep && c.on === 1 && !c.themes.length, `${sz}: own colours show as the card “Custom”, with “Save as a theme”`, JSON.stringify(c));
-      await tap('.look-preset[data-preset=moss]'); s = await saved(); c = await cards();
-      check(s.look_preset === 'moss' && !s.look_mine && JSON.parse(s.look_custom).preset === 'clay' && JSON.stringify(JSON.parse(s.look_custom).mine) === mix && c.custom && !c.customOn && !c.keep && await tok('bg') === '#e3e6dc', `${sz}: trying a preset does not lose the mix: Custom stays as a card`, s.look_custom);
-      await tap('.look-preset[data-custom]'); s = await saved(); c = await cards();
-      check(s.look_preset === 'clay' && s.look_accent === 'rose' && s.look_mine === mix && c.customOn, `${sz}: a tap on Custom brings the mix back, accent and both versions`, s.look_mine);
-      s = await keepAs('Night shop'); c = await cards();
-      const th = JSON.parse(s.look_themes || '[]');
-      check(th.length === 1 && th[0].name === 'Night shop' && th[0].preset === 'clay' && JSON.stringify(th[0].mine) === mix && c.themes.join() === 'Night shop,true' && !c.custom && !c.keep && c.del && c.on === 1, `${sz}: “Save as a theme” asks for a name and adds a card; the mix is now that theme`, s.look_themes + JSON.stringify(c));
-      await shot(page, `editor-${sz}-theme`);
-      await tap('.look-preset[data-preset=original]'); s = await saved(); c = await cards();
-      check(!s.look_mine && c.themes.join() === 'Night shop,false' && await tok('bg') === '#e9e8e0', `${sz}: another preset leaves the saved theme alone`);
-      await tap('.look-preset[data-theme="Night shop"]'); s = await saved();
-      check(s.look_preset === 'clay' && s.look_accent === 'rose' && s.look_mine === mix && (await cards()).themes[0][1], `${sz}: a tap on the theme puts its colours back on the page`, s.look_mine);
-      await colour('acc', '#0a7a55'); s = await saved(); c = await cards();
-      check(JSON.stringify(JSON.parse(s.look_themes)[0].mine) === mix && c.customOn && !c.themes[0][1] && c.keep, `${sz}: changing a colour afterwards does not change the theme: the page is on Custom again`, JSON.stringify(c));
-      s = await keepAs('night SHOP');
-      check(JSON.parse(s.look_themes).length === 1 && /already a theme with this name/.test(await page.evaluate(() => document.querySelector('#toast').textContent)), `${sz}: a second theme with the same name is not saved`, s.look_themes);
-      s = await keepAs('Green one'); c = await cards();
-      check(JSON.parse(s.look_themes).length === 2 && c.themes.join() === 'Night shop,false,Green one,true', `${sz}: a second theme is added next to the first`, JSON.stringify(c.themes));
-      const pubS = (await (await raw('/api/site')).json()).settings;
-      check(!('look_themes' in pubS) && !('look_custom' in pubS) && (await site.api('GET', '/api/site')).settings.look_themes === s.look_themes && !(await (await raw('/')).text()).includes('Night shop'), `${sz}: visitors get neither the saved themes nor Custom, only the owner does`, Object.keys(pubS).filter(k => /look/.test(k)).join());
-      await tap('.look-del', 1); await page.waitForSelector('.dlg-btns .btn.danger'); await tap('.dlg-btns .btn.danger'); s = await saved(); c = await cards();
-      check(JSON.parse(s.look_themes).length === 1 && c.themes.join() === 'Night shop,false' && c.customOn && await tok('acc') === '#0a7a55', `${sz}: deleting a theme removes only the card; the page keeps its colours, as Custom`, JSON.stringify(c));
-      await tap('.look-sw[data-acc=rose]'); await saved();
-      // background and type
-      await tap('.look-card[data-back=grain]'); s = await saved();
-      const grain = await page.evaluate(() => getComputedStyle(document.body).backgroundImage);
-      check(s.look_back === 'grain' && /^url\("data:image\/svg/.test(grain), `${sz}: Grain puts a fine texture behind the page`, grain.slice(0, 30));
-      await tap('.look-card[data-type=editorial]'); s = await saved();
-      const fam = await page.evaluate(() => [getComputedStyle(document.querySelector('.adm-head h1')).fontFamily, getComputedStyle(document.querySelector('.look .msg')).fontFamily, getComputedStyle(document.querySelector('.look-site-hero b')).fontFamily]);
-      check(s.look_type === 'editorial' && /Georgia/.test(fam[0]) && !/Georgia/.test(fam[1]) && /Georgia/.test(fam[2]), `${sz}: Editorial sets headings in a serif and leaves running text alone`, fam.join(' | '));
-      // the picture
-      const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null), tap('.look-card[data-back=picture]')]);
-      if (fc) { await fc.setFiles(jpg); await page.waitForTimeout(2500); }
-      else { await raw('/api/admin/look/back', { method: 'PUT', headers: { cookie: 'site_s=' + site.session, 'X-Site': '1' }, body: readFileSync(jpg) }); await page.reload(); await page.waitForTimeout(900); }
-      s = await saved();
-      const pic = await page.evaluate(() => ({ before: getComputedStyle(document.body, '::before').backgroundImage, pos: getComputedStyle(document.body, '::before').position, on: document.querySelector('.look-card[data-back=picture]').classList.contains('on'), again: [...document.querySelectorAll('.look-reset')].map(b => b.textContent).join() }));
-      const served = await raw('/back.jpg?v=' + s.look_back_v);
-      check(s.look_back === 'picture' && /^\d+$/.test(s.look_back_v) && served.status === 200 && served.headers.get('content-type') === 'image/jpeg' && pic.before.includes('/back.jpg?v=' + s.look_back_v) && /gradient/.test(pic.before) && pic.pos === 'fixed' && pic.on && /Choose another picture/.test(pic.again),
-        `${sz}: a picture of one’s own is ${fc ? 'chosen, ' : '(sent without the file dialog) '}stored, served, and sits dimmed behind the page`, JSON.stringify({ ...pic, before: pic.before.slice(0, 60) }));
-      await shot(page, `editor-${sz}-picture`);
-      const vis = await open(sz, 'light', '/', { out: true });
-      const read = await measure(vis.page);
-      check(Math.min(...read.text) >= 4.5 && !read.wide, `${sz}: a visitor’s page with the picture: headings and text keep their contrast (${Math.min(...read.text)} : 1 on the plain colour; the picture is dimmed to 14 %)`);
-      await shot(vis.page, `home-${sz}-picture`, false); await vis.ctx.close();
-      // how much of the picture shows: a slider in the site's own look, live while it moves, saved when let go
-      const slide = (v, done) => page.evaluate(([v, done]) => { const i = document.querySelector('.look-dim input.range'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); if (done) i.dispatchEvent(new Event('change', { bubbles: true })); }, [v, done]);
-      const veil = p => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--veil'));
-      const sl = await page.evaluate(() => { const i = document.querySelector('.look-dim input.range'), cs = getComputedStyle(i); return i && { plain: (cs.appearance || cs.webkitAppearance) === 'none', h: Math.round(i.getBoundingClientRect().height), v: i.value, out: document.querySelector('.look-dim output').textContent, label: i.getAttribute('aria-label'), min: i.min, max: i.max, fits: i.getBoundingClientRect().right <= innerWidth }; });
-      check(sl && sl.plain && sl.h >= 44 && sl.v === '14' && sl.out === '14 %' && sl.label && sl.min === '4' && sl.max === '40' && sl.fits && /86%/.test(await veil(page)), `${sz}: with a picture there is a slider “Picture strength”, drawn by the site, a finger high, at 14 %`, JSON.stringify(sl));
-      await slide(30, false); s = await saved();
-      check(/70%/.test(await veil(page)) && s.look_dim === '14' && await page.locator('.look-dim output').innerText() === '30 %', `${sz}: moving it changes the page at once and saves nothing yet`, await veil(page));
-      await slide(30, true); s = await saved();
-      const v2 = await open(sz, 'dark', '/', { out: true });
-      check(s.look_dim === '30' && /70%/.test(await veil(v2.page)), `${sz}: letting go saves it; a visitor’s page shows the picture at 30 %`, s.look_dim + await veil(v2.page));
-      await v2.ctx.close();
-      await slide(40, true); s = await saved();
-      const cap = Math.min(L.dimMax(L.lookOf(s), 'light'), L.dimMax(L.lookOf(s), 'dark')), shown = +(/(\d+)%/.exec(await veil(page)) || [])[1];
-      check(s.look_dim === '40' && shown >= 100 - L.dimMax(L.lookOf(s), 'light') && (cap === 40 || /Your page stops at/.test(await page.locator('.look-dim-n').innerText())), `${sz}: the page never shows more of the picture than keeps text readable on any picture (here at most ${cap} %)`, `${shown} ${cap}`);
-      await slide(30, true); await saved();
-      // a theme can also hold the layout: background, strength, type, order
-      await colour('acc', '#0a7a55'); s = await keepAs('Full look', true);
-      const full = JSON.parse(s.look_themes).find(t => t.name === 'Full look');
-      check(full?.more && full.more.back === 'picture' && full.more.dim === 30 && full.more.type === 'editorial' && !JSON.parse(s.look_themes).find(t => t.name === 'Night shop').more && /colours and layout/.test(await page.locator('.look-preset[data-theme="Full look"]').innerText()),
-        `${sz}: “Also keep the background, the type and the order” saves a theme with its layout; the card says so`, JSON.stringify(full));
-      await tap('.look-card[data-type=swiss]'); await saved(); await tap('.look-card[data-back=none]'); await saved(); await tap('.look-preset[data-preset=mono]'); s = await saved();
-      check(s.look_type === 'swiss' && s.look_back === 'none' && s.look_preset === 'mono' && !(await cards()).themes.find(t => t[0] === 'Full look')[1], `${sz}: changing type, background and preset leaves that theme`);
-      await tap('.look-preset[data-theme="Full look"]'); s = await saved();
-      check(s.look_preset === 'clay' && s.look_type === 'editorial' && s.look_back === 'picture' && s.look_dim === '30' && (await cards()).themes.find(t => t[0] === 'Full look')[1], `${sz}: a tap on it brings colours, picture, strength and type back together`, [s.look_preset, s.look_type, s.look_back, s.look_dim].join());
-      await tap('.look-preset[data-theme="Night shop"]'); s = await saved();
-      check(s.look_type === 'editorial' && s.look_back === 'picture', `${sz}: a theme without layout changes only the colours`, [s.look_type, s.look_back].join());
-      // the order: on the Sections page (Look only points there, and its sketch follows)
-      const to = async path => { await page.goto(site.front + path); await page.waitForTimeout(900); };
-      await to('/admin/sections');
-      const first = await page.evaluate(() => ({ ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join(), top: document.querySelector('.sec h2')?.textContent, why: [...document.querySelectorAll('.sec')].some(x => /Why this page exists/.test(x.querySelector('h2')?.textContent) && x.querySelector('label.f')) }));
-      check(first.ord === 'music,mixes,live,press,merch,bio' && first.top === 'Sections on your home page' && first.why, `${sz}: the Sections page starts with the sections of the home page, in their order; the Why page switch is still there`, JSON.stringify(first));
-      // “Picked for you”: by itself, none, or one release (only what is public and can be played is offered: here nothing)
-      { const dd = page.locator('.sec', { hasText: '“Picked for you”' }).locator('.dd');
-        const was = await dd.innerText(); await dd.click();
-        const opts = await page.locator('[role=option]').allInnerTexts();
-        await page.locator('[role=option]', { hasText: 'Nothing' }).click(); s = await saved();
-        check(was === 'A different release on each visit' && opts.length === 2 && s.home_pick === 'off', `${sz}: “Picked for you” starts as a different release on each visit, and Nothing is saved`, JSON.stringify([was, opts, s.home_pick]));
-        await site.api('POST', '/api/admin/settings', { home_pick: 'a b' });
-        check((await site.api('GET', '/api/site')).settings.home_pick === 'off', `${sz}: a value that could be no release is refused`);
-        await set({ home_pick: '' }); }
-      await tap('.look-ord[data-sec=live] button', 0); s = await saved();
-      check(s.look_order === 'music,live,mixes,press,merch,bio' && (await page.evaluate(() => [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join())) === 'music,live,mixes,press,merch,bio', `${sz}: Up moves a section`, s.look_order);
-      await tap('.look-ord[data-sec=merch] button', 2); s = await saved();
-      const nav = await page.evaluate(() => [...document.querySelectorAll('#top nav a')].map(a => a.dataset.sec).join());
-      check(s.look_hidden === 'merch' && nav === 'music,live,mixes,press,bio' && await page.locator('.look-ord[data-sec=merch].off').count() === 1, `${sz}: the eye hides a section, in the page’s own menu at once`, nav);
-      const ends = await page.evaluate(() => [document.querySelector('.look-ord:first-child button').disabled, document.querySelectorAll('.look-ord:last-child button')[1].disabled, [...document.querySelectorAll('.look-ord button')].every(b => b.querySelector('svg') && b.getAttribute('aria-label'))]);
-      check(ends.every(Boolean), `${sz}: the first cannot go up, the last cannot go down; every button is a drawing with a name`);
-      await to('/admin/look');
-      const sketch = await page.locator('.look-site-h span').innerText();
-      check(sketch.startsWith('Music · Live · Mixes') && !/Merch/.test(sketch) && !await page.locator('.look-ord').count(), `${sz}: back on Look, the sketch follows the new order and the list is not there any more`, sketch);
+      /* the preview: its frame's own page, as drawn */
+      const pv = () => page.evaluate(() => { const d = document.querySelector('.le-frame').contentDocument, cs = d && getComputedStyle(d.documentElement), b = d && getComputedStyle(d.body, '::before');
+        return d && { src: d.location.pathname + d.location.search, bg: cs.getPropertyValue('--bg').trim(), fg: cs.getPropertyValue('--fg').trim(), acc: cs.getPropertyValue('--acc').trim(), look: d.documentElement.dataset.look || 'today',
+          theme: d.documentElement.dataset.theme, pic: b.backgroundImage, veil: cs.getPropertyValue('--veil'), css: d.getElementById('look')?.textContent || '' }; });
+      const ready = async () => { await page.waitForFunction(() => { const f = document.querySelector('.le-frame'), d = f?.contentDocument; return d?.readyState === 'complete' && d.getElementById('look') && d.querySelector('#app *'); }, null, { timeout: 15000 }); await page.waitForTimeout(400); };
+      const state = () => page.evaluate(() => ({ n: document.querySelector('.le-n')?.textContent.trim(), live: document.querySelector('#le-live')?.disabled === false, list: [...document.querySelectorAll('#le-diff li')].map(l => l.textContent),
+        marks: [...document.querySelectorAll('.le-sec')].filter(s => s.querySelector('summary .le-mark')).map(s => s.dataset.sec).join(), now: document.querySelector('.le-state small')?.textContent }));
+      await ready();
+      const st0 = await page.evaluate(() => ({ h1: document.querySelector('.le-head h1')?.textContent, secs: [...document.querySelectorAll('.le-sec')].map(s => s.dataset.sec).join(), designs: [...document.querySelectorAll('[data-design]')].map(b => b.dataset.design).join(),
+        presets: [...document.querySelectorAll('[data-preset]')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(), dots: document.querySelectorAll('.le-dot').length, backs: [...document.querySelectorAll('[data-back]')].map(b => b.textContent).join(),
+        types: document.querySelectorAll('[data-type]').length, hello: document.querySelector('.le-hello')?.textContent || '', scale: document.querySelector('.le-scale')?.textContent, art: document.querySelectorAll('.le-art svg').length === document.querySelectorAll('.le-art').length,
+        own: document.querySelectorAll('[data-own]').length, badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent, rail: document.querySelector('.adm')?.classList.contains('adm-rail'), up: getComputedStyle(document.querySelector('.le-up')).display !== 'none' }));
+      const ph = sz === 'phone';
+      check(st0.h1 === 'Look' && st0.designs === 'today,field,signal,tape,blueprint' && st0.presets.startsWith('Original*,Moss,Clay,Slate,Mono') && st0.dots === 6 && st0.backs === 'Plain colour,Grain,Picture' && st0.art
+        && st0.secs === (ph ? 'design,palette,accent,back' : 'design,palette,accent,back,type') && st0.types === (ph ? 0 : 3) && st0.own === (ph ? 0 : 3) && /visitors see nothing of it until you press Make it live/.test(st0.hello),
+        `${sz}: one panel: Design (five designs, Flyer not offered), Palette (Original first and chosen), six accents, Background${ph ? '; the phone leaves out own colours and type and says where they are' : ', Type and own colours'}; the first-run line`, JSON.stringify(st0));
+      check(ph ? /^Phone, 390 px wide, shown at \d+ %$/.test(st0.scale) && st0.up : /^Laptop, 1,280 px wide, shown at \d+ %$/.test(st0.scale) && st0.rail && !st0.up, `${sz}: the preview says what it shows (${st0.scale})${ph ? ', and a way back to all pages' : '; at 1,280 px the menu starts as a rail'}`);
+      let p0 = await pv(), s0 = await state();
+      check(/^\/\?look=today&lkey=\d+$/.test(p0.src) && p0.css === '' && p0.theme === 'light' && /Everything here is live/.test(s0.n) && !s0.live && s0.now === 'Live now: Today · Original · Ember · Swiss',
+        `${sz}: the preview is the home page itself, as it is live; "Everything here is live", Make it live is off`, JSON.stringify([p0.src, s0]));
+      const asV = await page.evaluate(() => [!!S.site?.admin, ...document.querySelector('.le-frame').contentWindow.eval('[!!S.site?.admin, PREVIEW]')]);
+      check(asV.join() === 'true,false,true', `${sz}: the preview asks as a visitor: it shows the page a visitor gets, reads what a visitor's page reads and counts no plays`, asV.join());
+      if (!ph) { // the menu: folds and opens, and the choice stays
+        await tap('.adm-pin'); const o = await page.evaluate(() => [document.querySelector('.adm').classList.contains('adm-rail'), localStorage.getItem('site.admRail'), document.querySelector('.adm-pin').getAttribute('aria-label')]);
+        await page.reload(); await ready(); const o2 = await page.evaluate(() => document.querySelector('.adm').classList.contains('adm-rail'));
+        check(!o[0] && o[1] === '"open"' && o[2] === 'Fold the menu' && !o2, 'laptop: the menu opens from the rail, and stays open after a reload', JSON.stringify([o, o2]));
+        await tap('.adm-pin'); await page.evaluate(() => localStorage.removeItem('site.admRail')); }
+      await shot(page, `editor-${sz}-first`, false);
+      // a palette and an accent: in the preview only
+      await tap('[data-preset=clay]'); await page.waitForTimeout(300); await tap('[data-acc=lagoon]'); await page.waitForTimeout(300);
+      let s = await saved(); p0 = await pv(); s0 = await state();
+      check(s.look_preset === 'original' && s.look_accent === 'ember' && await tok('bg') === '#e9e8e0' && p0.bg === '#ece4da' && p0.acc === '#2f6f8a' && /^2 changes not live yet/.test(s0.n) && s0.live && s0.marks === 'palette,accent' && !s0.list.length,
+        `${sz}: a palette and an accent change the preview and nothing else: not saved, this admin keeps its colours; "2 changes not live yet", the list folded`, JSON.stringify([s.look_preset, p0.bg, p0.acc, s0]));
+      await tap('.le-n'); s0 = await state();
+      check(s0.list.join(' | ') === 'Palette: Original → Clay | Accent: Ember → Lagoon', `${sz}: unfolded, the changes are said in words`, s0.list.join(' | '));
+      const vis0 = await (await raw('/')).text();
+      check(/<style id="look"><\/style>/.test(vis0), `${sz}: a visitor’s page still has nothing of it`);
+      // a reload keeps the draft (this tab only)
+      await page.reload(); await ready(); p0 = await pv(); s0 = await state();
+      check(/^2 changes/.test(s0.n) && p0.bg === '#ece4da', `${sz}: a reload keeps the draft`, s0.n);
+      // a design: the frame loads it
+      await tap('[data-design=blueprint]'); await ready(); p0 = await pv();
+      check(p0.look === 'blueprint' && /look=blueprint/.test(p0.src) && /lpaper=cyanotype/.test(p0.src) && await page.locator('.le-sub .dd[name=look_machine]').count() === 1, `${sz}: Blueprint in the preview, with its machine and paper to try`, p0.src);
+      await page.evaluate(() => [...document.querySelectorAll('.le-sub .seg button')].find(b => b.dataset.v === 'film').click()); await ready(); p0 = await pv();
+      check(/lpaper=film/.test(p0.src) && (await saved()).look_paper === '', `${sz}: the paper is tried in the preview, not saved`, p0.src);
+      // the preview's own light and dark
+      await tap('.le-tools [data-v=dark]'); await page.waitForTimeout(400); p0 = await pv();
+      check(p0.theme === 'dark' && await page.evaluate(() => document.documentElement.dataset.theme) === 'light', `${sz}: the preview’s Dark shows the dark version there; this admin stays light`);
+      await tap('.le-tools [data-v=light]'); await page.waitForTimeout(300);
+      // own colours (not on the phone): an unreadable text colour is shown made readable, in the preview as on the page
+      if (!ph) {
+        await page.evaluate(() => { const i = document.querySelector('[data-ownhex=fg]'); i.value = '#d9cfc4'; i.dispatchEvent(new Event('change', { bubbles: true })); }); await page.waitForTimeout(400); p0 = await pv();
+        const warn = await page.evaluate(() => [...document.querySelectorAll('.le-warn')].map(w => w.textContent));
+        check(warn.some(w => /Your page shows the text( and the accent)? a little darker, so it can be read/.test(w)) && p0.fg === L.palette(L.lookOf({ look_preset: 'clay', look_accent: 'lagoon', look_design: 'blueprint', look_paper: 'film', look_mine: '{"light":{"fg":"#d9cfc4"}}' }), 'light').fg && p0.fg !== '#d9cfc4' && (await saved()).look_mine === '', 'laptop: a text colour too faint to read is shown darker, in the preview too, and says so', p0.fg);
+        await tap('[data-ownclear=fg]'); await page.waitForTimeout(300);
+      }
+      // leaving asks once: Stay keeps everything
+      const leaveAsk = async how => { await how(); await page.waitForTimeout(400); return page.evaluate(() => ({ at: location.pathname, h: document.querySelector('#modal:not([hidden]) .dlg h2')?.textContent, b: [...document.querySelectorAll('#modal .dlg-btns .btn')].map(b => b.textContent) })); };
+      let q = await leaveAsk(() => ph ? tap('.le-up') : tap('.adm-item[href="/admin/sections"]'));
+      check(q.at === '/admin/look' && /^4 changes are not live$/.test(q.h) && q.b.join() === 'Stay here,Leave without them,Make it live and go', `${sz}: leaving with changes asks once: Stay here, Leave without them, Make it live and go`, JSON.stringify(q));
+      await page.evaluate(() => document.querySelector('#modal .dlg-btns .btn').click()); await page.waitForTimeout(300); s0 = await state();
+      check(/^4 changes/.test(s0.n) && await page.evaluate(() => location.pathname) === '/admin/look', `${sz}: Stay here keeps them`);
+      q = await leaveAsk(() => page.evaluate(() => history.back()));
+      check(q.at === '/admin/look' && /not live$/.test(q.h || ''), `${sz}: the browser’s Back asks too`, JSON.stringify(q));
+      await page.evaluate(() => document.querySelector('#modal .dlg-btns .btn').click()); await page.waitForTimeout(300);
+      // Back to live, and Undo
+      await tap('.le-undo'); await ready(); s0 = await state(); p0 = await pv();
+      const undo = await page.evaluate(() => [...document.querySelectorAll('#toast button')].map(b => b.textContent).join());
+      check(/Everything here is live/.test(s0.n) && p0.look === 'today' && p0.css === '' && undo === 'Undo', `${sz}: Back to live drops the draft, with Undo`, JSON.stringify([s0.n, p0.look, undo]));
+      await page.evaluate(() => document.querySelector('#toast button').click()); await ready(); s0 = await state();
+      check(/^4 changes/.test(s0.n) && (await pv()).look === 'blueprint', `${sz}: Undo brings the draft back`, s0.n);
+      // Make it live: one request, everything at once; then this admin wears it too
+      const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/admin/settings')) posts.push(JSON.parse(r.postData() || '{}')); });
+      await tap('#le-live'); s = await saved(); s0 = await state();
+      check(posts.length === 1 && Object.keys(posts[0]).sort().join() === 'look_accent,look_design,look_design_was,look_paper,look_preset' && s.look_preset === 'clay' && s.look_accent === 'lagoon' && s.look_design === 'blueprint' && s.look_paper === 'film'
+        && /Everything here is live/.test(s0.n) && await tok('bg') === '#ece4da' && /Blueprint · Clay · Lagoon · Swiss/.test(s0.now), `${sz}: Make it live sends every change in one request; this admin wears the look now`, JSON.stringify(posts));
+      const v1 = await open(sz, 'light', '/', { out: true });
+      check(await v1.page.evaluate(() => document.documentElement.dataset.look) === 'blueprint', `${sz}: a visitor gets Blueprint on drafting film`); await v1.ctx.close();
+      // a picture: uploaded, in the preview; on the page only once made live
+      await tap('[data-design=today]'); await ready();
+      const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null), tap('[data-back=picture]')]);
+      if (fc) { await fc.setFiles(jpg); await page.waitForTimeout(2500); } else throw new Error('no file dialog');
+      await ready(); s = await saved(); p0 = await pv(); const v = /back\.jpg\?v=(\d+)/.exec(p0.pic)?.[1];
+      const served = v && await raw('/back.jpg?v=' + v);
+      check(s.look_back === 'none' && !s.look_back_v && v && served.status === 200 && served.headers.get('content-type') === 'image/jpeg' && /gradient/.test(p0.pic) && /86%/.test(p0.veil),
+        `${sz}: a picture is uploaded and shown in the preview, dimmed; nothing is saved and a visitor’s page has none`, JSON.stringify([s.look_back, s.look_back_v, p0.pic.slice(0, 60)]));
+      // its strength: the preview follows while it moves; it waits for Make it live like the rest
+      const slide = (v, done) => page.evaluate(([v, done]) => { const i = document.querySelector('.le-slider input.range'); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); if (done) i.dispatchEvent(new Event('change', { bubbles: true })); }, [v, done]);
+      const sl = await page.evaluate(() => { const i = document.querySelector('.le-slider input.range'); return i && { h: Math.round(i.getBoundingClientRect().height), v: i.value, min: i.min, max: i.max, label: i.getAttribute('aria-label'), out: document.querySelector('.le-slider output').textContent }; });
+      await slide(30, false); await page.waitForTimeout(200); p0 = await pv();
+      check(sl && sl.h >= 44 && sl.v === '14' && sl.min === '4' && sl.max === '40' && sl.label && sl.out === '14 %' && /70%/.test(p0.veil), `${sz}: Strength is the site’s slider, 4 to 40 %, and the preview follows it`, JSON.stringify(sl) + p0.veil);
+      await slide(30, true); await page.waitForTimeout(300); await tap('.le-n'); s0 = await state();
+      check(s0.list.join(' | ') === 'Design: Blueprint → Today | Background: Plain colour → Picture | Picture: a new one | Picture strength: 14 % → 30 %' && (await saved()).look_dim === '14', `${sz}: the list says it all in words`, s0.list.join(' | '));
+      await tap('#le-live'); s = await saved();
+      const v2 = await open(sz, 'dark', '/', { out: true }); const vpic = await v2.page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage);
+      check(s.look_back === 'picture' && s.look_back_v === v && s.look_dim === '30' && vpic.includes('/back.jpg?v=' + v), `${sz}: made live, a visitor’s page has the picture at 30 %`, vpic.slice(0, 80)); await v2.ctx.close();
+      const vis = await open(sz, 'light', '/', { out: true }); const read = await measure(vis.page);
+      check(Math.min(...read.text) >= 4.5 && !read.wide, `${sz}: a visitor’s page with the picture: headings and text keep their contrast (${Math.min(...read.text)} : 1)`); await shot(vis.page, `home-${sz}-picture`, false); await vis.ctx.close();
+      // a second picture, not made live, and a third: the one in between is not kept
+      const putPic = async () => (await (await raw('/api/admin/look/back', { method: 'PUT', headers: { cookie: 'site_s=' + site.session, 'X-Site': '1' }, body: readFileSync(jpg) })).json()).v;
+      const a = await putPic(); await new Promise(r => setTimeout(r, 5)); const b2 = await putPic();
+      const st3 = [(await raw('/back.jpg?v=' + v)).status, (await raw('/back.jpg?v=' + a)).status, (await raw('/back.jpg?v=' + b2)).status];
+      check(st3.join() === '200,404,200' && (await saved()).look_back_v === v, `${sz}: an upload keeps the live picture and the newest; one that never went live goes`, st3.join());
+      if (!ph) { // presets: saved at once, never live
+        const savePre = async (name, whole) => { await page.evaluate(() => [...document.querySelectorAll('.le-acts .btn')].find(b => b.textContent === 'Save as preset').click()); await page.waitForSelector('.dlg input[type=text]');
+          await page.evaluate(([n, whole]) => { document.querySelector('.dlg input[type=text]').value = n; if (whole) document.querySelector('.dlg input[value=look]').click(); document.querySelector('.dlg-btns .btn.solid').click(); }, [name, whole]); return saved(); };
+        await tap('[data-preset=moss]'); s = await savePre('Night shop');
+        const th = JSON.parse(s.look_themes || '[]');
+        check(th.length === 1 && th[0].name === 'Night shop' && th[0].preset === 'moss' && !th[0].more && s.look_preset === 'clay' && await page.locator('.le-chip [data-theme="Night shop"]').count() === 1, 'laptop: Save as preset keeps the colours under a name, at once; nothing goes live', JSON.stringify(th));
+        s = await savePre('night SHOP');
+        check(JSON.parse(s.look_themes).length === 1 && /one with this name/.test(await page.evaluate(() => document.querySelector('#toast').textContent)), 'laptop: a second preset with the same name is refused');
+        await tap('[data-type=editorial]'); s = await savePre('Full look', true);
+        const full = JSON.parse(s.look_themes).find(t => t.name === 'Full look');
+        check(full?.more?.type === 'editorial' && full.more.back === 'picture' && await page.locator('.le-sec[data-sec=looks] .le-chip').count() === 1, 'laptop: the whole look is kept too, and listed under Saved looks', JSON.stringify(full));
+        await tap('.le-undo'); await page.waitForTimeout(300); await tap('.le-chip [data-theme="Full look"]'); await page.waitForTimeout(400); s0 = await state();
+        check(/^2 changes/.test(s0.n) && (await saved()).look_type === 'swiss', 'laptop: applying a saved look changes the preview only', s0.n);
+        await tap('.le-undo'); await page.waitForTimeout(300);
+        await tap('.le-chip [aria-label="Delete Night shop"]'); s = await saved();
+        const undoDel = await page.evaluate(() => document.querySelector('#toast button')?.textContent);
+        check(JSON.parse(s.look_themes || '[]').length === 1 && undoDel === 'Undo', 'laptop: a preset is deleted with Undo');
+        await page.evaluate(() => document.querySelector('#toast button').click()); s = await saved();
+        check(JSON.parse(s.look_themes || '[]').map(t => t.name).join() === 'Night shop,Full look', 'laptop: Undo puts it back where it was', s.look_themes);
+      }
+      // a page that still has Flyer: it stays, is told once, and Keep answers it for good
+      await set({ look_design: 'flyer' }); await page.goto(site.front + '/admin/look'); await ready();
+      const fly = await page.evaluate(() => ({ designs: [...document.querySelectorAll('[data-design]')].map(b => b.dataset.design).join(), warn: document.querySelector('[data-sec=design] .le-warn')?.textContent || '' }));
+      await page.evaluate(() => [...document.querySelectorAll('.le-warn .btn')].find(b => /^Keep/.test(b.textContent)).click()); s = await saved();
+      await page.reload(); await ready();
+      const fly2 = await page.evaluate(() => !!document.querySelector('[data-sec=design] .le-warn') || /retired/.test(document.querySelector('.le-body').textContent));
+      check(fly.designs === 'today,field,signal,flyer,tape,blueprint' && /Flyer is retired/.test(fly.warn) && s.look_flyer_note === 'flyer' && s.look_design === 'flyer' && !fly2 && /Everything here is live/.test((await state()).n),
+        `${sz}: Flyer stays on a page that has it; Keep Flyer answers the note for good and changes nothing else`, JSON.stringify([fly, s.look_flyer_note, fly2]));
+      // leaving without them
+      await tap('[data-preset=slate]'); await page.waitForTimeout(300);
+      await leaveAsk(() => ph ? tap('.le-up') : tap('.adm-item[href="/admin/sections"]'));
+      await page.evaluate(() => [...document.querySelectorAll('#modal .dlg-btns .btn')].find(b => b.textContent === 'Leave without them').click()); await page.waitForTimeout(900);
+      check(await page.evaluate(() => location.pathname) === (ph ? '/admin' : '/admin/sections') && (await saved()).look_preset === 'clay' && !await page.evaluate(() => sessionStorage.getItem('look-draft')), `${sz}: Leave without them goes, and the draft is gone`);
+      await page.goto(site.front + '/admin/look'); await ready();
       const scan = await page.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), hits = [];
-        for (let x; (x = w.nextNode());) if (/^(false|null|undefined|NaN)$|\bNaN\b|undefined/.test(x.data.trim()) && !x.parentElement.closest('script, code, style')) hits.push(x.data.trim().slice(0, 40));
-        return { hits, wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
-      check(!scan.hits.length && !scan.wide, `${sz}: no stray text, nothing wider than the screen`, JSON.stringify(scan));
-      await shot(page, `editor-${sz}-changed`);
-      await page.evaluate(() => document.querySelector('.theme [data-t=dark]').click()); await page.waitForTimeout(400);
-      check(/dark version/i.test(await page.locator('.look-prev .t-cap').innerText()), `${sz}: the moon in the header switches the editor to the dark version too`);
-      await shot(page, `editor-${sz}-dark`);
+        for (let x; (x = w.nextNode());) if (/^(false|null|undefined|NaN|0)$|\bNaN\b|undefined/.test(x.data.trim()) && !x.parentElement.closest('script, code, style, .le-mono')) hits.push(x.data.trim().slice(0, 40));
+        const sv = document.querySelector('.le-save').getBoundingClientRect();
+        return { hits, wide: document.documentElement.scrollWidth > innerWidth + 1, save: sv.bottom <= innerHeight + 1 && sv.top >= 0 }; });
+      check(!scan.hits.length && !scan.wide && scan.save, `${sz}: no stray text, nothing wider than the screen, the save bar in view`, JSON.stringify(scan));
+      await shot(page, `editor-${sz}-live`, false);
+      // closing the tab with changes asks the browser's own question
+      await tap('[data-preset=mono]'); await page.waitForTimeout(300);
+      const asked = await new Promise(res => { page.once('dialog', d => { res(d.type()); d.dismiss().catch(() => {}); }); page.close({ runBeforeUnload: true }).catch(() => {}); setTimeout(() => res('none'), 3000); });
+      check(asked === 'beforeunload', `${sz}: closing the tab with changes asks first`, asked);
       // the Overview knows
-      await page.goto(site.front + '/admin/overview'); await page.waitForTimeout(900);
-      const ov = await page.evaluate(() => ({ fact: [...document.querySelectorAll('.ov-fact')].map(f => f.textContent).find(t => /^Look/.test(t)), done: [...document.querySelectorAll('.ov-todo li')].find(l => /Choose a look/.test(l.textContent))?.classList.contains('done'), badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent || '' }));
+      const ov0 = await open(sz, 'light', '/admin/overview');
+      const ov = await ov0.page.evaluate(() => ({ fact: [...document.querySelectorAll('.ov-fact')].map(f => f.textContent).find(t => /^Look/.test(t)), done: [...document.querySelectorAll('.ov-todo li')].find(l => /Choose a look/.test(l.textContent))?.classList.contains('done'), badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent }));
       check(/Clay|your own/.test(ov.fact) && ov.done && !ov.badge && st0.badge === 'new', `${sz}: the Overview shows the look and ticks “Choose a look”; “new” is gone from the sidebar`, JSON.stringify(ov));
+      await ov0.ctx.close();
       check(!errs.filter(e => !/Failed to load resource|404|net::ERR/.test(e)).length, `${sz}: no errors in the page`, errs.slice(0, 3).join(' | '));
       await ctx.close();
+      // the order of the sections: on the Sections page (Look points there)
+      await set({ ...STD, look_back_v: '', look_design: '' });
+      { const { ctx, page } = await open(sz, 'light', '/admin/sections');
+        const tap = (sel, n = 0) => page.evaluate(([sel, n]) => document.querySelectorAll(sel)[n].click(), [sel, n]);
+        const saved = async () => { await page.waitForTimeout(700); return (await site.api('GET', '/api/admin/all')).settings; };
+        let s;
+        const first = await page.evaluate(() => ({ ord: [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join(), top: document.querySelector('.sec h2')?.textContent, why: [...document.querySelectorAll('.sec')].some(x => /Why this page exists/.test(x.querySelector('h2')?.textContent) && x.querySelector('label.f')) }));
+        check(first.ord === 'music,mixes,live,press,merch,bio' && first.top === 'Sections on your home page' && first.why, `${sz}: the Sections page starts with the sections of the home page, in their order; the Why page switch is still there`, JSON.stringify(first));
+        // “Picked for you”: by itself, none, or one release (only what is public and can be played is offered: here nothing)
+        { const dd = page.locator('.sec', { hasText: '“Picked for you”' }).locator('.dd');
+          const was = await dd.innerText(); await dd.click();
+          const opts = await page.locator('[role=option]').allInnerTexts();
+          await page.locator('[role=option]', { hasText: 'Nothing' }).click(); s = await saved();
+          check(was === 'A different release on each visit' && opts.length === 2 && s.home_pick === 'off', `${sz}: “Picked for you” starts as a different release on each visit, and Nothing is saved`, JSON.stringify([was, opts, s.home_pick]));
+          await site.api('POST', '/api/admin/settings', { home_pick: 'a b' });
+          check((await site.api('GET', '/api/site')).settings.home_pick === 'off', `${sz}: a value that could be no release is refused`);
+          await set({ home_pick: '' }); }
+        await tap('.look-ord[data-sec=live] button', 0); s = await saved();
+        check(s.look_order === 'music,live,mixes,press,merch,bio' && (await page.evaluate(() => [...document.querySelectorAll('.look-ord')].map(r => r.dataset.sec).join())) === 'music,live,mixes,press,merch,bio', `${sz}: Up moves a section`, s.look_order);
+        await tap('.look-ord[data-sec=merch] button', 2); s = await saved();
+        const nav = await page.evaluate(() => [...document.querySelectorAll('#top nav a')].map(a => a.dataset.sec).join());
+        check(s.look_hidden === 'merch' && nav === 'music,live,mixes,press,bio' && await page.locator('.look-ord[data-sec=merch].off').count() === 1, `${sz}: the eye hides a section, in the page’s own menu at once`, nav);
+        const ends = await page.evaluate(() => [document.querySelector('.look-ord:first-child button').disabled, document.querySelectorAll('.look-ord:last-child button')[1].disabled, [...document.querySelectorAll('.look-ord button')].every(b => b.querySelector('svg') && b.getAttribute('aria-label'))]);
+        check(ends.every(Boolean), `${sz}: the first cannot go up, the last cannot go down; every button is a drawing with a name`);
+        await ctx.close(); }
       // back to Original: exactly the stylesheet again
       await set({ ...STD, look_back_v: '' });
       const o = await open(sz, 'light', '/', { out: true }); const m = await measure(o.page);

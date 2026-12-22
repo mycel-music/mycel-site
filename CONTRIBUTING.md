@@ -140,14 +140,17 @@ in every change.
   `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/firststeps.mjs`: a site as the button makes it.
 - **The page's look** (presets, accents, own colours, background, type, order of the home sections) is all in
   `public/static/look.js`. The worker and the editor both import that one file, so what the editor shows is what the
-  worker writes into the page's `<head>`. The first preset, Original, with nothing changed writes nothing: the page is
+  worker writes into the page's `<head>`. Everything in the editor is a draft in its one preview (the home page in a frame, which asks as a
+  visitor: `PREVIEW` in `app.js` sends `X-Preview: 1`, and the worker answers it without the session):
+  nothing a visitor sees changes until Make it live, which sends every changed setting in one request, and a picture upload
+  changes no setting (`brand/back-<v>.jpg`, served as `/back.jpg?v=<v>`). Leaving with changes asks once (`S.hold`). The first preset, Original, with nothing changed writes nothing: the page is
   then exactly `style.css`. Colours that people choose never reach the page unchecked: text needs 4.5 : 1 and the accent
-  3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookEditor()`), the `.look-` styles
+  3 : 1 against the background (`fixed()`). After a change to `look.js`, the editor (`lookPage()`), the `.le-` styles
   or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist
   saves (`look_themes`) and their last own mix (`look_custom`) go to the owner's browser only (`OWNER_SETTINGS` in the worker). No artist's own
   look belongs in the presets.
 - **The page's design** (Today, Field, Signal, Tape, Blueprint; `DESIGNS` in `look.js`, the setting `look_design`, chosen in
-  Admin → Look with `designPicker()`; Flyer is retired: `retired` in its entry keeps it on a page that has it and out of
+  Admin → Look with `lookPage()`; Flyer is retired: `retired` in its entry keeps it on a page that has it and out of
   everyone else's row, `offered()`) is separate from its colours, which go with every design. Today writes nothing:
   the page is then exactly as before, pixel for pixel. Another design is a stylesheet and a script of its own,
   `static/looks/<name>.css` and `.js`, which the worker loads only when it is chosen (`designed()`), on top of

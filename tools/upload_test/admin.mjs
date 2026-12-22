@@ -84,7 +84,9 @@ try {
       for (const t of TABS) { await page.goto(site.front + '/admin/' + t); await page.waitForTimeout(700); const r = await scan(page); if (r.hits.length || r.wide) found.push(`${t}: ${[...r.hits, r.wide && 'too wide'].filter(Boolean).join(' | ')}`); if (theme === 'light' || ['overview', 'shop', 'profile'].includes(t)) await shot(page, `${sz}-${theme}-${t}`);
         if (sz === 'laptop' && theme === 'light') {   // once per engine: nothing the tabs had is lost
           const has = await page.evaluate(() => ({ at: location.pathname, secs: [...document.querySelectorAll('.adm-pg .sec-top h2, .adm-pg .sec-add h3')].map(x => x.textContent), sets: [...document.querySelectorAll('.adm-pg [data-set]')].map(x => x.dataset.set),
-            head: document.querySelector('.adm-head h1')?.textContent, art: !!document.querySelector('.adm-head > .adm-ic svg'), seen: document.querySelector('.adm-seen')?.textContent, on: document.querySelector('.adm-item.on')?.getAttribute('href') }));
+            head: document.querySelector('.adm-head h1, .le-head h1')?.textContent, art: !!document.querySelector(':is(.adm-head, .le-head) > .adm-ic svg'), on: document.querySelector('.adm-item.on')?.getAttribute('href'),
+            /* the Look page has a frame of its own (lookPage): its line says when visitors see a change */
+            seen: document.querySelector('.adm-seen')?.textContent || (/Visitors see a change once you make it live/.test(document.querySelector('.le-head p')?.textContent) ? 'Seen by: everyone, once made live' : '') }));
           const miss = [...(SECTIONS[t] || []).filter(x => !has.secs.includes(x)), ...(FIELDS[t] || []).filter(x => !has.sets.includes(x))];
           if (miss.length || has.at !== '/admin/' + t || has.on !== '/admin/' + t || (t !== 'overview' && !(has.head && has.art && /^Seen by: /.test(has.seen)))) lost.push(`${t}: ${miss.join(', ') || JSON.stringify(has)}`);
         } }

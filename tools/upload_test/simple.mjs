@@ -68,7 +68,7 @@ try {
   console.log('\n4. small fixes from the same test');
   {   /* the way to the public page */
     const { pg, ctx } = await open('/admin/overview');
-    const who = await pg.evaluate(() => { const a = document.querySelector('.adm-nav .adm-who'); return a && { tag: a.tagName, href: a.getAttribute('href'), text: a.innerText }; });
+    const who = await pg.evaluate(() => { const a = document.querySelector('.adm-nav a.adm-who, .adm-nav .adm-who-a'); return a && { tag: a.tagName, href: a.getAttribute('href'), text: a.innerText }; });
     check(who?.tag === 'A' && who.href === '/' && /See your page/.test(who.text), 'the artist’s name at the top of the admin leads to the public page, and says so', JSON.stringify(who));
     await ctx.close();
   }

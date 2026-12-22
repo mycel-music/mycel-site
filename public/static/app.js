@@ -38,10 +38,13 @@ function drawn(tag, a, svg) { const el = h(tag, a); el.innerHTML = svg; return e
 /* an element's new contents, with everything h() takes: lists, texts, and false for nothing */
 const setKids = (el, ...kids) => { el.replaceChildren(...h('div', ...kids).childNodes); return el; };
 
+/* the Look editor's preview (/?look=… in its frame) asks as a visitor would: it shows the page a visitor gets, reads only what a
+   visitor's page reads (and is kept like one), and counts no plays */
+const PREVIEW = window.top !== window && new URLSearchParams(location.search).has('look');
 async function api(path, body, method) {
   const opt = body !== undefined || method
     ? { method: method || 'POST', headers: { 'Content-Type': 'application/json', 'X-Site': '1' }, body: body !== undefined ? JSON.stringify(body) : undefined }
-    : undefined;
+    : PREVIEW ? { headers: { 'X-Preview': '1' } } : undefined;
   const r = await fetch('/api/' + path, opt);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || 'Something went wrong.');
@@ -245,7 +248,7 @@ const P = mycelPlayer({
   src: t => streamUrl(t),
   before(t) { listenStart(t); stopExternal(); if (t.remote) { loadExternal(t); return false; } },
   show(t) {
-    api('play/' + t.id, {}).catch(() => {});
+    if (!PREVIEW) api('play/' + t.id, {}).catch(() => {});
     wavePeaks(t);
     tipCount();
     showBar(t, [t.artist || Q.ctx.artist, Q.ctx.title].filter(Boolean).join(' – '), Q.ctx.href, cover(t.cover, true) || coverOf(Q.ctx, true));
@@ -449,7 +452,7 @@ function syncRows() {
 const L = { cur: null, last: null, at: 0 };
 function listenStart(t) {
   listenFlush();
-  L.cur = Q.ctx?.slug && !t.remote && !S.site?.admin
+  L.cur = Q.ctx?.slug && !t.remote && !S.site?.admin && !PREVIEW
     ? { id: crypto.randomUUID().replace(/-/g, '').slice(0, 24), slug: Q.ctx.slug, track: t.id, sec: 0, max: 0, dur: t.duration || 0, done: 0, sent: -1 } : null;
   L.last = null;
 }
@@ -548,12 +551,15 @@ const placeLine = p => S.places?.placeOf(p) || '';
 
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // route() puts you back where you were
 /* each step inside the site is counted, so the back button knows whether Back stays on this site */
-function go(url, replace) { replace ? history.replaceState(history.state, '', url) : history.pushState({ n: (history.state?.n || 0) + 1 }, '', url); return route(); }
+/* a page with work that is not saved yet (Admin → Look: S.hold) asks once before you leave it */
+const held = to => S.hold && new URL(to, location.href).pathname !== S.hold.at && S.hold.dirty();
+function go(url, replace) { if (held(url)) return S.hold.ask(() => go(url, replace)); replace ? history.replaceState(history.state, '', url) : history.pushState({ n: (history.state?.n || 0) + 1 }, '', url); return route(); }
 /* where you were on each page: a redraw of the same page, Back, or returning to an admin page keeps your place */
 const scrollAt = {}; let lastPath = null, popped = false;
 async function route() {
   closeModal();
   const path = location.pathname, key = path; let m;
+  if (S.hold && path !== S.hold.at) S.hold = null;
   if (lastPath) scrollAt[lastPath] = window.scrollY;
   const keep = key === lastPath ? window.scrollY : (popped || path.startsWith('/admin')) && scrollAt[key] != null ? scrollAt[key] : null;
   S.came = !popped && location.href !== S.href; S.href = location.href;   // a new address, not a redraw and not Back
@@ -583,7 +589,9 @@ document.addEventListener('click', e => {
   if (a.pathname === location.pathname && a.search === location.search) { history.replaceState(null, '', a.href); if (a.hash) openSec(a.hash.slice(1)); return a.hash ? $(a.hash)?.scrollIntoView() : window.scrollTo(0, 0); }
   go(a.href);
 });
-window.addEventListener('popstate', () => { popped = true; route(); });
+window.addEventListener('popstate', () => { const to = location.href;
+  if (held(to)) { history.pushState({ n: (history.state?.n || 0) + 1 }, '', S.hold.at); return S.hold.ask(() => go(to)); }   // Back stays here until the question is answered
+  popped = true; route(); });
 document.addEventListener('click', async e => {
   const a = e.target.closest('a[href^="/dl/"]');
   if (!a || e.defaultPrevented) return;
@@ -4095,6 +4103,9 @@ const ADM_ART = {
   updates: '<circle class="f" cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 1 1-2.05-4.95M19.2 4.4v3.4h-3.4"/>',
   address: '<circle cx="12" cy="12" r="9"/><path class="f" d="M12 3c3.2 3.2 3.2 14.8 0 18c-3.2-3.2-3.2-14.8 0-18z"/><path d="M3.5 12h17" class="d"/>',
   unfold: '<path d="M7 9l5-5 5 5M7 15l5 5 5-5"/>', fold: '<path d="M7 4l5 5 5-5M7 20l5-5 5 5"/>',
+  /* the menu folded to a rail, and open again: a window with its side column, an arrow in or out */
+  navin: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/><path class="f" d="M3.5 6.5a2 2 0 0 1 2-2H9v15H5.5a2 2 0 0 1-2-2z"/><path d="M16 9.5l-2.5 2.5 2.5 2.5"/>',
+  navout: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/><path class="f" d="M3.5 6.5a2 2 0 0 1 2-2H9v15H5.5a2 2 0 0 1-2-2z"/><path d="M13.5 9.5l2.5 2.5-2.5 2.5"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>', back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>', next: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
   eye: '<path d="M2.5 12s3.5-6 9.5-6s9.5 6 9.5 6s-3.5 6-9.5 6s-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/>', eyeoff: '<path d="M3 12s3.5-6 9-6c2 0 3.6.7 5 1.7M21 12s-3.5 6-9 6c-2 0-3.6-.7-5-1.7M4 20L20 4"/>',
   up: '<path d="M6 14l6-6l6 6"/>', down: '<path d="M6 10l6 6l6-6"/>',
@@ -4918,7 +4929,7 @@ async function viewAdmin(tab, quiet) {
         f('Other names you release under — comma-separated; tracks under these count as yours (for sale, tracklists, mixes)', 'aliases', { ph: 'Alias, Duo name' }),
         f('Genres — comma-separated, for search engines', 'genres', { ph: 'Techno, Ambient' }),
         ...(st.credit_editable ? [f('Footer credit — “Made by …” instead of “Made with Mycel” (empty = Made with Mycel)', 'credit_name'), f('Footer credit link', 'credit_url', { ph: 'https://' })] : []))],
-      look: async () => [await designPicker(st), await lookEditor(st)],
+      look: async () => lookPage(st),
       sections: async () => [section('Sections on your home page', { about: 'Their order, and which of them show. The menu at the top of your page follows this order. A section with nothing in it stays hidden by itself. Changes save at once.', form: true },
           await sectionsEditor(st)),
         section('“Picked for you”', { form: true, about: 'The release shown large at the top of your home page, with a Play button. By itself it is a different public release on each visit. You can choose one that every visitor sees, or show none. ' + saves },
@@ -5030,10 +5041,15 @@ async function viewAdmin(tab, quiet) {
   const openGrp = g => { S.admOpen = S.admOpen === g ? '' : g;
     for (const el of nav.querySelectorAll('.adm-fold')) { const on = el.dataset.g === S.admOpen; el.classList.toggle('open', on); el.firstChild.setAttribute('aria-expanded', String(on)); } };
   const steps = runs && fsSteps(d), dealt = runs && steps.filter(x => x.done || x.skipped).length;
-  const drawGrps = () => groups.filter(g => g[1].length).map(([g, ps]) => h('div.adm-grp' + (fold && g ? '.adm-fold' + (S.admOpen === g ? '.open' : '') : ''), { 'data-g': g || null },
-      g && (fold ? h('button.adm-fold-h', { type: 'button', 'aria-expanded': String(S.admOpen === g), onclick: () => openGrp(g) }, admIc(ADM_GROUP_IC[g]), h('span', g), h('small', String(ps.length)), admIc('next', '.adm-fold-go'))
+  /* on the Look page the menu can fold to a rail of drawings (it starts so below 1,440 px, until the artist chooses; the choice stays in this browser) */
+  const lk = tab === 'look' && !bare, railOn = () => !!nav.parentNode?.classList.contains('adm-rail');
+  const rail = (on, chosen = true) => { nav.parentNode?.classList.toggle('adm-rail', on); if (chosen) store.set('admRail', on ? 'rail' : 'open'); setKids(pin, admIc(on ? 'navout' : 'navin'));
+    pin.setAttribute('aria-expanded', String(!on)); pin.title = on ? 'Open the menu' : 'Fold the menu'; pin.setAttribute('aria-label', pin.title); };
+  const pin = lk && h('button.adm-pin', { type: 'button', 'aria-controls': 'adm-list', onclick: () => rail(!railOn()) });
+  const drawGrps = () => groups.filter(g => g[1].length).map(([g, ps]) => h('div.adm-grp' + (fold && g ? '.adm-fold' + (S.admOpen === g ? '.open' : '') : '') + (g && g === here ? '.adm-here' : ''), { 'data-g': g || null },
+      g && (fold ? h('button.adm-fold-h', { type: 'button', 'aria-expanded': String(S.admOpen === g), title: lk ? g : null, 'aria-label': lk ? g : null, onclick: () => { if (lk && railOn()) { rail(false); S.admOpen = ''; } openGrp(g); } }, admIc(ADM_GROUP_IC[g]), h('span', g), h('small', String(ps.length)), admIc('next', '.adm-fold-go'))
         : h('div.t-cap', g)), ps.map(([k, t, about, , q]) => { const nt = note[k];
-      return h('a.adm-item' + (k === tab ? '.on' : ''), { href: '/admin/' + k, 'data-q': `${t} ${about} ${q} ${g}`.toLowerCase(), 'aria-current': k === tab ? 'page' : null },
+      return h('a.adm-item' + (k === tab ? '.on' : ''), { href: '/admin/' + k, 'data-q': `${t} ${about} ${q} ${g}`.toLowerCase(), 'aria-current': k === tab ? 'page' : null, title: lk ? t : null, 'aria-label': lk ? t : null },
         admIc(k), h('span', t), nt ? h('span.tag' + (nt[1] ? '.hot' : ''), nt[0]) : h('span'), admIc('next', '.adm-go')); })));
   /* the button over the list: every page, or groups. Only the list is drawn again, so nothing typed on the page is lost; the choice is saved */
   const allText = () => [admIc(fold ? 'unfold' : 'fold'), h('span', fold ? 'Show every page' : 'Fold into groups')];
@@ -5043,20 +5059,23 @@ async function viewAdmin(tab, quiet) {
     try { await api('admin/settings', { adm_menu: fold ? 'fold' : 'open' }); st.adm_menu = S.site.settings.adm_menu = fold ? 'fold' : 'open'; if (tab === 'features') redraw('')(); }
     catch (e) { fold = !fold; put(); toast(`Not saved: ${e.message}`); }
     finally { all.disabled = false; } } }, allText());
-  const nav = h('nav.adm-nav', { 'aria-label': 'Admin pages' },
+  const nav = h('nav.adm-nav', { 'aria-label': 'Admin pages', id: lk ? 'adm-list' : null },
     /* the way back to the public page: the artist's name at the top of the admin is a link to it, and says so */
-    h('a.adm-who', { href: '/', title: `Your page at ${location.host}` }, avatarEl(st.artist), h('div', h('b', { title: st.artist }, st.artist), h('small', 'See your page'))),
+    /* beside the Look editor the button that folds the menu sits next to it, so the link is inside the row there */
+    (who => pin ? h('div.adm-who', h('a.adm-who-a', who[0], ...who.slice(1)), pin) : h('a.adm-who', ...who))
+      ([{ href: '/', title: `Your page at ${location.host}` }, avatarEl(st.artist), h('div', h('b', { title: st.artist }, st.artist), h('small', 'See your page'))]),
     h('label.adm-find', admIc('search'), find),
     /* the first steps: on a laptop one row that leads to the Overview, on a phone the path itself, above the list of pages */
     runs && h('a.adm-item.fs-navrow', { href: '/admin' }, fsMoon(dealt / steps.length), h('span', 'First steps'), h('span.tag', `${steps.filter(x => x.done).length} of ${steps.length}`)),
     runs && fsCard(d),
     all, drawGrps(), none);
   const pg = admPage(tab);
-  const head = tab !== 'overview' && h('header.adm-head', admIc(tab), h('div', h('h1', pg.t), h('p', pg.d), h('span.adm-seen', admIc('eye'), 'Seen by: ' + pg.who.toLowerCase())));
+  const head = tab !== 'overview' && !lk && h('header.adm-head', admIc(tab), h('div', h('h1', pg.t), h('p', pg.d), h('span.adm-seen', admIc('eye'), 'Seen by: ' + pg.who.toLowerCase())));
   const oldTop = $('.adm-nav')?.scrollTop || 0;   // the sidebar is redrawn: keep it where it was
   if (quiet && (location.pathname !== at || app.querySelector('[data-typed], [aria-invalid]'))) return;   // moved on, or text there that is not saved yet
   document.title = `${bare ? 'Admin' : pg.t} – ${S.site.settings.artist}`;
-  app.replaceChildren(h('div.wrap.adm' + (bare ? '.adm-bare' : ''), nav, h('div.adm-pg', head, body)));
+  app.replaceChildren(h('div.wrap.adm' + (bare ? '.adm-bare' : '') + (lk ? '.adm-lk' : ''), nav, h('div.adm-pg', head, body)));
+  if (lk) { const v = store.get('admRail'); rail(v ? v === 'rail' : innerWidth < 1440, false); }   // not chosen yet: the window decides
   if (S.admFind) filter();
   nav.scrollTop = oldTop;
   fsWelcome(tab, quiet);
@@ -5065,17 +5084,9 @@ async function viewAdmin(tab, quiet) {
   syncRows();
 }
 
-/* Admin → Your page → Look. The rules (presets, colours, what is readable) are in static/look.js, which the Worker uses
-   too; this is the editor. Every change is saved at once and shown at once: on the small preview and on this page itself,
-   which wears the same look. Light and dark are two versions; the editor works on the one that is showing. */
 const LOOK_KEYS = ['look_preset', 'look_accent', 'look_mine', 'look_back', 'look_type', 'look_order', 'look_hidden'];   // what is on the page (saved themes are not)
 const lookTouched = st => LOOK_KEYS.some(k => st[k] && !['original', 'ember', 'none', 'swiss'].includes(st[k]));
 const lookName = st => st.look_mine ? 'your own' : ({ original: 'Original', moss: 'Moss', clay: 'Clay', slate: 'Slate', mono: 'Mono' }[st.look_preset] || 'Original');
-const LOOK_BACK_ART = {
-  none: '<rect x="34" y="14" width="52" height="36" rx="3" fill="currentColor" fill-opacity=".1" stroke="none"/><path d="M42 26h24M42 33h34M42 40h16" stroke-width="2.5" stroke-linecap="round" stroke-opacity=".5"/>',
-  grain: '<defs><pattern id="look-gr" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.5" r=".5" fill="currentColor" fill-opacity=".35" stroke="none"/><circle cx="3.8" cy="3.6" r=".4" fill="currentColor" fill-opacity=".22" stroke="none"/></pattern></defs><rect x="34" y="14" width="52" height="36" rx="3" fill="url(#look-gr)" stroke-opacity=".3"/><path d="M42 26h24M42 33h34M42 40h16" stroke-width="2.5" stroke-linecap="round" stroke-opacity=".5"/>',
-  picture: '<defs><clipPath id="look-pc"><rect x="34" y="14" width="52" height="36" rx="3"/></clipPath></defs><g clip-path="url(#look-pc)" stroke="none"><rect x="34" y="14" width="52" height="36" fill="currentColor" fill-opacity=".08"/><circle cx="72" cy="26" r="6" fill="currentColor" fill-opacity=".5"/><path d="M34 50l14-14l10 8l8-6l20 12z" fill="currentColor" fill-opacity=".28"/></g><rect x="34" y="14" width="52" height="36" rx="3" stroke-opacity=".3"/>',
-};
 /* A slider in the site's own look (.range in style.css): a thin line, filled up to a round knob. o: min, max, step,
    value, label, oninput(v) while it moves, onchange(v) when it is let go. Use it instead of a bare <input type=range>. */
 function range(o) {
@@ -5121,189 +5132,257 @@ async function sectionsEditor(st) {
   sortable(el, order => { if (order.join() !== L.lookOf(st).order.join()) save({ look_order: order.join(',') }); }, '.look-ord', 'sec');
   return el;
 }
-/* Admin → Look, first section: the design of the page (static/look.js, DESIGNS; the designs are static/looks/). Each one
-   is a small live picture of the artist's own home page (/?look=<name>, which only previews). Choosing one opens it
-   large to try, scroll and play before anything is saved; Field and Signal can draw another picture there, from a new
-   key. The design that was on before is kept (look_design_was), so going back is one click. */
-async function designPicker(st) {
-  const L = S.lookLib ||= await import('/static/look.js');
-  const el = h('div.dz');
-  const now = () => L.lookOf(st).design, was = () => L.DESIGNS[st.look_design_was || 'today'] ? (st.look_design_was || 'today') : 'today';
-  const key = () => L.keyOf(st);
-  const url = (d, k = key(), x = '') => `/?look=${d}&lkey=${k}${x}`;
-  /* the page is drawn at a laptop's size and made small, so it shows as it is, not squeezed */
-  const shot = (d, k, cls = '') => { const f = h('iframe', { src: url(d, k), tabindex: -1, loading: 'lazy', title: '', inert: true }), box = h('span.dz-shot' + cls, { 'aria-hidden': 'true' }, f);
-    new ResizeObserver(() => { f.style.transform = `scale(${box.clientWidth / 1280})`; }).observe(box);   // a live measurement: the picture follows the card's width
-    return box; };
-  const save = async patch => {
-    Object.assign(st, patch); Object.assign(S.site.settings, patch);
-    try { await api('admin/settings', patch); } catch (e) { return toast(`Not saved: ${e.message}`); }
-    /* the page in this tab still has the design it was opened with: the next public page is loaded whole */
-    document.documentElement.dataset.lookStale = '1';
-    toast(`Your page now has the design ${L.DESIGNS[now()].name}`, { label: 'See your page', run: () => location.assign('/') });
-    draw();
-  };
-  const use = (d, k, more = {}) => save({ look_design: d === 'today' ? '' : d, look_design_was: now() === 'today' ? '' : now(), ...(k != null && k !== key() ? { look_key: String(k) } : {}), ...more });
-  function tryIt(d) {
-    const D = L.DESIGNS[d]; let k = key();
-    /* Blueprint: the machine (dealt by the key, or one of the seven) and the paper, tried in the picture and saved with Use */
-    const bp = { machine: L.lookOf(st).machine, paper: L.lookOf(st).paper };
-    const extra = () => D.paper ? `&lmach=${bp.machine}&lpaper=${bp.paper}` : '';
-    const big = h('iframe', { src: url(d, k, extra()), title: `Your page in the design ${D.name}` });
-    const choose = (label, name, opts, get, set) => h('label.dz-opt', h('span', label), select({ name, value: get(), onchange: e => { set(e.target.value); big.src = url(d, k, extra()); } }, opts));
-    const bpOpts = D.paper && h('div.dz-opts',
-      choose('Machine', 'look_machine', [['', 'From your key'], ...Object.entries(L.MACHINES)], () => bp.machine, v => { bp.machine = v; }),
-      choose('Paper', 'look_paper', Object.entries(D.paper).map(([v, [t]]) => [v, t]), () => bp.paper, v => { bp.paper = v; }));
-    const keys = h('div.dz-keys');
-    const another = D.key && h('button.btn', { type: 'button', onclick: () => {
-      const r = Array.from({ length: 4 }, () => Math.floor(Math.random() * 1e9));
-      keys.replaceChildren(h('p.msg', 'Each picture grows from a number of your own. Choose one; it is kept in your site.'),
-        h('div.dz-key-row', r.map((n, i) => h('button.dz-key', { type: 'button', 'aria-label': `Picture ${i + 1}`, onclick: e => { k = n; big.src = url(d, k); keys.querySelectorAll('.dz-key').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } },
-          shot(d, n, '.dz-top')))));
-      if (D.paper) big.src = url(d, k, extra());
-    } }, D.key === true ? 'Draw another' : '');
-    openModal(h('h2', `Try ${D.name}`), h('p.msg', D.about + ' This is your own page: scroll it, play something. Nothing changes for visitors until you choose it.'),
-      bpOpts, h('div.dz-big', big), keys,
-      h('div.actions', h('button.btn.solid', { type: 'button', onclick: () => { closeModal(); use(d, k, D.paper ? { look_machine: bp.machine, look_paper: bp.paper === 'cyanotype' ? '' : bp.paper } : {}); } }, `Use ${D.name}`), another,
-        h('button.btn', { type: 'button', onclick: closeModal }, `Keep ${L.DESIGNS[now()].name}`)));
-    $('#modal .sheet')?.classList.add('dz-sheet');
-  }
-  /* a design that was retired (Flyer) stays on a page that has it and leaves the row for everyone else; such a page is told once
-     what takes its place. Keep answers it for good, on every device (look_flyer_note, owner-only); Try leaves it open */
-  const retired = () => { const D = L.DESIGNS[now()]; return D.retired && st.look_flyer_note !== now() ? D : null; };
-  const keep = async d => {   // saves the answer and nothing else: no toast, the page in this tab is not stale
-    try { await api('admin/settings', { look_flyer_note: d }); } catch (e) { return toast(`Not saved: ${e.message}`); }
-    st.look_flyer_note = S.site.settings.look_flyer_note = d; draw(); };
-  function draw() {
-    const cur = now(), back = was(), R = retired();
-    el.replaceChildren(section('Design', { about: 'How your page is arranged and drawn. Your colours, below, go with every design: the light and the dark version, the accent and your own. Try a design on your own page before you choose it.' },
-      R && h('div.dz-retired', h('p', h('b', `${R.name} is retired. `), `Your page keeps it for as long as you like. ${L.DESIGNS[R.retired].name} takes its place: ${L.DESIGNS[R.retired].about.replace(/^./, x => x.toLowerCase())}`),
-        h('div.actions', h('button.btn.solid', { type: 'button', onclick: () => tryIt(R.retired) }, `Try ${L.DESIGNS[R.retired].name}`),
-          h('button.btn', { type: 'button', onclick: () => keep(cur) }, `Keep ${R.name}`))),
-      h('div.dz-list', L.offered(cur).map(d => [d, L.DESIGNS[d]]).map(([d, D]) => h('button.dz-card' + (d === cur ? '.on' : ''), { type: 'button', 'data-design': d, 'aria-pressed': String(d === cur),
-        onclick: () => d === cur ? null : tryIt(d) }, shot(d, key()), h('b', D.name, d === cur && h('small', ' · on your page')), h('small', D.about)))),
-      back !== cur && h('p.dz-back', h('button.btn', { type: 'button', onclick: () => use(back) }, `Back to ${L.DESIGNS[back].name}`), h('span.msg', `Your page had ${L.DESIGNS[back].name} before.`))));
-  }
-  draw();
-  return el;
-}
 /* after the design changed in Admin → Look, a public page is loaded whole, with the new design's files */
 document.addEventListener('click', e => {
   const a = e.target.closest('a'); if (!document.documentElement.dataset.lookStale || !a || a.origin !== location.origin || a.pathname.startsWith('/admin') || /^\/(dl|api|media)\//.test(a.pathname)) return;
   e.preventDefault(); e.stopImmediatePropagation(); location.assign(a.href);
 }, true);
 
-async function lookEditor(st) {
+/* Admin → Your page → Look: one editor for the page's design, colours, background and type (the rules are in
+   static/look.js, which the Worker uses too). Everything done here is a draft: the preview beside it wears it, while
+   the page and this admin keep what is live until "Make it live", which sends every changed setting in one request
+   (admSettings saves them in one batch), so a page is never half one look and half another. The draft stays in this
+   tab (sessionStorage), so a reload keeps it; leaving with changes asks once (S.hold: go(), Back, beforeunload).
+   The preview is the artist's own home page in one frame (/?look=…, which only previews), drawn at a real width and
+   made small; the editor writes the draft's look into its <style id="look">. */
+const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_type'];
+/* small pictures for the cards of the Design row, in the colours each design would have */
+function lookThumb(L, d, l, mode) {
+  const p = L.palette({ ...l, design: d }, mode), fg = p.fg, ac = p.acc, ln = p.line, bg = p.bg;
+  const art = {
+    today: `<rect x="8" y="9" width="30" height="5" rx="1" fill="${fg}"/><rect x="8" y="18" width="40" height="2.5" fill="${ln}"/><rect x="8" y="24" width="22" height="2.5" fill="${ln}"/><rect x="8" y="32" width="14" height="6" rx="1" fill="${ac}"/><rect x="44" y="30" width="18" height="15" rx="2" fill="${p.panel}"/>`,
+    field: `<path d="M0 30Q14 22 26 28T52 24T70 27V50H0Z" fill="${fg}" opacity=".35"/><path d="M0 38Q18 31 34 36T70 33V50H0Z" fill="${fg}" opacity=".7"/><circle cx="48" cy="17" r="6" fill="${ac}"/>`,
+    signal: Array.from({ length: 22 }, (_, i) => { const a = i / 22 * 6.283; return `<circle cx="${(44 + Math.cos(a * 2) * 12 + Math.cos(a) * 6).toFixed(1)}" cy="${(25 + Math.sin(a * 3) * 9).toFixed(1)}" r="1.4" fill="${ac}"/>`; }).join('') + `<circle cx="10" cy="11" r="2.6" fill="${ac}"/><rect x="15" y="9" width="12" height="4" fill="${fg}"/>`,
+    flyer: `<rect y="6" width="70" height="2.5" fill="${fg}"/><g transform="rotate(-4 30 28)"><rect x="7" y="15" width="40" height="11" fill="${fg}"/><rect x="7" y="29" width="30" height="11" fill="${fg}"/></g><rect x="50" y="34" width="14" height="7" fill="${ac}" transform="rotate(-4 57 37)"/>`,
+    tape: `<rect x="10" y="8" width="50" height="34" rx="4" fill="${p.panel}" stroke="${fg}" stroke-width="1.4"/><rect x="15" y="13" width="40" height="11" fill="${bg}"/><rect x="15" y="15" width="40" height="2" fill="${ac}"/><circle cx="25" cy="33" r="4" fill="${fg}"/><circle cx="45" cy="33" r="4" fill="${fg}"/>`,
+    blueprint: `<rect x="3" y="3" width="64" height="44" fill="none" stroke="${fg}" stroke-width=".8"/><path d="M14 38H56M20 38V22H42L50 14V38" fill="none" stroke="${fg}" stroke-width="1.2"/><circle cx="31" cy="30" r="6" fill="none" stroke="${fg}" stroke-width="1.2"/><circle cx="31" cy="30" r="1.6" fill="${ac}"/><path d="M14 43H56" stroke="${fg}" stroke-width=".6" stroke-dasharray="2 2"/>`,
+  }[d] || '';
+  return `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${bg}"/>${art}</svg>`;
+}
+const lookSwatch = p => `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${p[0]}"/><rect y="34" width="70" height="16" fill="${p[1]}"/><rect x="8" y="10" width="30" height="5" rx="1" fill="${p[2]}"/><rect x="8" y="19" width="44" height="2.5" fill="${p[3]}"/><rect x="8" y="40" width="54" height="1.5" fill="${p[4]}"/></svg>`;
+/* the Background row's three cards */
+const LOOK_BACK_ART = {
+  none: '<rect x="8" y="8" width="54" height="34" rx="3" class="f"/><path d="M16 19h24M16 26h32M16 33h14"/>',
+  grain: '<defs><pattern id="lk-gr" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.5" r=".5" class="s" opacity=".45"/><circle cx="3.8" cy="3.6" r=".4" class="s" opacity=".3"/></pattern></defs><rect x="8" y="8" width="54" height="34" rx="3" fill="url(#lk-gr)"/><path d="M16 19h24M16 26h32M16 33h14"/>',
+  picture: '<rect x="8" y="8" width="54" height="34" rx="3"/><circle cx="48" cy="18" r="5" class="f"/><path d="M8 38l15-13 10 8 8-6 21 13" class="f"/>',
+};
+async function lookPage(st) {
   const L = S.lookLib ||= await import('/static/look.js');
-  const el = h('div.look'), draft = { light: null, dark: null };   // draft: own colours that are not readable yet, so not saved
-  const mine = () => { try { return JSON.parse(st.look_mine || '{}') || {}; } catch { return {}; } };
-  const lookNow = () => { const l = L.lookOf(st); for (const m of ['light', 'dark']) if (draft[m]) l.mine[m] = draft[m]; return l; };
-  const apply = () => { ($('#look') || document.head.appendChild(h('style', { id: 'look' }))).textContent = L.lookCss(L.lookOf(st)); UP_INK = null;
-    $('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()); document.querySelectorAll('img[data-art]').forEach(im => { im.src = art(im.dataset.art); }); };
-  /* the colours as they are saved now, as a theme; and whether they are a mix of the owner's own that no saved theme holds */
-  const cur = () => { const l = L.lookOf(st); return L.themeOf({ preset: l.preset, accent: l.accent, mine: l.mine }); };
-  const loose = t => !!(t.mine.light || t.mine.dark) && !L.themesOf(st).some(x => L.sameTheme(x, t));
+  const KEEP = 'look-draft', narrow = matchMedia('(max-width: 759px)'), phone = () => narrow.matches;
+  const norm = (k, v) => { try { return L.checkSetting(k, v ?? ''); } catch { return String(v ?? ''); } };
+  const liveSet = () => Object.fromEntries(LOOK_EDIT.map(k => [k, norm(k, st[k])]));
+  let D = liveSet();
+  try { const o = JSON.parse(sessionStorage.getItem(KEEP) || 'null'), now = liveSet();   // a draft from this tab, made on what is still live
+    if (o && LOOK_EDIT.every(k => norm(k, o.live?.[k]) === now[k])) for (const k of LOOK_EDIT) if (typeof o.draft?.[k] === 'string') D[k] = norm(k, o.draft[k]); } catch {}
+  const all = () => ({ ...st, ...D }), look = () => L.lookOf(all());
+  const changed = () => LOOK_EDIT.filter(k => norm(k, D[k]) !== norm(k, st[k]));
+  const keepDraft = () => { try { changed().length ? sessionStorage.setItem(KEEP, JSON.stringify({ live: liveSet(), draft: D })) : sessionStorage.removeItem(KEEP); } catch {} };
+  const V = { size: phone() ? 'phone' : 'laptop', mode: theme(), open: { design: true }, diff: false };
+
+  /* what changed, in words: "Palette: Original → Clay" */
+  const dzName = v => (L.DESIGNS[v || 'today'] || L.DESIGNS.today).name;
+  const backName = v => ({ none: 'Plain colour', grain: 'Grain', picture: 'Picture' })[v] || 'Plain colour';
+  const WORDS = { look_design: ['Design', dzName], look_key: ['Picture of the design', (v, s) => 'No. ' + L.keyOf(s)],
+    look_machine: ['Machine', v => v ? L.MACHINES[v] : 'from your key'], look_paper: ['Paper', v => (L.DESIGNS.blueprint.paper[v] || L.DESIGNS.blueprint.paper.cyanotype)[0]],
+    look_preset: ['Palette', v => L.PRESETS[v]?.name || 'Original'], look_accent: ['Accent', v => L.ACCENTS[v]?.[0] || 'Ember'],
+    look_back: ['Background', backName], look_dim: ['Picture strength', v => (v || L.DIM[2]) + ' %'], look_type: ['Type', v => L.TYPES[v]?.[0] || 'Swiss'] };
+  const words = () => { const a = st, b = all(), out = [];
+    for (const k of changed()) {
+      if (k === 'look_mine') { const ma = L.lookOf(a).mine, mb = L.lookOf(b).mine;
+        for (const m of ['light', 'dark']) for (const [c, t] of [['bg', 'background'], ['fg', 'text'], ['acc', 'accent']]) { const x = ma[m]?.[c], y = mb[m]?.[c]; if (x !== y) out.push(`Own ${t}, ${m} version: ${x || 'none'} → ${y || 'none'}`); } }
+      else if (k === 'look_back_v') out.push('Picture: a new one');
+      else { const [t, f] = WORDS[k]; out.push(`${t}: ${f(a[k], a)} → ${f(b[k], b)}`); } }
+    return out; };
+  const palName = s => { const l = L.lookOf(s), D0 = L.DESIGNS[l.design]; return l.mine.light || l.mine.dark ? 'own colours' : l.preset === 'original' && D0.tones ? `${D0.name}’s own colours` : L.PRESETS[l.preset].name; };
+  const summary = s => { const l = L.lookOf(s); return [dzName(l.design), palName(s), L.ACCENTS[l.accent][0], l.back !== 'none' && backName(l.back).toLowerCase(), L.TYPES[l.type][0]].filter(Boolean).join(' · '); };
+
+  /* the preview: the home page in one frame, dressed in the draft */
+  const frame = h('iframe.le-frame', { title: 'Preview of your page', tabIndex: -1 }), view = h('div.le-view', frame), cap = h('p.le-scale');
+  const src = () => { const l = look(); return `/?look=${l.design}&lkey=${L.keyOf(all())}` + (l.design === 'blueprint' ? `&lmach=${l.machine}&lpaper=${l.paper}` : ''); };
+  const dress = () => { let doc = null; try { doc = frame.contentDocument; } catch {} const s = doc?.getElementById('look'); if (!s) return;
+    s.textContent = L.lookCss(look()); doc.documentElement.setAttribute('data-theme', V.mode); };   // the design hears data-theme and draws again
+  /* the preview is for looking, scrolling and playing: its links lead nowhere, so it stays the page being edited */
+  frame.addEventListener('load', () => { dress(); frame.contentDocument?.addEventListener('click', e => { if (e.target.closest?.('a[href]')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true); });
+  /* another design or key loads the frame again, in place: the browser's Back stays the page's own */
+  const show = () => { const s = src(); if (frame.dataset.at === s) return dress(); frame.dataset.at = s;
+    if (frame.contentWindow && frame.getAttribute('src')) frame.contentWindow.location.replace(new URL(s, location.href).href); else frame.setAttribute('src', s); };
+  const fit = () => { const W = view.clientWidth, H = view.clientHeight; if (!W || !H) return;
+    const ph = V.size === 'phone', vw = ph ? 390 : 1280, vh = 844, s = ph ? Math.min(1, (H - 24) / vh, (W - 24) / vw) : Math.min(1, W / vw);
+    frame.style.width = vw + 'px'; frame.style.height = (ph ? vh : H / s) + 'px';   // live measurements: the page at its real width, made to fit
+    frame.style.transform = `translate(${ph ? (W - vw * s) / 2 : 0}px, ${ph ? Math.max(12, (H - vh * s) / 2) : 0}px) scale(${s})`;
+    view.classList.toggle('le-phone', ph); cap.textContent = `${ph ? 'Phone' : 'Laptop'}, ${vw.toLocaleString('en')} px wide, shown at ${Math.round(s * 100)} %`; };
+  let fitting = 0; new ResizeObserver(() => { cancelAnimationFrame(fitting); fitting = requestAnimationFrame(fit); }).observe(view);   // the next frame: the caption's new text may move the view again
+
+  const seg = (label, opts, get, set) => h('div.seg', { role: 'group', 'aria-label': label }, opts.map(([v, t]) => h('button' + (get() === v ? '.on' : ''), { type: 'button', 'data-v': v, 'aria-pressed': String(get() === v),
+    onclick: e => { set(v); for (const b of e.currentTarget.parentNode.children) { const on = b.dataset.v === get(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } } }, t)));
+  const head = h('header.le-head', admIc('look'), h('div', h('h1', 'Look'), h('p', 'Design, colours, background and type of your page. Visitors see a change once you make it live.')),
+    h('div.le-tools', seg('Preview size', [['laptop', 'Laptop'], ['phone', 'Phone']], () => V.size, v => { V.size = v; fit(); }),
+      seg('Preview light or dark', [['light', 'Light'], ['dark', 'Dark']], () => V.mode, v => { V.mode = v; dress(); draw(); })));
+  const body = h('div.le-body'), bar = h('div.le-save');
+  const pan = h('aside.le-pan', { 'aria-label': 'Edit the look' }, h('div.le-pan-top', h('span.t-cap', 'Edit')), body, bar);
+  const el = h('div.le', h('a.le-up', { href: '/admin' }, admIc('back'), h('span', 'All pages')), h('div.le-mid', head, view, cap), pan);
+
+  /* a change to the draft: the preview follows, and the panel says what is not live yet */
+  const set = patch => { Object.assign(D, patch); keepDraft(); show(); draw(); };
+  const sec = (id, title, val, mark, ...kids) => { const d = h('details.le-sec', { 'data-sec': id, open: !!V.open[id] },
+      h('summary', h('b', title, mark && h('span.le-mark', { title: 'Not live yet', role: 'img', 'aria-label': 'not live yet' })), h('span.le-val', val), admIc('next', '.le-go')), h('div.le-in', kids));
+    d.ontoggle = () => { V.open[id] = d.open; }; return d; };
+  const pick = (on, art, name, o) => h('button.le-pick', { type: 'button', 'aria-pressed': String(!!on), ...o }, drawn('span.le-art', {}, art), h('span', name));
+  const sub = (cap, ...kids) => h('div.le-sub', h('span.t-cap', cap), kids);
+  const note = t => h('p.le-note', t);
+  const mineOf = s => { try { return JSON.parse(s.look_mine || '{}') || {}; } catch { return {}; } };
+  const setMine = (k, v) => { const m = mineOf(D), md = { ...(m[V.mode] || {}) }; if (v) md[k] = v.toLowerCase(); else delete md[k];
+    if (Object.keys(md).length) m[V.mode] = md; else delete m[V.mode]; set({ look_mine: Object.keys(m).length ? JSON.stringify(m) : '' }); };
+  /* the saved themes (look_themes): colours, or colours with the background and type ("more") */
+  const themes = () => L.themesOf(st);
   const wear = t => ({ look_preset: t.preset, look_accent: t.accent, look_mine: Object.keys(t.mine).length ? JSON.stringify(t.mine) : '',
-    ...(t.more ? { look_back: t.more.back === 'picture' && !L.lookOf(st).backV ? 'none' : t.more.back, look_dim: String(t.more.dim), look_type: t.more.type, look_order: t.more.order, look_hidden: t.more.hidden } : {}) });
-  const sameMore = t => !t.more || JSON.stringify(t.more) === JSON.stringify(L.moreOf(st));   // a theme that also holds the layout is only "on" while the layout matches
-  const save = patch => {
-    /* leaving a mix of one's own (another preset or theme, or back to the preset's colours): it stays as "Custom" */
-    const was = cur(); if (loose(was) && !('look_custom' in patch) && ('look_preset' in patch || patch.look_mine === '')) patch = { ...patch, look_custom: JSON.stringify(was) };
-    Object.assign(st, patch); Object.assign(S.site.settings, patch); apply(); shell(); draw();
-    return S.saves = (S.saves || Promise.resolve()).then(() => api('admin/settings', patch)).then(() => toast('Saved'), e => toast(`Not saved: ${e.message}`, { label: 'Try again', run: () => save(patch) }));
-  };
-  const prevStyle = (l, mode) => { const p = L.palette(l, mode, true), on = L.contrast(p.acc, '#ffffff') >= L.contrast(p.acc, '#111111') ? '#ffffff' : '#111111';
-    return `--p-bg:${p.bg};--p-panel:${p.panel};--p-fg:${p.fg};--p-mut:${p.mut};--p-line:${p.line};--p-acc:${p.acc};--p-on:${on};--p-h:${L.TYPES[l.type][2]}`; };
-  const checks = c => { const t = L.contrast(c.fg, c.bg), a = L.contrast(c.acc, c.bg), bad = L.faults(c), fix = k => h('button', { type: 'button', 'data-fix': k, onclick: () => setMine({ [k]: L.fixed(c[k], c.bg, k === 'fg' ? L.MIN_TEXT : L.MIN_ACCENT) }) }, 'Fix it');
-    return [h('p.look-line' + (bad.includes('fg') ? '.bad' : ''), bad.includes('fg') ? [`Text: hard to read (${t.toFixed(1)} : 1, at least ${L.MIN_TEXT} is needed). `, fix('fg')] : `Text: readable (${t.toFixed(1)} : 1).`),
-      h('p.look-line' + (bad.includes('acc') ? '.bad' : ''), bad.includes('acc') ? [`Accent: too faint (${a.toFixed(1)} : 1, at least ${L.MIN_ACCENT} is needed). `, fix('acc')] : `Accent: stands out (${a.toFixed(1)} : 1).`),
-      bad.length > 0 && h('p.look-line.bad', 'Not on your page yet: your page keeps the colours it had until these can be read.')]; };
-  /* own colours for the version that is showing: readable ones are saved, others wait as a draft with a way to fix them */
-  const setMine = (part, live) => {
-    const mode = theme(), b = L.basics(lookNow(), mode), c = { bg: b.bg, fg: b.fg, acc: b.acc, ...part };
-    if (live) { draft[mode] = c; const l = lookNow(); el.querySelector('.look-site').setAttribute('style', prevStyle(l, mode)); el.querySelector('.look-checks').replaceChildren(...checks(c).filter(Boolean)); return; }
-    if (L.faults(c).length) { draft[mode] = c; return draw(); }
-    draft[mode] = null; save({ look_mine: JSON.stringify({ ...mine(), [mode]: c }) });
-  };
-  const upload = () => { const pick = h('input', { type: 'file', accept: 'image/*', onchange: async () => { const f = pick.files[0]; if (!f) return;
-    toast('Uploading the picture…');
-    try { const r = await fetch('/api/admin/look/back', { method: 'PUT', headers: { 'X-Site': '1' }, body: await jpeg(f, 2000) }), j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || 'Upload failed');
-      Object.assign(st, { look_back: 'picture', look_back_v: j.v }); Object.assign(S.site.settings, { look_back: 'picture', look_back_v: j.v }); apply(); draw(); toast('Saved');
-    } catch (e) { toast(`Not saved: ${e.message}`); } } }); pick.click(); };
-  const keep = async () => {
-    const list = L.themesOf(st), free = n => !list.some(t => t.name.toLowerCase() === n.toLowerCase());
-    if (list.length >= L.MAX_THEMES) return toast(`You can keep ${L.MAX_THEMES} themes. Delete one first.`);
-    let n = 'My theme'; for (let i = 2; !free(n); i++) n = `My theme ${i}`;
-    const name = h('input', { type: 'text', value: n, maxlength: 30, 'aria-label': 'Name of the theme' }), all = h('input', { type: 'checkbox' });
-    const ok = await ask({ title: 'Save as a theme', lead: 'It keeps the colours of both versions, light and dark. Your other themes stay as they are.',
-      body: [h('label.f', h('span', 'Name'), name), h('label.look-all', all, h('span', 'Also keep the background, the type and the order of the sections', h('small', 'Without this, a theme changes only the colours.')))], buttons: [{ label: 'Save theme', value: true, solid: true }] });
-    if (!ok) return;
-    const t = L.themeOf({ ...cur(), name: name.value, ...(all.checked ? { more: L.moreOf(st) } : {}) });
-    if (!t.name) return toast('A theme needs a name.');
-    if (!free(t.name)) return toast('There is already a theme with this name.');
-    draft.light = draft.dark = null; save({ look_themes: JSON.stringify([...list, t]) });
-  };
-  const drop = async t => { if (await sure(`Delete the theme “${t.name}”?`, 'Your page keeps the colours it has now.', 'Delete theme')) save({ look_themes: JSON.stringify(L.themesOf(st).filter(x => x.name !== t.name)) }); };
-  /* how much of the picture shows: live while the slider moves, saved when it is let go. The page never shows more than
-     keeps its text readable on any picture (dimMax), so the slider says where that is. */
-  const dimRow = (saved, mode) => { const max = Math.min(L.dimMax(saved, 'light'), L.dimMax(saved, 'dark')), out = h('output', `${saved.dim} %`);
-    const note = h('small.look-dim-n'), say = v => { out.textContent = `${v} %`; note.textContent = v > max ? `Your page stops at ${max} %: with more, text could get hard to read on parts of a picture.` : 'Low keeps the page calm. Look at your page in light and dark after a change.'; };
-    const r = range({ min: L.DIM[0], max: L.DIM[1], value: saved.dim, label: 'How much of the picture shows',
-      oninput: v => { say(v); st.look_dim = String(v); ($('#look') || {}).textContent = L.lookCss(L.lookOf(st)); }, onchange: v => save({ look_dim: String(v) }) });
-    say(saved.dim);
-    return h('div.look-dim', h('div.look-dim-h', h('b', 'Picture strength'), out), r, h('div.look-dim-e', { 'aria-hidden': 'true' }, h('span', 'Faint'), h('span', 'Strong')), note); };
-  const card = (on, art, t, about, o) => h('button.look-card' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(!!on), ...o }, h('span.look-art', { 'aria-hidden': 'true' }, art), h('b', t), h('small', about));
+    ...(t.more ? { look_back: t.more.back === 'picture' && !look().backV ? 'none' : t.more.back, look_dim: String(t.more.dim), look_type: t.more.type } : {}) });
+  const saveThemes = async (list, said) => { const v = list.length ? JSON.stringify(list) : '';
+    try { await api('admin/settings', { look_themes: v }); } catch (e) { toast(`Not saved: ${e.message}`); return false; }
+    st.look_themes = S.site.settings.look_themes = v; draw(); if (said) toast(...said); return true; };
+  const chip = (t, on) => { const c = ['light', 'dark'].map(m => L.palette(L.themeLook(t), m)), p = c[V.mode === 'dark' ? 1 : 0];
+    return h('span.le-chip' + (on ? '.on' : ''), h('button', { type: 'button', 'data-theme': t.name, 'aria-label': `Apply ${t.name}`, onclick: () => set(wear(t)) },
+      h('i', { 'aria-hidden': 'true' }, [p.bg, p.fg, p.acc].map(x => h('b', { style: `--c:${x}` }))), t.name),
+      h('button', { type: 'button', 'aria-label': `Delete ${t.name}`, title: 'Delete', onclick: () => { const list = themes(), i = list.findIndex(x => x.name === t.name);
+        saveThemes(list.filter(x => x.name !== t.name), [`“${t.name}” deleted.`, { label: 'Undo', run: () => { const l2 = themes(); l2.splice(i, 0, t); saveThemes(l2); } }]); } }, I('close'))); };
+
   function draw() {
-    const mode = theme(), look = lookNow(), saved = L.lookOf(st), b = L.basics(look, mode), c = { bg: b.bg, fg: b.fg, acc: b.acc }, own = !!(saved.mine[mode] || draft[mode]);
-    const names = Object.fromEntries(L.SECTIONS), shown = look.order.filter(k => !look.hidden.includes(k));
-    const pickC = (k, t) => h('label.look-pick', h('input', { type: 'color', value: c[k], 'data-col': k, 'aria-label': `${t} colour, ${mode} version`, oninput: e => { setMine({ [k]: e.target.value }, true); e.target.nextSibling.lastChild.textContent = e.target.value; }, onchange: e => setMine({ [k]: e.target.value }) }), h('span', h('b', t), h('small', c[k])));
-    const mini = p => h('span', { style: `--b:${p[0]};--c:${p[2]};--c2:${p[4]}` });
-    const miniT = t => ['light', 'dark'].map(m => { const p = L.palette(L.themeLook(t), m); return h('span', { style: `--b:${p.bg};--c:${p.fg};--c2:${p.acc}` }); });
-    const now = cur(), themes = L.themesOf(st), mixed = loose(now), kept = L.customOf(st), hasOwn = !!(now.mine.light || now.mine.dark);
-    const custom = mixed ? now : kept && loose(kept) && !L.sameTheme(kept, now) ? kept : null;   // the card "Custom": the mix on the page, or the last one
-    const y = scrollY;
-    el.replaceChildren(
-      h('div.look-main',
-        h('div.look-h', h('h2', 'Start from'), h('div.seg', { role: 'group', 'aria-label': 'Version to look at and change' }, ['light', 'dark'].map(t => h('button' + (mode === t ? '.on' : ''), { type: 'button', 'data-mode': t, 'aria-pressed': String(mode === t), onclick: () => setTheme(t) }, t === 'light' ? 'Light version' : 'Dark version')))),
-        h('p.msg', 'A preset is a pair: a light and a dark version. Visitors switch between them, so both are yours to check. Changes save by themselves.'),
-        h('div.look-presets', Object.entries(L.PRESETS).map(([k, p]) => h('button.look-preset' + (saved.preset === k && !hasOwn ? '.on' : ''), { type: 'button', 'data-preset': k, 'aria-pressed': String(saved.preset === k && !hasOwn),
-          onclick: () => { draft.light = draft.dark = null; save({ look_preset: k, look_mine: '' }); } }, h('span.look-mini', { 'aria-hidden': 'true' }, mini(p.light), mini(p.dark)), p.name)),
-          custom && h('button.look-preset' + (mixed ? '.on' : ''), { type: 'button', 'data-custom': '1', 'aria-pressed': String(mixed), title: mixed ? 'The colours on your page now' : 'Back to the colours you mixed last',
-            onclick: () => { if (!mixed) { draft.light = draft.dark = null; save(wear(custom)); } } }, h('span.look-mini', { 'aria-hidden': 'true' }, miniT(custom)), h('span', 'Custom ', h('small', mixed ? 'not saved as a theme' : 'your last mix'))),
-          themes.map(t => { const on = hasOwn && L.sameTheme(t, now) && sameMore(t);
-            return h('div.look-theme', h('button.look-preset' + (on ? '.on' : ''), { type: 'button', 'data-theme': t.name, 'aria-pressed': String(on), onclick: () => { draft.light = draft.dark = null; save(wear(t)); } }, h('span.look-mini', { 'aria-hidden': 'true' }, miniT(t)), h('span.look-tn', t.name, t.more && h('small', 'colours and layout'))),
-              h('button.look-del', { type: 'button', 'aria-label': `Delete the theme ${t.name}`, title: 'Delete this theme', onclick: () => drop(t) }, I('close'))); })),
-        mixed && h('p.look-keep', h('button.btn', { type: 'button', onclick: keep }, 'Save as a theme'), h('span', 'Custom holds the colours you mixed last, also while you try a preset. A saved theme stays until you delete it.')),
-        h('h2', 'Accent'),
-        h('div.look-sws', Object.entries(L.ACCENTS).map(([k, a]) => h('button.look-sw' + (saved.accent === k && !b.ownAcc ? '.on' : ''), { type: 'button', title: a[0], 'aria-label': a[0], 'data-acc': k, 'aria-pressed': String(saved.accent === k && !b.ownAcc), style: `--c:${a[mode === 'dark' ? 2 : 1]}`,
-          onclick: () => { const m = mine(); for (const md of ['light', 'dark']) { if (m[md]) { delete m[md].acc; if (!Object.keys(m[md]).length) delete m[md]; } if (draft[md]) delete draft[md].acc; }
-            save({ look_accent: k, look_mine: Object.keys(m).length ? JSON.stringify(m) : '' }); } })), h('small', 'or your own, below')),
-        h('h2', 'Your own colours ', h('small', `${mode} version`)),
-        h('div.look-picks', pickC('bg', 'Background'), pickC('fg', 'Text'), pickC('acc', 'Accent')),
-        h('div.look-checks', checks(c)),
-        h('p.msg', 'Panels, lines and quiet text are worked out from these three. Text must stay readable and the accent visible, so every visitor can read your page.'),
-        own && h('button.look-reset', { type: 'button', onclick: () => { draft[mode] = null; const m = mine(); delete m[mode]; save({ look_mine: Object.keys(m).length ? JSON.stringify(m) : '' }); } }, `Back to the preset’s ${mode} colours`),
-        h('h2', 'Background'),
-        h('div.look-cards', [['none', 'Plain', 'Just the colour'], ['grain', 'Grain', 'A fine texture, like paper'], ['picture', 'Your picture', 'Dimmed, so text stays readable']].map(([k, t, about]) =>
-          card(saved.back === k, drawn('span', {}, `<svg viewBox="0 0 120 64">${LOOK_BACK_ART[k]}</svg>`), t, about, { 'data-back': k, onclick: () => k === 'picture' && !saved.backV ? upload() : save({ look_back: k }) }))),
-        saved.back === 'picture' && dimRow(saved, mode),
-        saved.backV && h('button.look-reset', { type: 'button', onclick: upload }, saved.back === 'picture' ? 'Choose another picture' : 'Choose a new picture'),
-        h('h2', 'Type'),
-        h('div.look-cards', Object.entries(L.TYPES).map(([k, [t, about, f]]) => card(saved.type === k, h('span.look-aa', { style: `--f:${f}` }, 'Aa'), t, about, { 'data-type': k, onclick: () => save({ look_type: k }) }))),
-        admSee('The order of the sections on your home page, and hiding one, is in ', 'sections')),
-      h('div.look-prev', h('span.t-cap', `Preview · ${mode} version`),
-        h('div.look-site.look-back-' + saved.back, { style: prevStyle(look, mode) },
-          h('div.look-site-h', h('b', st.artist), h('span', shown.map(k => names[k]).join(' · '))),
-          h('div.look-site-hero', h('b', st.tagline || st.artist), h('span', 'Free streaming, downloads and more.'), h('i', 'Listen')),
-          shown.map(k => h('div.look-site-sec', h('span', names[k]), k === 'bio' ? h('div.look-site-lines', h('i'), h('i')) : h('div.look-site-row', h('i'), h('i'), h('i'))))),
-        h('small', 'A sketch of your home page. The real one changes at the same moment: ', h('a', { href: '/' }, 'see your page'), '.')));
-    if (el.isConnected) scrollTo({ top: y, behavior: 'instant' });
+    const l = look(), mode = V.mode, p = L.palette(l, mode), ph = phone(), ch = (...ks) => ks.some(k => norm(k, D[k]) !== norm(k, st[k]));
+    const D0 = L.DESIGNS[l.design], tones = l.preset === 'original' && D0.tones, b = L.basics(l, mode), m = l.mine[mode] || {};
+    const first = !lookTouched(st) && !st.look_design && !changed().length;
+    const y = body.scrollTop, kids = [];
+    if (first) kids.push(h('p.le-hello', 'Your page wears ', h('b', 'Today'), ' with its first colours. Try anything here: visitors see nothing of it until you press ', h('b', 'Make it live'), '.'));
+    const looks = themes().filter(t => t.more), pals = themes().filter(t => !t.more);
+    if (!ph && looks.length) kids.push(sec('looks', 'Saved looks', `${looks.length} saved`, false, note('A whole look: colours, background and type. Applying one changes the preview only.'),
+      h('div.le-chips', looks.map(t => chip(t, false)))));
+    /* 1. the design, and its own settings */
+    const cur = l.design, R = D0.retired && st.look_flyer_note !== cur && cur === L.lookOf(st).design ? D0 : null, was = st.look_design_was || 'today';
+    const keyRow = D0.key && sub(`Picture of ${D0.name}`, h('div.le-row', h('span.le-mono', 'No. ' + L.keyOf(all())),
+        h('button.btn.sm', { type: 'button', 'data-key': '', onclick: () => set({ look_key: String(Math.floor(Math.random() * 1e9)) }) }, 'Another one'),
+        h('button.btn.sm.le-quiet', { type: 'button', disabled: !ch('look_key'), onclick: () => set({ look_key: norm('look_key', st.look_key) }) }, 'The live one')),
+      note(`Every number draws another ${cur === 'field' ? 'landscape' : cur === 'blueprint' ? 'machine' : 'figure'}; the same number always draws the same.`));
+    const bp = D0.paper && [sub('Machine', machineSel(l.machine)),
+      sub('Paper', seg('Paper', Object.entries(D0.paper).map(([v, [t]]) => [v, t]), () => look().paper, v => set({ look_paper: v === 'cyanotype' ? '' : v })))];
+    kids.push(sec('design', 'Design', D0.name, ch('look_design', 'look_key', 'look_machine', 'look_paper'),
+      R && h('div.le-warn', h('p', h('b', `${R.name} is retired. `), `Your page keeps it for as long as you like. ${L.DESIGNS[R.retired].name} takes its place: ${L.DESIGNS[R.retired].about.replace(/^./, x => x.toLowerCase())}`),
+        h('div.le-row', h('button.btn.sm.solid', { type: 'button', onclick: () => set({ look_design: R.retired }) }, `Try ${L.DESIGNS[R.retired].name}`),
+          h('button.btn.sm', { type: 'button', onclick: async () => { try { await api('admin/settings', { look_flyer_note: cur }); } catch (e) { return toast(`Not saved: ${e.message}`); }
+            st.look_flyer_note = S.site.settings.look_flyer_note = cur; draw(); } }, `Keep ${R.name}`))),
+      h('div.le-picks.le-n' + L.offered(L.lookOf(st).design).length, { role: 'group', 'aria-label': 'Design' }, L.offered(L.lookOf(st).design).map(d => pick(d === cur, lookThumb(L, d, l, mode), L.DESIGNS[d].name, { 'data-design': d, onclick: () => set({ look_design: d === 'today' ? '' : d }) }))),
+      h('p.le-lead', D0.about), keyRow, bp,
+      cur === 'tape' && note('Releases are split into Side A and Side B by themselves. Nothing to set.'),
+      cur === 'today' && note('Today has no settings of its own.'),
+      was !== cur && L.DESIGNS[was] && h('div.le-row', h('button.btn.sm', { type: 'button', onclick: () => set({ look_design: was === 'today' ? '' : was }) }, `Back to ${L.DESIGNS[was].name}`), h('span.le-note', `Your page had ${L.DESIGNS[was].name} before.`))));
+    /* 2. the palette */
+    const own = !!(l.mine.light || l.mine.dark);
+    kids.push(sec('palette', 'Palette', own ? 'Own colours' : tones ? `${D0.name}’s own` : L.PRESETS[l.preset].name, ch('look_preset') || ch('look_mine'),
+      h('div.le-picks.le-n5', { role: 'group', 'aria-label': 'Palette' }, Object.entries(L.PRESETS).map(([k, pr]) => pick(l.preset === k && !own, k === 'original' && D0.tones ? lookThumb(L, cur, { ...l, preset: 'original', accent: 'ember', mine: {} }, mode) : lookSwatch(pr[mode]),
+        k === 'original' && D0.tones ? D0.name : pr.name, { 'data-preset': k, onclick: () => set({ look_preset: k, look_mine: '' }) }))),
+      D0.tones && note(`${D0.name} brings its own colours. They stay while the palette is the first one and the accent is Ember.`),
+      !ph && sub('Your palettes', pals.length ? h('div.le-chips', pals.map(t => chip(t, own && L.sameTheme(t, L.themeOf({ preset: l.preset, accent: l.accent, mine: l.mine }))))) : note('None saved yet. Save the colours you mix with Save as preset.'))));
+    /* 3. the accent, and colours of one's own for the version the preview shows */
+    const fixes = [L.contrast(b.fg, b.bg) < L.MIN_TEXT && 'the text', L.contrast(b.acc, b.bg) < (l.design !== 'today' ? L.MIN_TEXT : L.MIN_ACCENT) && 'the accent'].filter(Boolean);
+    const ownRow = (k, t) => { const curC = m[k] || b[k], hex = h('input.le-hex', { type: 'text', value: m[k] || '', placeholder: curC, spellcheck: false, 'aria-label': `${t}, as #rrggbb`, 'data-ownhex': k,
+        onchange: e => { const v = e.target.value.trim(); if (!v || L.isHex(v)) setMine(k, v); else { e.target.setCustomValidity('A colour as # and six digits or letters, like #b5502f.'); e.target.reportValidity(); } } });
+      return h('label.le-fld', h('span', t), h('span.le-duo', h('input', { type: 'color', value: curC, 'data-own': k, 'aria-label': `${t}, pick`, onchange: e => setMine(k, e.target.value) }), hex),
+        h('button.btn.sm.le-quiet', { type: 'button', 'data-ownclear': k, disabled: !m[k], onclick: () => setMine(k, '') }, 'Clear')); };
+    kids.push(sec('accent', 'Accent and own colours', m.acc ? 'Own accent' : L.ACCENTS[l.accent][0], ch('look_accent') || ch('look_mine'),
+      h('div.le-dots', { role: 'group', 'aria-label': 'Accent' }, Object.entries(L.ACCENTS).map(([k, a]) => h('button.le-dot', { type: 'button', 'data-acc': k, title: a[0], 'aria-label': a[0], 'aria-pressed': String(l.accent === k && !m.acc), style: `--c:${a[mode === 'dark' ? 2 : 1]}`,
+        onclick: () => { const mm = mineOf(D); for (const md of ['light', 'dark']) if (mm[md]) { delete mm[md].acc; if (!Object.keys(mm[md]).length) delete mm[md]; } set({ look_accent: k, look_mine: Object.keys(mm).length ? JSON.stringify(mm) : '' }); } }))),
+      !ph && sub(`Own colours, ${mode} version`, ownRow('bg', 'Background'), ownRow('fg', 'Text'), ownRow('acc', 'Accent'),
+        h('p.le-read', { 'aria-live': 'polite' }, h('span', 'Text ', h('b' + (L.contrast(b.fg, b.bg) >= L.MIN_TEXT ? '.ok' : '.low'), L.contrast(b.fg, b.bg).toFixed(1) + ' : 1')), h('span', 'Accent ', h('b' + (L.contrast(b.acc, b.bg) >= L.MIN_ACCENT ? '.ok' : '.low'), L.contrast(b.acc, b.bg).toFixed(1) + ' : 1'))),
+        fixes.length > 0 && h('p.le-warn', `Your page shows ${fixes.join(' and ')} a little ${p.light ? 'darker' : 'lighter'}, so it can be read. The preview shows it that way too.`),
+        note(`Panels, lines and quiet text are worked out from these three. The ${mode === 'light' ? 'dark' : 'light'} version keeps its own: switch the preview to ${mode === 'light' ? 'Dark' : 'Light'} to set it.`))));
+    /* 4. the background */
+    const dimMax = Math.min(L.dimMax(l, 'light'), L.dimMax(l, 'dark')), dimOut = h('output', `${l.dim} %`), dimNote = note('');
+    const sayDim = v => { dimOut.textContent = `${v} %`; dimNote.textContent = v > dimMax ? `Your page stops at ${dimMax} %: with more, text could get hard to read on parts of a picture.` : 'At most 40 %: above that, text over the brightest or darkest part of a picture could not be read.'; };
+    sayDim(l.dim);
+    kids.push(sec('back', 'Background', backName(l.back), ch('look_back', 'look_back_v', 'look_dim'),
+      h('div.le-picks.le-n3', { role: 'group', 'aria-label': 'Background' }, ['none', 'grain', 'picture'].map(k => pick(l.back === k, `<svg viewBox="0 0 70 50" class="le-line" aria-hidden="true">${LOOK_BACK_ART[k]}</svg>`, backName(k),
+        { 'data-back': k, onclick: () => k === 'picture' && !l.backV ? upload() : set({ look_back: k }) }))),
+      l.back === 'picture' && [h('div.le-row', h('button.btn.sm', { type: 'button', onclick: upload }, 'Another picture'), h('span.le-note', 'JPEG, PNG or WebP. It is made smaller for the page.')),
+        h('div.le-slider', h('span', 'Strength'), range({ min: L.DIM[0], max: L.DIM[1], value: l.dim, label: 'How much of the picture shows',
+          oninput: v => { sayDim(v); D.look_dim = String(v); dress(); }, onchange: v => set({ look_dim: String(v) }) }), dimOut), dimNote]));
+    /* 5. the type */
+    if (!ph) kids.push(sec('type', 'Type', L.TYPES[l.type][0], ch('look_type'),
+      h('div.le-picks.le-n3', { role: 'group', 'aria-label': 'Type' }, Object.entries(L.TYPES).map(([k, [t, , f]]) => pick(l.type === k, `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${p.bg}"/><text x="10" y="33" font-size="22" font-weight="700" fill="${p.fg}" style="font-family:${f}">Aa</text></svg>`, t,
+        { 'data-type': k, onclick: () => set({ look_type: k }) }))),
+      h('p.le-lead', `${L.TYPES[l.type][1]}. Headings only; running text stays as it is.`),
+      l.design === 'signal' && note('Signal sets its headings in the system’s own type; your choice does not show there.')));
+    kids.push(h('p.le-hello.le-see', 'The order of the sections on your home page, and hiding one, is in ', h('a', { href: '/admin/sections' }, 'Sections'), '.'));
+    if (ph) kids.push(h('p.le-hello', 'Own colours, type and saved presets are in the full editor: open Look on a laptop or a wider screen.'));
+    setKids(body, kids);
+    body.scrollTop = y;
+    drawSave();
   }
-  draw();
-  /* the sun and moon in the header change the version too */
-  const mo = new MutationObserver(() => el.isConnected ? draw() : mo.disconnect());
-  mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  /* Blueprint's machine, in the site's own list */
+  const machineSel = v => select({ name: 'look_machine', value: v, 'aria-label': 'Machine', onchange: e => set({ look_machine: e.target.value }) }, [['', 'From your key'], ...Object.entries(L.MACHINES)]);
+  /* the save bar: the state in words, what is live, and one primary button */
+  function drawSave() {
+    const w = words(), n = changed().length && w.length;
+    setKids(bar, h('div.le-state',
+      n ? h('button.le-n', { type: 'button', 'aria-expanded': String(V.diff), 'aria-controls': 'le-diff', onclick: () => { V.diff = !V.diff; drawSave(); } }, h('i'), `${n === 1 ? '1 change' : n + ' changes'} not live yet`, admIc('next', '.le-go'))
+        : h('span.le-n.le-ok', h('i'), 'Everything here is live'),
+      n > 0 && V.diff && h('ul', { id: 'le-diff' }, w.map(x => h('li', x))),
+      h('small', 'Live now: ' + summary(st)),
+      n > 0 && h('button.btn.sm.le-quiet.le-undo', { type: 'button', onclick: () => { const was = { ...D }; D = liveSet(); keepDraft(); show(); draw();
+        toast('Back to what is live.', { label: 'Undo', run: () => { D = was; keepDraft(); show(); draw(); } }); } }, 'Back to live')),
+      h('div.le-acts', h('button.btn.solid', { type: 'button', id: 'le-live', disabled: !n, onclick: goLive }, 'Make it live'),
+        !phone() && h('button.btn', { type: 'button', onclick: savePreset }, 'Save as preset')));
+  }
+  /* Make it live: every changed setting in one request; then this admin wears it too */
+  async function goLive() {
+    const ks = changed(); if (!ks.length) return true;
+    const patch = Object.fromEntries(ks.map(k => [k, D[k]])), newDesign = ks.includes('look_design');
+    if (newDesign) patch.look_design_was = norm('look_design', st.look_design);
+    const btn = $('#le-live'); if (btn) btn.disabled = true;
+    try { await api('admin/settings', patch); } catch (e) { toast(`Not live: ${e.message}`); drawSave(); return false; }
+    Object.assign(st, patch); Object.assign(S.site.settings, patch); D = liveSet(); keepDraft();
+    ($('#look') || document.head.appendChild(h('style', { id: 'look' }))).textContent = L.lookCss(L.lookOf(st)); UP_INK = null;
+    $('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+    document.querySelectorAll('img[data-art]').forEach(im => { im.src = art(im.dataset.art); });
+    if (newDesign) document.documentElement.dataset.lookStale = '1';   // the page in this tab still has the design it was opened with
+    V.diff = false; draw();
+    toast('Live. Visitors see the new look now.', { label: 'See your page', run: () => location.assign('/') });
+    return true;
+  }
+  /* a picture: uploaded at once, but on the page only once the look with it is made live */
+  function upload() {
+    const f = h('input', { type: 'file', accept: 'image/*', onchange: async () => { const file = f.files[0]; if (!file) return;
+      toast('Uploading the picture…');
+      try { const r = await fetch('/api/admin/look/back', { method: 'PUT', headers: { 'X-Site': '1' }, body: await jpeg(file, 2000) }), j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || 'Upload failed');
+        set({ look_back: 'picture', look_back_v: String(j.v) }); toast('The picture is in the preview. Visitors see it once you make it live.');
+      } catch (e) { toast(`Not uploaded: ${e.message}`); } } });
+    f.click();
+  }
+  /* Save as preset: the colours, or the whole look, under a name; never live */
+  async function savePreset() {
+    const list = themes(), name = h('input', { type: 'text', maxLength: 30, autocomplete: 'off', 'aria-label': 'Name' }), whole = h('input', { type: 'radio', name: 'le-w', value: 'look' });
+    const colours = h('input', { type: 'radio', name: 'le-w', value: 'palette', checked: true });
+    const ok = await ask({ title: 'Save as preset', lead: 'Keep what you see under a name, to come back to it or try it again later. A preset is not live.',
+      body: [h('label.f', h('span', 'Name'), name), h('fieldset.le-what', h('legend.t-cap', 'What it keeps'),
+        h('label.le-opt', colours, h('span', 'The colours', h('small', 'Palette, accent and own colours, light and dark. Goes with any design.'))),
+        h('label.le-opt', whole, h('span', 'The whole look', h('small', 'The colours, the background and the type.'))))],
+      buttons: [{ label: 'Save preset', value: true, solid: true }] });
+    if (!ok) return;
+    const l = look(), t = L.themeOf({ name: name.value, preset: l.preset, accent: l.accent, mine: l.mine, ...(whole.checked ? { more: L.moreOf(all()) } : {}) });
+    const why = !t.name ? 'Give it a name.' : list.some(x => x.name.toLowerCase() === t.name.toLowerCase()) ? 'You have one with this name. Choose another.' : list.length >= L.MAX_THEMES ? `You have ${L.MAX_THEMES} already, the most there can be. Delete one first.` : '';
+    if (why) return toast(`Not saved: ${why}`);
+    saveThemes([...list, t], [`Saved “${t.name}”. It is in ${t.more ? 'Saved looks' : 'Your palettes'}; nothing went live.`]);
+  }
+  /* leaving with changes: one question, three answers */
+  S.hold = { at: location.pathname, dirty: () => changed().length > 0, ask: async go2 => {
+    const n = words().length || changed().length;
+    const v = await ask({ title: `${n === 1 ? '1 change is' : n + ' changes are'} not live`, lead: `If you leave now, they are gone. Your page keeps what is live: ${summary(st)}.`, cancel: 'Stay here',
+      buttons: [{ label: 'Leave without them', value: 'leave' }, { label: 'Make it live and go', value: 'live', solid: true }] });
+    if (v === 'leave') { D = liveSet(); keepDraft(); S.hold = null; go2(); }
+    else if (v === 'live' && await goLive()) { S.hold = null; go2(); } } };
+  narrow.onchange = () => { if (!el.isConnected) return narrow.onchange = null; V.size = phone() ? 'phone' : V.size; draw(); fit(); };
+  draw(); show();
+  /* the frame is as high as the window: measured from where it starts (the header above it) */
+  const tall = () => { if (!el.isConnected) return removeEventListener('resize', tall); el.style.setProperty('--le-y', Math.round(el.getBoundingClientRect().top + scrollY) + 'px'); };
+  addEventListener('resize', tall); requestAnimationFrame(tall);
   return el;
 }
 
@@ -6530,5 +6609,5 @@ addEventListener('drop', async e => {
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && UP && !UP.min && $('#modal').hidden && !DD) { e.stopPropagation(); if ($('.up-drop')) upDropHide(); else if (!UP.el.stop.hidden) upStopAsk(false); else upAskClose(); } }, true);   // before the site's own Escape: one Escape closes one thing, also when a dialog opens because of it
 addEventListener('resize', () => { if (UP) upPaint(true); });
-addEventListener('beforeunload', e => { if (UP && upBusy(UP)) { e.preventDefault(); e.returnValue = ''; } });   // leaving the site asks first
+addEventListener('beforeunload', e => { if ((UP && upBusy(UP)) || S.hold?.dirty()) { e.preventDefault(); e.returnValue = ''; } });   // leaving the site asks first
 new MutationObserver(() => { UP_INK = null; if (UP) upPaint(true); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
