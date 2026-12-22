@@ -19,11 +19,12 @@ const pp = await startPaypal(port + 3), su = await startSumup(port + 4);
 const mails = [];
 const mailer = http.createServer((q, r) => { let b = ''; q.on('data', x => b += x); q.on('end', () => { mails.push(JSON.parse(b || '{}')); r.writeHead(200, { 'content-type': 'application/json' }); r.end('{"id":"m1"}'); }); });
 await new Promise(ok => mailer.listen(port + 5, '127.0.0.1', ok));
-const site = await startSite(dir, { vars: { ...pp.vars, ...su.vars, RESEND_API_KEY: 'stand-in', MAIL_FROM: 'shop@example.com', MAIL_STANDIN: `http://127.0.0.1:${port + 5}` } });
-const OWNER = 'site_s=' + site.session;
+let site = await startSite(join(mkdtempSync(join(dir, 's-'))), { vars: { ...pp.vars, ...su.vars, RESEND_API_KEY: 'stand-in', MAIL_FROM: 'shop@example.com', MAIL_STANDIN: `http://127.0.0.1:${port + 5}` } });
+let OWNER = 'site_s=' + site.session;
 /* a request as someone: cookie '' is a stranger */
-const call = async (method, path, body, cookie = '') => {
-  const r = await fetch(site.front + path, { method, redirect: 'manual', headers: { 'X-Site': '1', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+const call = (method, path, body, cookie = '') => ask(method, path, body, cookie).catch(e => ({ status: 0, text: String(e), json: null, headers: new Headers() }));   // 0: no answer
+const ask = async (method, path, body, cookie = '') => {
+  const r = await fetch(site.front + path, { method, redirect: 'manual', signal: AbortSignal.timeout(20000), headers: { 'X-Site': '1', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch {}
   return { status: r.status, text, json, headers: r.headers };
 };
@@ -37,10 +38,11 @@ const mailTo = to => mails.filter(m => [].concat(m.to).includes(to));
 
 try {
   /* a release with two tracks, the shop on (test money through the stand-ins), a superfan pass for sale */
-  sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,price,date,created,updated) VALUES ('sh','sh','Saltwater Hymns','release','public','off','[]',500,'2026-05',1,1);
+  const seed = async () => { sql(`INSERT INTO playlists(id,slug,title,kind,visibility,download,links,price,date,created,updated) VALUES ('sh','sh','Saltwater Hymns','release','public','off','[]',500,'2026-05',1,1);
     INSERT INTO tracks(id,title,links,duration,lossless,flac_size,mp3_size,sale,price,created,updated) VALUES ('s1','Harbour Lights','[]',200,1,9,9,NULL,NULL,1,1),('s2','Paper Gulls','[]',200,1,9,9,NULL,NULL,1,1);
     INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES ('sh','s1',1),('sh','s2',2)`);
-  await site.api('POST', '/api/admin/settings', { shop: 'on', fan_price: '500', artist: 'Test Artist', legal_name: 'Test Person', legal_address: 'Street 1\n10000 Town', legal_email: 'artist@example.com' });
+  await site.api('POST', '/api/admin/settings', { shop: 'on', fan_price: '500', artist: 'Test Artist', legal_name: 'Test Person', legal_address: 'Street 1\n10000 Town', legal_email: 'artist@example.com' }); };
+  await seed();
 
   if (part('identity')) {
     console.log('\n1. A typed address is not who you are');
@@ -127,6 +129,33 @@ try {
     await site.api('POST', '/api/admin/role', { name: 'helper', rights: { listen: 1, share: 1 } });
     r = await call('GET', `/dl/s1?p=pv&k=${t3}`);
     check(r.status === 403, 'once their role loses downloads, their link downloads nothing', `${r.status}`);
+  }
+
+  if (part('money')) {
+    console.log('\n3. Test money gives nothing real to strangers');
+    /* a site in the cloud on test money: SumUp's sandbox keys, no stand-in on this computer */
+    await site.stop(); site = await startSite(mkdtempSync(join(dir, 's-')), { vars: { SUMUP_SANDBOX_API_KEY: 'sandbox-key', SUMUP_SANDBOX_MERCHANT_CODE: 'MSAND1' } }); OWNER = 'site_s=' + site.session;
+    await seed();
+    let r = await call('GET', '/api/p/sh');
+    check(r.status === 200 && !r.json.shop, 'a shop set to everyone on test money offers nothing to a stranger', JSON.stringify(r.json?.shop));
+    r = await call('POST', '/api/shop/tip', { cents: 300, by: 'sumup', email: 'x@example.com' });
+    check(r.status === 403, 'and takes no order from them', `${r.status} ${r.text.slice(0, 120)}`);
+    r = await call('GET', '/api/p/sh', null, OWNER);
+    check(!!r.json?.shop, 'while the artist, signed in, still sees the shop to try it', JSON.stringify(r.json?.shop).slice(0, 80));
+    /* orders paid with test money before (or while the shop was open): the files and the pass are for the artist alone */
+    const S1 = 'sandbox-order-token-000000001', S2 = 'sandbox-pass-token-0000000001';
+    sql(`INSERT INTO orders(token,status,env,kind,playlist_id,title,tier,cents,email,name,created,paid,expires,items,provider,paypal_id) VALUES
+      ('${S1}','paid','sandbox','release','sh','Saltwater Hymns','mp3',500,'stranger@example.com','Sam',${T},${T},${T + 30 * 86400},'["s1","s2"]','sumup','SUX1'),
+      ('${S2}','paid','sandbox','pass',NULL,'Pass','',500,'stranger2@example.com','Sam',${T},${T},${T + 30 * 86400},NULL,'sumup','SUX2')`);
+    r = await call('GET', `/dl/order/${S1}/t/s1`);
+    check(r.status === 403, 'a test-money order downloads nothing for a stranger', `${r.status} ${r.text.slice(0, 120)}`);
+    r = await call('GET', `/dl/order/${S1}/zip`);
+    check(r.status === 403, 'not as a zip either', String(r.status));
+    r = await call('GET', `/dl/order/${S1}/t/s1`, null, OWNER);
+    check(r.status !== 403, 'the artist signed in can still open it, to try the shop', String(r.status));
+    r = await call('GET', `/shop/return?o=${S2}`);
+    const made = sql(`SELECT fan_until FROM users WHERE email='stranger2@example.com'`)[0];
+    check(!made && !(r.headers.get('set-cookie') || '').includes('site_s='), 'a pass paid with test money makes no superfan', JSON.stringify(made));
   }
 } finally {
   await site.stop?.(); pp.stop?.(); su.stop?.(); mailer.close();

@@ -13,9 +13,10 @@ const dir = mkdtempSync(join(tmpdir(), 'mycel-homebuy-')), shots = process.env.S
 if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
-/* two made-up sandbox keys: buy buttons only show when the money in use has its keys. PayPal never accepts these, which
-   is what the admin's "can't open yet" needs; no live keys, so real money has none. */
-const site = await startSite(dir, { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret' } });
+/* two made-up sandbox keys: buy buttons only show when the money in use has its keys. They lead to a stand-in address on
+   this computer where nothing answers, which is what the admin's "can't open yet" needs, and which lets the shop open
+   to visitors on play money (in the cloud it is the artist's alone until real money); no live keys, so real money has none. */
+const site = await startSite(dir, { vars: { PAYPAL_SANDBOX_CLIENT_ID: 'made-up-id', PAYPAL_SANDBOX_SECRET: 'made-up-secret', PAYPAL_STANDIN: 'http://127.0.0.1:9' } });
 const sql = q => { const r = spawnSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', site.state, '-c', 'wrangler.example.jsonc', '--command', q], { cwd: new URL('../..', import.meta.url).pathname, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr || r.stdout); };
 try {
   const pl = (id, title, kind, price, date) => `('${id}','${id}','${title}','${kind}','public','off','[]',${price},'${date}',1,1)`;

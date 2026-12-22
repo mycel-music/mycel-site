@@ -1744,7 +1744,13 @@ const hasLossless = t => !!(t.lossless && t.flac_size);
 const FMT_NAME = { flac: 'FLAC', wav: 'WAV', aiff: 'AIFF', mp3: 'MP3' };
 const euro = cents => (cents / 100).toFixed(2).replace('.', ',') + ' €';
 const orderNo = o => `${new Date(o.created * 1000).getUTCFullYear()}-${String(o.id).padStart(4, '0')}`;
-async function shopOpen(c) { const s = await c.settings(); return s.shop === 'on' || (s.shop === 'admin' && await c.admin()); }
+/* "open to everyone" holds with real money only: on test money anyone can pay with a sandbox account or test card of
+   their own, and would get the real files. So on test money the shop is the artist's alone, as "only me" is, unless
+   every way to pay goes to a stand-in on this computer (the checks in tools/upload_test), where no stranger can pay */
+async function shopOpen(c) { const s = await c.settings(); return s.shop === 'on' && (s.shop_env === 'live' || localMoney(c.env)) || (s.shop !== 'off' && await c.admin()); }
+const localMoney = env => !!(standIn(env.PAYPAL_STANDIN) || standIn(env.SUMUP_STANDIN)) && (!ppKeys(env, 'sandbox')[0] || !!standIn(env.PAYPAL_STANDIN)) && (!suKeys(env, 'sandbox')[0] || !!standIn(env.SUMUP_STANDIN));
+/* an order paid with test money (or made by hand to try the shop) opens its files and its pass for the artist alone */
+const realOrder = async (c, o) => o.env === 'live' || localMoney(c.env) || await c.admin();
 /* may a buy button show? The shop is open for this visitor AND the money in use has its two keys. Without them every
    purchase would end in "Payments are not set up yet", so nothing is offered. Whether PayPal accepts the keys is asked
    in the admin (ppCheck), not on every page a visitor opens. */
@@ -2018,6 +2024,7 @@ async function passOf(c, o) {
   o = await c.first('SELECT * FROM orders WHERE id=?', o.id);   // read it fresh: the copy in hand may predate the grant, and a year must be given once
   if (!o || o.status !== 'paid') return null;
   if (o.user_id) return c.first('SELECT * FROM users WHERE id=?', o.user_id);
+  if (!await realOrder(c, o)) return null;   // test money makes no superfan; the artist trying it, signed in, gets the pass
   const u = await grantFan(c, o.email, o.name, o.id);   // SumUp's call and the buyer's return can arrive together
   return u && c.first('SELECT * FROM users WHERE id=(SELECT user_id FROM orders WHERE id=?)', o.id);
 }
@@ -2187,6 +2194,7 @@ async function orderOf(c, token, paidOnly = true) {
   if (!o) throw new Err(404, 'No such order.');
   if (paidOnly && o.status !== 'paid') throw new Err(403, 'This order is not paid.');
   if (paidOnly && o.expires && o.expires < now()) throw new Err(410, 'This download link has expired. Write to us and we send a new one.');
+  if (paidOnly && !await realOrder(c, o)) throw new Err(403, 'This order was paid with test money: its downloads open only for the artist, signed in.');
   return o;
 }
 /* the ids an order bought, or null for an order from before they were kept (migration 12) */
