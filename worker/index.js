@@ -597,16 +597,17 @@ function notify(c, subject, detail, push = subject) {
 
 /* ---------------------------------------------------------------- bot protection for every public form
    1. honeypot: a hidden field people never see and bots fill in
-   2. throttle: at most 8 sends per visitor in 10 minutes (30 for timestamped notes) (by a daily-salted hash of the IP, kept for a day)
+   2. throttle: at most 8 sends per visitor in 10 minutes (30 for timestamped notes) (by a daily-salted hash of the IP, an
+      IPv6 /64 as one, kept for a day). A send is written down before it is counted, so sends side by side all count
    3. Cloudflare Turnstile, when TURNSTILE_SECRET is set (mostly invisible, no puzzles) */
 /* who is sending, without knowing who: a hash of the IP that changes every day and only this site can make */
-const visitorKey = async c => hex(await crypto.subtle.digest('SHA-256', enc.encode((c.req.headers.get('cf-connecting-ip') || '') + new Date().toISOString().slice(0, 10) + secretOf(c.env)))).slice(0, 16);
+const visitorKey = async c => hex(await crypto.subtle.digest('SHA-256', enc.encode(ipOf(c) + new Date().toISOString().slice(0, 10) + secretOf(c.env)))).slice(0, 16);
 async function guard(c, b, max = 8, human = true) {
   if (b.website) throw new Err(400, 'Something went wrong — please reload the page.');
   const ip = c.req.headers.get('cf-connecting-ip') || '', k = await visitorKey(c);
-  const n = await c.first('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', k, now() - 600);
-  if (n.n >= max) throw new Err(429, 'Too many attempts — please try again in a few minutes.');
-  c.ex.waitUntil(c.batch([c.st('INSERT INTO throttle VALUES(?, ?)', k, now()), c.st('DELETE FROM throttle WHERE t<?', now() - 86400)]));
+  const [, [n]] = await c.batch([c.st('INSERT INTO throttle VALUES(?, ?)', k, now()), c.st('SELECT COUNT(*) AS n FROM throttle WHERE k=? AND t>?', k, now() - 600)]);
+  c.ex.waitUntil(c.run('DELETE FROM throttle WHERE t<?', now() - 86400).catch(() => {}));
+  if (n.n > max) throw new Err(429, 'Too many attempts — please try again in a few minutes.');
   if (human && c.env.TURNSTILE_SECRET) {
     const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',
       { method: 'POST', body: new URLSearchParams({ secret: c.env.TURNSTILE_SECRET, response: String(b.ts || ''), remoteip: ip }) });
@@ -616,13 +617,19 @@ async function guard(c, b, max = 8, human = true) {
 }
 
 /* mailing list with double opt-in: an address only counts once its owner clicked the link in the confirmation mail */
+const SUB_DAY = 100;
 async function apiSubscribe(c) {
   const b = await c.body();
   await guard(c, b);
   const email = normEmail(b.email);
-  const old = await c.first('SELECT status FROM subscribers WHERE email=?', email);
+  const old = await c.first('SELECT status, created FROM subscribers WHERE email=?', email);
   if (old && old.status === 'confirmed') return json({ status: 'confirmed' });
-  const token = rid(18), canMail = mailer(c.env);
+  const canMail = mailer(c.env);
+  /* the form must not become a way to mail strangers: one confirmation mail per address a day, and SUB_DAY in all */
+  if (canMail && old && old.status === 'pending' && old.created > now() - 86400) return json({ status: 'check-inbox' });
+  if (canMail && (await c.first("SELECT COUNT(*) AS n FROM subscribers WHERE created > ? AND status='pending'", now() - 86400)).n >= SUB_DAY)
+    throw new Err(429, 'Many people signed up today. Please try again tomorrow.');
+  const token = rid(18);
   await c.run(`INSERT INTO subscribers(email, status, token, source, created) VALUES(?,?,?,?,?)
     ON CONFLICT(email) DO UPDATE SET status=excluded.status, token=excluded.token, created=excluded.created`, email, canMail ? 'pending' : 'unconfirmed', token, String(b.source || 'site').slice(0, 40), now());
   if (!canMail) return json({ status: 'added' });
@@ -994,6 +1001,7 @@ async function apiListen(c) {
   const tag = w && w.id && w.role !== FAN_ROLE ? 'u:' + w.id : null;   // a team member: under their name (superfans count without one)
   const id = String(b.id || ''), sec = Math.max(0, Math.min(+b.sec || 0, 7200)), max = Math.max(0, +b.max || 0), dur = Math.max(0, +b.dur || 0);
   if (!/^[\w-]{12,40}$/.test(id) || sec < 3) return json({ ok: true });
+  if (often(c, 'listen', 120, 3600) || often(c, 'listen:' + id, 40, 3600) || fresh(c, id)) return json({ ok: true });   // a brake, see often()
   const p = await visible(c, String(b.slug || ''));
   await c.run(`INSERT INTO listens(id, playlist_id, track_id, share, seconds, maxpos, dur, done, created, updated)
     SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM playlist_tracks WHERE playlist_id=? AND track_id=?)
@@ -1067,14 +1075,24 @@ async function admSupporter(c, slug) {
 
 /* Search across tracks for the search box: titles and artists of tracks on public releases (you: on every release).
    Releases, mixes, dates and merch the page already has and searches itself. */
+/* search: visitors search the public tracks, read once per Worker and change (ver) and kept, so a search reads no rows
+   however often it is asked; the admin searches everything, live */
+let SEARCH = null;
 async function apiSearch(c) {
   const q = String(c.q.get('q') || '').trim().toLowerCase().slice(0, 60);
   if (q.length < 2) return json({ tracks: [] });
   const admin = await c.admin(), like = '%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%';
-  const rows = await c.all(`SELECT t.id, t.title, t.artist, t.duration, t.cover, p.slug, p.title AS ptitle, p.cover AS pcover FROM tracks t
-    JOIN playlist_tracks pt ON pt.track_id = t.id JOIN playlists p ON p.id = pt.playlist_id
-    WHERE (LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.artist, '')) LIKE ? ESCAPE '\\')${admin ? '' : " AND p.visibility = 'public'"}
+  const sql = `SELECT t.id, t.title, t.artist, t.duration, t.cover, p.slug, p.title AS ptitle, p.cover AS pcover FROM tracks t
+    JOIN playlist_tracks pt ON pt.track_id = t.id JOIN playlists p ON p.id = pt.playlist_id`;
+  let rows;
+  if (admin) rows = await c.all(`${sql} WHERE (LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.artist, '')) LIKE ? ESCAPE '\\')
     ORDER BY (LOWER(t.title) LIKE ? ESCAPE '\\') DESC, p.created DESC LIMIT 60`, like, like, q.replace(/[%_\\]/g, m => '\\' + m) + '%');
+  else {
+    if (!SEARCH || SEARCH.ver !== c._ver || c._ver == null) SEARCH = { ver: c._ver, rows: await c.all(`${sql} WHERE p.visibility = 'public' ORDER BY p.created DESC`) };
+    const low = r => String(r.title || '').toLowerCase(), hit = r => low(r).includes(q) || String(r.artist || '').toLowerCase().includes(q);
+    const found = SEARCH.rows.filter(hit);
+    rows = [...found.filter(r => low(r).startsWith(q)), ...found.filter(r => !low(r).startsWith(q))].slice(0, 60);
+  }
   const seen = new Set();
   return json({ tracks: rows.filter(r => !seen.has(r.id) && seen.add(r.id)).slice(0, 20) });
 }
@@ -3576,10 +3594,31 @@ async function shell(c) {
    for that batch and forwards to the home page. Nothing about the person is stored: no IP, no cookie, no device.
    Bots and link previews are forwarded without counting. */
 const BOTS = /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|telegram|slack|discord|curl|wget|python|headless/i;
+/* Brakes that cost no rows: what one address (an IPv6 /64 as one) did lately, kept in this Worker's memory. A play counts
+   once per track and address in half an hour, a QR scan once per batch in an hour; one address sends at most 120 play
+   reports an hour and starts at most NEW_LISTENS new ones. A Worker forgets on restart and others keep their own count,
+   so it is a brake on one address flooding the site, not an exact count. */
+const HITS = new Map(), NEW_LISTENS = 30, QR_TAGS = 20;
+function often(c, what, max, secs) {
+  const k = what + '|' + ipOf(c), t = now();
+  let e = HITS.get(k);
+  if (!e || e.until < t) { if (HITS.size > 50000) for (const [x, v] of HITS) if (v.until < t || HITS.size > 40000) HITS.delete(x); e = { n: 0, until: t + secs }; HITS.set(k, e); }
+  return ++e.n > max;
+}
+function fresh(c, id) {   // a listen id this address has not sent before: at most NEW_LISTENS an hour
+  const k = 'ids|' + ipOf(c), t = now();
+  let e = HITS.get(k);
+  if (!e || e.until < t) { e = { ids: new Set(), until: t + 3600 }; HITS.set(k, e); }
+  if (e.ids.has(id)) return false;
+  if (e.ids.size >= NEW_LISTENS) return true;
+  e.ids.add(id); return false;
+}
 async function qrScan(c, tag) {
   tag = String(tag || 'sticker').toLowerCase().slice(0, 30);
-  if (await c.on('qr') && !BOTS.test(c.req.headers.get('user-agent') || '')) c.ex.waitUntil(c.run(
-    'INSERT INTO scans(day, tag, n) VALUES(?,?,1) ON CONFLICT(day, tag) DO UPDATE SET n = n + 1', new Date().toISOString().slice(0, 10), tag).catch(() => {}));
+  const day = new Date().toISOString().slice(0, 10);   // a new batch name counts while the day has fewer than QR_TAGS, else as "other"
+  if (await c.on('qr') && !BOTS.test(c.req.headers.get('user-agent') || '') && !often(c, 'q:' + tag, 1, 3600) && !often(c, 'q', 10, 3600)) c.ex.waitUntil(c.run(
+    `INSERT INTO scans(day, tag, n) SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM scans WHERE day=? AND tag=?) OR (SELECT COUNT(*) FROM scans WHERE day=?) < ${QR_TAGS} THEN ? ELSE 'other' END, 1
+     ON CONFLICT(day, tag) DO UPDATE SET n = n + 1`, day, day, tag, day, tag).catch(() => {}));
   return new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } });
 }
 /* Every play of a release for its stats panel: when, which track, who (a team member or a link holder by name,
@@ -3894,7 +3933,7 @@ const ROUTES = [
     const csv = ['email,confirmed,unsubscribe_link', ...rows.map(r => `${r.email},${new Date(r.confirmed * 1000).toISOString().slice(0, 10)},${c.url.origin}/api/unsubscribe?t=${r.token}`)].join('\r\n');
     return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="${fileSlug(c)}-mailing-list.csv"' } });
   }, true),
-  R('POST', '/api/play/([\\w-]+)', async (c, id) => { c.ex.waitUntil(c.run('UPDATE tracks SET plays=plays+1 WHERE id=?', id)); return json({ ok: true }); }),
+  R('POST', '/api/play/([\\w-]+)', async (c, id) => { if (!often(c, 'play:' + id, 1, 1800) && !often(c, 'play', 60, 3600)) c.ex.waitUntil(c.run('UPDATE tracks SET plays=plays+1 WHERE id=?', id)); return json({ ok: true }); }),
   R('GET', '/media/s/([\\w-]+)', async (c, id) => { if (!await canStream(c, id)) throw new Err(404, 'not found'); return serveObject(c, `audio/${id}.mp3`, { type: 'audio/mpeg' }); }),
   R('GET', '/media/sup/([\\w-]+)\\.jpg', (c, n) => serveObject(c, `supporters/${n}.jpg`, { cache: 'public, max-age=31536000, immutable', type: 'image/jpeg' })),
   R('GET', '/api/search', apiSearch),
@@ -4019,13 +4058,18 @@ const ROUTES = [
    the page this Worker or this data centre already made. In this Worker's memory first, then in Cloudflare's cache
    (which does nothing on a *.workers.dev address, only on the artist's own domain). A copy of each page's last good
    version stays a week, for the day the database refuses (dbDown below). Plays, scans, orders and links are never kept. */
+const PUB_Q = ['g', 'look', 'lkey', 'peaks'];   // read by apiPlaylist (a promo grant), shell (a look tried out) and apiRadio
 const PUB = new Map(), PUB_MAX = 300, PUB_FRESH = 600, PUB_LAST = 7 * 86400;
 const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
 function pubKey(c, method) {
   if (method !== 'GET' || c.sess() || c.req.headers.get('authorization') || !pubPaths.test(c.url.pathname)) return null;
   const q = c.url.searchParams;
   if (q.has('k') || q.has('o')) return null;
-  const u = new URL(c.url); if (u.search === '?') u.search = '';   // '/api/p/x?' and '/api/p/x' are one page
+  /* only what a public page reads makes it another page; anything else (?fbclid=…, or made up to miss the kept page
+     and read the database every time) is left out, also for the page itself, so the kept page is its answer */
+  const u = new URL(c.url), keep = PUB_Q.filter(k => q.has(k)).map(k => [k, q.get(k)]);
+  u.search = keep.length ? '?' + new URLSearchParams(keep) : '';
+  c.url = u; c.q = u.searchParams;
   return u.href;
 }
 const pubReq = (key, tag) => new Request(key + (key.includes('?') ? '&' : '?') + '__kept=' + tag);

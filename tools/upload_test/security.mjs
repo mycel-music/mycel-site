@@ -9,6 +9,7 @@ import http from 'node:http';
 import { startSite } from './site.mjs';
 import { startPaypal } from './paypal.mjs';
 import { startSumup } from './sumup.mjs';
+import { CFG } from '../d1_reads/run.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'mycel-security-')), port = +process.env.TEST_PORT || 8797;
 let n = 0, bad = 0;
@@ -19,7 +20,7 @@ const pp = await startPaypal(port + 3), su = await startSumup(port + 4);
 const mails = [];
 const mailer = http.createServer((q, r) => { let b = ''; q.on('data', x => b += x); q.on('end', () => { mails.push(JSON.parse(b || '{}')); r.writeHead(200, { 'content-type': 'application/json' }); r.end('{"id":"m1"}'); }); });
 await new Promise(ok => mailer.listen(port + 5, '127.0.0.1', ok));
-let site = await startSite(join(mkdtempSync(join(dir, 's-'))), { vars: { ...pp.vars, ...su.vars, RESEND_API_KEY: 'stand-in', MAIL_FROM: 'shop@example.com', MAIL_STANDIN: `http://127.0.0.1:${port + 5}` } });
+let site = await startSite(join(mkdtempSync(join(dir, 's-'))), { config: CFG, vars: { ...pp.vars, ...su.vars, RESEND_API_KEY: 'stand-in', MAIL_FROM: 'shop@example.com', MAIL_STANDIN: `http://127.0.0.1:${port + 5}` } });
 let OWNER = 'site_s=' + site.session;
 /* a request as someone: cookie '' is a stranger */
 const call = (method, path, body, cookie = '', more) => ask(method, path, body, cookie, more).catch(e => ({ status: 0, text: String(e), json: null, headers: new Headers() }));   // 0: no answer
@@ -160,6 +161,53 @@ try {
     const before = sql(`SELECT COUNT(*) AS n FROM throttle`)[0].n;
     await call('GET', '/api/site'); await call('GET', '/api/p/sh');
     check(sql(`SELECT COUNT(*) AS n FROM throttle`)[0].n === before, 'page views write nothing to the guess counter');
+    await calm();
+  }
+
+  if (part('allowance')) {
+    console.log('\n5. Brakes on the day’s allowance');
+    await calm();
+    const rows = async f => { await fetch(site.base + '/__rows'); await f(); return (await (await fetch(site.base + '/__rows')).json()).reduce((a, q) => a + (q.read || 0) + (q.written || 0), 0); };
+    await call('GET', '/api/p/sh'); await call('GET', '/api/p/sh');   // kept from here on
+    const made = await rows(async () => { for (let i = 0; i < 5; i++) await call('GET', `/api/p/sh?x=${i}${Math.random()}`); });
+    check(made <= 5 * 3, 'a made-up query string gets the kept page, not a fresh read of the database', `${made} rows for 5 requests`);
+    const grant = await call('GET', '/api/p/sh?g=not-a-grant&utm=1');
+    check(grant.status === 200, 'a query a page reads (a promo grant) is still passed on');
+    /* search: a visitor's searches read the public tracks once, not on every search */
+    await call('GET', '/api/search?q=ha');
+    const searched = await rows(async () => { for (const q of ['har', 'pap', 'gul', 'zz', 'lig']) await call('GET', '/api/search?q=' + q); });
+    check(searched <= 5 * 3, 'five searches by a visitor read (almost) nothing', `${searched} rows`);
+    const found = await call('GET', '/api/search?q=harb');
+    check(found.json?.tracks?.[0]?.title === 'Harbour Lights', 'and still find the track', JSON.stringify(found.json).slice(0, 120));
+    /* plays: one count per track and address in half an hour */
+    const plays = () => sql(`SELECT plays FROM tracks WHERE id='s1'`)[0].plays;
+    const p0 = plays(), ip = { 'cf-connecting-ip': '203.0.113.20' };
+    for (let i = 0; i < 20; i++) await call('POST', '/api/play/s1', {}, '', ip);
+    await new Promise(r => setTimeout(r, 600));
+    check(plays() - p0 === 1, 'twenty play counts for one track from one address count once', `${plays() - p0}`);
+    await call('POST', '/api/play/s1', {}, '', { 'cf-connecting-ip': '203.0.113.21' }); await new Promise(r => setTimeout(r, 600));
+    check(plays() - p0 === 2, 'another address counts again', `${plays() - p0}`);
+    /* listens: one address cannot fill the table with made-up plays */
+    const n0 = sql(`SELECT COUNT(*) AS n FROM listens`)[0].n;
+    for (let i = 0; i < 80; i++) await call('POST', '/api/listen', { id: 'fake-listen-' + String(i).padStart(6, '0'), slug: 'sh', track: 's1', sec: 30, max: 30, dur: 200 }, '', ip);
+    const n1 = sql(`SELECT COUNT(*) AS n FROM listens`)[0].n - n0;
+    check(n1 <= 30, 'eighty made-up plays from one address make at most thirty rows', `${n1}`);
+    /* QR scans: a scan counts once per batch and address an hour; made-up batch names stop at twenty a day */
+    for (let i = 0; i < 40; i++) await call('GET', '/q/batch' + i, null, '', { 'cf-connecting-ip': `198.51.100.${i + 1}` });
+    await new Promise(r => setTimeout(r, 800));
+    const tags = sql(`SELECT COUNT(*) AS n FROM scans`)[0].n;
+    check(tags <= 21, 'forty made-up batch names make at most twenty rows and “other”', `${tags}`);
+    for (let i = 0; i < 10; i++) await call('GET', '/q/batch0', null, '', { 'cf-connecting-ip': '198.51.100.1' });
+    await new Promise(r => setTimeout(r, 800));
+    check(sql(`SELECT n FROM scans WHERE tag='batch0'`)[0]?.n === 1, 'and one address scanning ten times counts once', JSON.stringify(sql(`SELECT n FROM scans WHERE tag='batch0'`)));
+    /* the form throttle counts sends side by side, and one IPv6 /64 is one sender */
+    await calm();
+    const side = await Promise.all(Array.from({ length: 16 }, (_, i) => call('POST', '/api/subscribe', { email: `fan${i}@example.com` }, '', { 'cf-connecting-ip': `2001:db8:5:6:${i + 1}::9` })));
+    check(side.filter(r => r.status === 429).length >= 8, 'sixteen subscribes at once from one IPv6 /64: at most eight go through', side.map(r => r.status).join());
+    /* the subscribe form mails one address once a day */
+    await calm(); mails.length = 0;
+    for (let i = 0; i < 3; i++) { await call('POST', '/api/subscribe', { email: 'stranger@example.com' }, '', { 'cf-connecting-ip': `192.0.2.${100 + i}` }); }
+    check(mailTo('stranger@example.com').length === 1, 'asking three times for the same address sends it one mail', String(mailTo('stranger@example.com').length));
     await calm();
   }
 
