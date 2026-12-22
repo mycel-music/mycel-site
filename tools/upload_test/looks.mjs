@@ -22,7 +22,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
 
-const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape'].filter(l => !process.env.ONLY || process.env.ONLY.split(',').includes(l));
+const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape', 'blueprint'].filter(l => !process.env.ONLY || process.env.ONLY.split(',').includes(l));
 /* what the cart holds on every page: the whole first release and one track of the second */
 const CART = [{ id: 'pl-under-the-orchard', track: null, tier: 'mp3', cents: 800, name: 'Under the Orchard', rel: 'Under the Orchard' },
   { id: 'pl-damp-light', track: 'demo0006', tier: 'mp3', cents: 150, name: 'Damp Light', rel: 'Damp Light' }];
@@ -238,15 +238,27 @@ async function design(page, at, look, name, was, sz) {
     /* the drawing itself: a canvas where the design has one (Signal's play box beside it holds an SVG icon, not a drawing) */
     const withCanvas = page.locator('[data-look-own]').filter({ has: page.locator('canvas') });
     const own = (await withCanvas.count() ? withCanvas : page.locator('[data-look-own]').filter({ has: page.locator('svg') })).first();
-    if (['field', 'signal', 'tape'].includes(look) && await own.count()) {
+    if (['field', 'signal', 'tape', 'blueprint'].includes(look) && await own.count()) {
       await page.locator('.feat .btn.solid').first().click(); await page.waitForTimeout(1000);
       const at1 = async p => { await page.evaluate(p => { const a = document.querySelector('body > audio'); a.pause(); a.currentTime = a.duration * p; }, p); await page.waitForTimeout(500); await own.scrollIntoViewIfNeeded(); return own.screenshot(); };
       check(Buffer.compare(await at1(.1), await at1(.9)) !== 0, `${at}: the drawing follows the song`);
     }
-    if (['field', 'signal'].includes(look)) {
+    if (['field', 'signal', 'blueprint'].includes(look)) {
       const pic = async k => { await page.goto(`${page.url().split('?')[0]}?look=${look}&lkey=${k}`); await page.waitForLoadState('networkidle'); await page.waitForTimeout(600);
-        const o = page.locator('[data-look-own]').filter({ has: page.locator('canvas') }).first(); await o.scrollIntoViewIfNeeded(); return o.screenshot(); };
+        const o = page.locator(look === 'blueprint' ? '[data-look-own="bp-figure"] .bp-draw' : '[data-look-own]').filter({ has: page.locator(look === 'blueprint' ? 'svg' : 'canvas') }).first();
+        if (look === 'blueprint' && !await page.locator('[data-look-own="bp-figure"] .bp-draw').count()) return page.screenshot();
+        await o.scrollIntoViewIfNeeded(); return o.screenshot(); };
       check(Buffer.compare(await pic(11), await pic(12)) !== 0, `${at}: another key draws another picture`);
+      /* Blueprint: keys 6 and 30 deal the same machine type (bellows organ); each is still an individual of it */
+      if (look === 'blueprint') {
+        const kind = async () => page.locator('.bp-ty').textContent();
+        const [a, ka] = [await pic(6), await kind()], [b, kb] = [await pic(30), await kind()];
+        check(ka === kb && Buffer.compare(a, b) !== 0, `${at}: two keys of one machine type draw two machines`, `${ka} / ${kb}`);
+        /* the parts list is the drawing's balloons, and a track that plays is the one yellow balloon */
+        check(await page.locator('.bp-fig .bp-bal').count() === Math.min(5, await page.locator('.feat .tracks .row').count()), `${at}: a balloon for every track of the release (five assemblies past five)`);
+        await page.locator('.bp-tab[data-v="plan"]').click(); await page.waitForTimeout(200);
+        check(await page.locator('.bp-fig').getAttribute('data-view') === 'plan' && await page.locator('.bp-tab[data-v="plan"]').getAttribute('aria-pressed') === 'true', `${at}: the Plan tab shows the plan`);
+      }
     }
   }
   if (name === 'locked') check(await page.getByRole('button', { name: /superfan/i }).first().isVisible().catch(() => false), `${at}: a locked release says how to open it`);

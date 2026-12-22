@@ -37,9 +37,18 @@ export const DESIGNS = {
   today: { name: 'Today', about: 'Quiet paper and ink: your page as it has always been.' },
   field: { name: 'Field', about: 'Your own stretch of land at the head of the page. The sun crosses it as a song plays.', key: true },
   signal: { name: 'Signal', about: 'A listening station: the playing song leads, drawn as a figure of its own, with a round time dial.', key: true, tones: ['#edfbff', '#111833', '#095fe2'] },
-  flyer: { name: 'Flyer', about: 'A gig bill: big type, a cut-out moth, the dates up front and scissors on the seek line.', tones: ['#e1ff51', '#15151a', '#c3132d'] },
+  /* retired: no longer offered, but a site that has it keeps it (Admin → Look offers Blueprint once) */
+  flyer: { name: 'Flyer', about: 'A gig bill: big type, a cut-out moth, the dates up front and scissors on the seek line.', tones: ['#e1ff51', '#15151a', '#c3132d'], retired: 'blueprint' },
   tape: { name: 'Tape', about: 'A dubbing desk: your name on a cassette that winds as the music plays, the songs in sides.', tones: ['#e8e5db', '#202124', '#c83613'] },
+  /* the paper decides the tones: cyanotype (white line on blue, also in the light version) or drafting film (blue line on pale
+     film in the light version, the blue sheet in the dark one) */
+  blueprint: { name: 'Blueprint', about: 'A drawing sheet: a sound machine of your own, drawn in as a song plays, the songs its parts list.', key: true,
+    tones: ['#123f96', '#eef4ff', '#ffd84a'], paper: { cyanotype: ['Cyanotype', ['#123f96', '#eef4ff', '#ffd84a']], film: ['Drafting film', ['#f2f1ea', '#163f86', '#8a5c00']] } },
 };
+/* Blueprint's machine: drawn from the key (one of the first six), or one the artist picked; the projector is only ever picked */
+export const MACHINES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic projector' };
+/* the designs one may choose now: a retired one only while it is the site's own */
+export const offered = cur => Object.keys(DESIGNS).filter(d => !DESIGNS[d].retired || d === cur);
 /* a look's own colours for the dark version, made from its light ones: the text colour deepened to the background, the
    paper lightened to the text, the accent lifted */
 const toneOf = (t, mode) => mode === 'light' ? t : [mix(lum(t[0]) < .28 ? t[0] : t[1], '#000000', .53), mix(t[0], '#ffffff', .76), mix(t[2], '#ffffff', .3)];
@@ -81,6 +90,7 @@ export function lookOf(st = {}) {
     mine: { light: own(mine.light), dark: own(mine.dark) },
     back: BACKS.includes(st.look_back) ? st.look_back : 'none', backV: /^\d{1,16}$/.test(st.look_back_v || '') ? st.look_back_v : '',
     type: TYPES[st.look_type] ? st.look_type : 'swiss', design: DESIGNS[st.look_design] ? st.look_design : 'today',
+    machine: Object.hasOwn(MACHINES, st.look_machine || '') ? st.look_machine : '', paper: Object.hasOwn(DESIGNS.blueprint.paper, st.look_paper || '') ? st.look_paper : 'cyanotype',
     dim: Math.min(DIM[1], Math.max(DIM[0], Math.round(+st.look_dim) || DIM[2])),   // how much of the picture shows, in percent
     order: [...first, ...keys.filter(k => !first.includes(k))], hidden: [...new Set(list(st.look_hidden))],
   };
@@ -96,7 +106,8 @@ export function basics(look, mode) {
   return { bg: m.bg || (t ? t[0] : p[0]), fg: m.fg || (t ? t[1] : p[2]), acc: m.acc || (ta ? t[2] : ACCENTS[look.accent][mode === 'dark' ? 2 : 1]), ownBase: !!(m.bg || m.fg || t), ownAcc: !!m.acc };
 }
 /* the look's own colours, while the artist keeps Original */
-const toneSet = (look, mode) => look.preset === 'original' && DESIGNS[look.design]?.tones ? toneOf(DESIGNS[look.design].tones, mode) : null;
+const tonesOf = look => { const D = DESIGNS[look.design]; return D?.paper ? (D.paper[look.paper] || D.paper.cyanotype)[1] : D?.tones; };
+const toneSet = (look, mode) => look.preset === 'original' && tonesOf(look) ? toneOf(tonesOf(look), mode) : null;
 /* Every colour token of one mode. Whatever was saved, the text and the accent come out readable.
    asIs: for the editor's preview, which shows colours as they were picked, readable or not. */
 export function palette(look, mode, asIs) {
@@ -138,6 +149,8 @@ export function lookCss(look) {
     if (set.length) out.push(`${mode === 'light' ? ':root,' : ''}:root[data-theme="${mode}"]{${set.join(';')}}`);
   }
   if (look.type !== 'swiss') out.push(`:root{--f-head:${TYPES[look.type][2]}}`);
+  /* Blueprint's own settings, for its script (static/looks/blueprint.js): a name from a fixed list, never the saved text */
+  if (look.design === 'blueprint') out.push(`:root{--bp-machine:${look.machine || 'key'};--bp-paper:${look.paper}}`);
   if (look.back === 'grain') out.push('body{background-image:var(--grain)}');
   /* the picture stays put behind the page and is dimmed towards the background colour, so the text keeps its contrast */
   if (look.back === 'picture') { const veil = m => { const v = 100 - dimOf(look, m); return `--veil:color-mix(in srgb,var(--bg) ${v}%,transparent)`; };
@@ -187,6 +200,9 @@ export function checkSetting(key, value) {
   if (key === 'look_type') return TYPES[v] ? v : bad('Unknown type.');
   if (key === 'look_design' || key === 'look_design_was') return !v || DESIGNS[v] ? (v === 'today' ? '' : v) : bad('Unknown look.');
   if (key === 'look_key') return /^\d{0,9}$/.test(v) ? v : bad('The key of a picture is a whole number.');
+  if (key === 'look_machine') return !v || Object.hasOwn(MACHINES, v) ? v : bad('Unknown machine.');
+  if (key === 'look_paper') return !v || Object.hasOwn(DESIGNS.blueprint.paper, v) ? (v === 'cyanotype' ? '' : v) : bad('Unknown paper.');
+  if (key === 'look_flyer_note') return !v || DESIGNS[v]?.retired && Object.hasOwn(DESIGNS, v) ? v : bad('Unknown design.');   // the retired design whose note was answered
   if (key === 'look_back') return BACKS.includes(v) ? v : bad('Unknown background.');
   if (key === 'look_back_v') return /^\d{0,16}$/.test(v) ? v : bad('Bad picture version.');
   if (key === 'look_order' || key === 'look_hidden') return list();

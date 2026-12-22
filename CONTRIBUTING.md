@@ -146,8 +146,9 @@ in every change.
   or a colour token, run `PLAYWRIGHT=<folder of playwright-core> node tools/upload_test/look.mjs`. The themes an artist
   saves (`look_themes`) and their last own mix (`look_custom`) go to the owner's browser only (`OWNER_SETTINGS` in the worker). No artist's own
   look belongs in the presets.
-- **The page's design** (Today, Field, Signal, Flyer, Tape; `DESIGNS` in `look.js`, the setting `look_design`, chosen in
-  Admin → Look with `designPicker()`) is separate from its colours, which go with every design. Today writes nothing:
+- **The page's design** (Today, Field, Signal, Tape, Blueprint; `DESIGNS` in `look.js`, the setting `look_design`, chosen in
+  Admin → Look with `designPicker()`; Flyer is retired: `retired` in its entry keeps it on a page that has it and out of
+  everyone else's row, `offered()`) is separate from its colours, which go with every design. Today writes nothing:
   the page is then exactly as before, pixel for pixel. Another design is a stylesheet and a script of its own,
   `static/looks/<name>.css` and `.js`, which the worker loads only when it is chosen (`designed()`), on top of
   `static/looks/base.css` and `base.js`. They never change what `app.js` draws: `base.js` names the page's parts

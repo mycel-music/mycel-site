@@ -58,6 +58,11 @@ console.log('the rules (static/look.js)');
     const fail = defs.filter(([k, v]) => { try { L.checkSetting(k, v); return false; } catch { return true; } }).map(([k]) => k);
     let unknown = false; try { L.checkSetting('look_new_thing', '}body{display:none'); } catch { unknown = true; }
     check(defs.length >= 14 && !fail.length && unknown, 'each look setting with its standard value passes its own rule, and a look setting without a rule is refused', `${defs.length} settings, failing: ${fail.join()}, unknown refused: ${unknown}`); }
+  { /* Blueprint's two settings and the answered Flyer note: each its own rule */
+    const ok = (k, v) => { try { return L.checkSetting(k, v); } catch { return null; } };
+    const good = ok('look_machine', 'subsonic') === 'subsonic' && ok('look_machine', '') === '' && ok('look_paper', 'film') === 'film' && ok('look_paper', 'cyanotype') === '' && ok('look_flyer_note', 'flyer') === 'flyer' && ok('look_flyer_note', '') === '';
+    const refused = [['look_machine', 'toString'], ['look_machine', 'kazoo'], ['look_paper', 'constructor'], ['look_paper', 'vellum'], ['look_flyer_note', 'field'], ['look_flyer_note', 'seen'], ['look_flyer_note', '__proto__']].every(([k, v]) => ok(k, v) === null);
+    check(good && refused, 'the machine, the paper and the answered Flyer note take only their own values'); }
   check(!no.length && L.checkSetting('look_order', 'bio,music') === 'bio,music' && L.checkSetting('look_mine', '{"dark":{"bg":"#ABCDEF"}}') === '{"dark":{"bg":"#abcdef"}}', 'values a setting cannot have are refused', no.join());
 }
 

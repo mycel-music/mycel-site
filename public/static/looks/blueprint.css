@@ -1,0 +1,170 @@
+/* Blueprint (static/look.js, DESIGNS.blueprint; blueprint.js draws the sheet's border and the machine). A drawing sheet:
+   solid paper without seams or texture (the linework is the texture), thin rules, labels in drafting capitals (mono, not a
+   stencil: words stay readable), the release that leads as the machine and its parts list, the catalogue as a drawing
+   register, the dates as a schedule, the shop as a bill of materials, the player as a rule along the sheet's foot.
+   Colours are the page's tokens: paper (bg), line (fg), the accent only for what plays. Signal is a screen that glows;
+   this is paper: no dots, no round dial, no figure in light, nothing that shines. */
+
+.lk-on { --max: 1200px; --f-head: var(--sans); --bp-lab: var(--fw-semi) var(--fs-cap)/1.4 var(--mono); }
+.lk-on body { background: var(--bg); }
+.lk-on :is(.btn, .chip, .next, input, textarea, select, .panel, .cv, .card .cv img) { border-radius: 0; }
+
+/* ------------------------------------------------------------ the sheet's border (blueprint.js): behind nothing, above the paper */
+.lk-on .bp-sheet { position: fixed; inset: 0; z-index: 1; pointer-events: none; color: var(--fg); }
+.lk-on .bp-sheet svg { display: block; width: 100%; height: 100%; }
+.lk-on .bp-sheet :is(path, rect, circle) { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; }
+.lk-on .bp-sheet .d { stroke-width: 1; opacity: .7; }
+.lk-on .bp-sheet .f { stroke-width: .75; opacity: .55; }
+.lk-on .bp-sheet text { fill: currentColor; font: 600 8px var(--mono); letter-spacing: .06em; opacity: .7; }
+@media (min-width: 600px) { .lk-on .bp-sheet text { font-size: 9px; } }
+/* the header, the page and the footer keep clear of the border */
+.lk-on :is(#top, #app, #foot) { position: relative; }
+@media (max-width: 599px) { .lk-on { --pad: 22px; } }
+
+/* ------------------------------------------------------------ the header: a title strip ruled off */
+.lk-on #top { border-bottom: 1px solid var(--fg); }
+.lk-on .brand b { font-weight: var(--fw-semi); letter-spacing: -.03em; text-transform: uppercase; }
+.lk-on .pill { border: 0; background: none; gap: var(--sp-2); border-radius: 0; }
+.lk-on .pill a { border-radius: 0; font-weight: var(--fw-medium); box-shadow: none; }
+.lk-on .pill a:hover { background: none; text-decoration: underline; text-underline-offset: 6px; }
+.lk-on .pill a.on { background: none; color: var(--fg); box-shadow: inset 0 -2px 0 var(--fg); }
+.lk-on .theme { border-radius: 0; }
+.lk-on .theme button { border-radius: 0; }
+
+/* labels: drafting capitals */
+.lk-on :is(.crumb, .feat .f-hd > .t-cap, .sec-h small, .meta, .bp-cap, .bp-tab) { font: var(--bp-lab); letter-spacing: .1em; text-transform: uppercase; }
+.lk-on :is(.sec-h b, .feat h2, .side h1, .dlg > h2) { font-weight: var(--fw-medium); letter-spacing: -.035em; }
+.lk-on .sec-h { border-bottom: 1px solid var(--fg); }
+
+/* buttons: ruled boxes; the one that plays is the accent */
+.lk-on .btn { border: 1px solid var(--fg); background: transparent; color: var(--fg); }
+.lk-on .btn.solid { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.lk-on #pl-play { background: var(--fg); color: var(--bg); border-radius: 50%; }
+.lk-on[data-look-playing] #pl-play { background: var(--acc); color: var(--on-acc); }
+
+/* ------------------------------------------------------------ the opening: the title block above the drawing */
+.lk-on [data-part~="hero"] { padding-top: var(--sp-6); padding-bottom: var(--sp-5); }
+.lk-on [data-part~="hero"] .crumb { color: var(--fg); }
+.lk-on [data-part~="hero"] h1 { font-size: clamp(26px, 6vw, 38px); max-width: 26ch; font-weight: var(--fw-medium); letter-spacing: -.035em; line-height: 1.05; }
+.lk-on [data-part~="hero"] .next { border: 1px solid var(--fg); border-left-width: 4px; background: none; }
+/* from 900 px the title block reads across in one band: the title, then what the artist says, then what to do (the next
+   show, Shuffle all), so the drawing below is on the first screen of a laptop */
+@media (min-width: 900px) {
+  .lk-on .hero:not(:has(> .why-col)) { grid-template-columns: minmax(0, 1fr); }
+  .lk-on [data-part~="hero"] .hero-l { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); column-gap: var(--sp-8); align-items: start; }
+  .lk-on [data-part~="hero"] .hero-l > * { grid-column: 1; }
+  .lk-on [data-part~="hero"] .hero-l > :is(p.intro, .next, .hero-play) { grid-column: 2; }
+  .lk-on [data-part~="hero"] .hero-l > p.intro { grid-row: 1 / span 2; margin-top: 0; max-width: 60ch; }
+  .lk-on [data-part~="hero"] .hero-l > :is(.next, .hero-play) { margin-top: var(--sp-3); }
+}
+@media (min-width: 1200px) {
+  .lk-on [data-part~="hero"] .hero-l { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(220px, .8fr); }
+  /* :not(p.intro) weighs as much as the column-2 rule above, which :is(p.intro, …) makes heavier than a class */
+  .lk-on [data-part~="hero"] .hero-l > :is(.next, .hero-play):not(p.intro) { grid-column: 3; margin-top: 0; }
+  .lk-on [data-part~="hero"] .hero-l > .next:not(p.intro) { grid-row: 1; }
+  .lk-on [data-part~="hero"] .hero-l > .hero-play:not(p.intro) { grid-row: 2; margin-top: var(--sp-3); }
+}
+.lk-on section:has(> .wrap > .feat) { padding-top: var(--sp-4); }
+
+/* ------------------------------------------------------------ the release that leads: the machine, its parts list beside it */
+.lk-on .feat { border-top: 1px solid var(--fg); padding-top: var(--sp-4); grid-template-columns: 84px minmax(0, 1fr); grid-template-areas: "fig fig" "cv hd" "act act" "list list"; }
+.lk-on .feat > .bp-fig { grid-area: fig; margin-bottom: var(--sp-5); }
+.lk-on .feat .f-cv { align-self: start; }
+.lk-on .feat .f-cv img, .lk-on .feat .f-cv .cv { outline: 1px solid var(--fg); outline-offset: 3px; }
+@media (min-width: 1000px) {
+  .lk-on .feat { grid-template-columns: minmax(0, 1.9fr) 96px minmax(320px, 1fr); grid-template-areas: "fig cv hd" "fig act act" "fig list list"; grid-template-rows: auto auto 1fr; column-gap: var(--sp-5); align-items: start; }
+  .lk-on .feat .f-list { margin-top: var(--sp-5); }
+  .lk-on .feat > .bp-fig { position: sticky; top: var(--sp-4); align-self: start; }   /* beside a long parts list, the machine stays in view */
+  .lk-on .feat h2 { font-size: clamp(30px, 3.2vw, 48px); }
+}
+/* the tracks as the parts list: a header line, numbers, lengths; the playing part is the only accent */
+.lk-on :is(.feat, [data-part~="release"]) .tracks { border-top: 1px solid var(--fg); }
+.lk-on :is(.feat, [data-part~="release"]) .tracks::before { content: "No.\00a0\00a0 Parts list"; display: flex; padding: var(--sp-2) 0; border-bottom: 1px solid var(--fg); font: var(--bp-lab); letter-spacing: .1em; text-transform: uppercase; color: var(--fg); }
+.lk-on .tracks .row { border-bottom: 1px solid var(--line); }
+.lk-on .tracks .row.on { box-shadow: inset 3px 0 0 var(--acc); }
+.lk-on .tracks .row.on :is(.tt b, .n) { color: var(--acc); }
+.lk-on .tracks .row > .n[data-bp-as]::after { content: attr(data-bp-as); display: block; margin-top: 2px; letter-spacing: .08em; }
+
+/* the figure: tabs, the drawing, its caption */
+.lk-on .bp-fig { margin: 0; container: bp / inline-size; min-width: 0; color: var(--fg); }
+.lk-on .bp-tabs { display: flex; gap: var(--sp-1); }
+.lk-on .bp-tab { min-height: 44px; padding: 0 var(--sp-3); border: 0; background: none; color: var(--mut); cursor: pointer; }
+.lk-on .bp-tab:first-child { padding-left: 0; }
+.lk-on .bp-tab[aria-pressed="true"] { color: var(--fg); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 8px; }
+.lk-on .bp-tab:hover { color: var(--fg); }
+.lk-on .bp-tab:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+.lk-on .bp-draw svg { display: block; width: 100%; height: auto; overflow: visible; }
+.lk-on .bp-draw :is(path, rect, circle) { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.lk-on .bp-draw .o { stroke-width: 1.7; }
+.lk-on .bp-draw .d { stroke-width: 1; }
+.lk-on .bp-draw :is(.f, .l) { stroke-width: .6; }
+.lk-on .bp-draw .c { stroke-width: .6; stroke-dasharray: 18 4 3 4; }
+.lk-on .bp-draw .bp-cut { fill: var(--hatch); }
+.lk-on .bp-draw .bp-wall { stroke: var(--hatch); stroke-width: 12; }
+.lk-on .bp-draw .bp-paper { fill: var(--bg); }
+.lk-on .bp-draw pattern path { stroke-width: .6; }
+.lk-on .bp-draw text { fill: currentColor; stroke: none; font: 600 15px var(--mono); }
+.lk-on .bp-draw .bp-dim text { font-size: 14px; }
+/* the drawing as far as the song has come; ahead of the pen, faint */
+.lk-on .bp-fig:not(.bp-going) .bp-body { display: none; }
+.lk-on .bp-fig.bp-going .bp-body { opacity: .3; }
+.lk-on .bp-bal.on { color: var(--acc); }
+.lk-on .bp-bal.on circle.bp-paper { stroke-width: 2; }
+.lk-on .bp-pen { color: var(--acc); }
+.lk-on .bp-pen .bp-tip { fill: currentColor; stroke: none; }
+.lk-on .bp-cap { display: flex; gap: var(--sp-4); color: var(--fg); padding-top: var(--sp-1); }
+/* a narrow figure: the fine lines would merge, so they are left out */
+@container bp (max-width: 499px) {
+  .lk-on .bp-draw .f { display: none; }
+  .lk-on .bp-draw .o { stroke-width: 1.4; }
+  .lk-on .bp-draw text { font-size: 22px; }
+  .lk-on .bp-draw .bp-dim text { font-size: 20px; }
+}
+
+/* ------------------------------------------------------------ a release page: the machine above its parts list */
+.lk-on [data-part~="main"] > .bp-fig { margin-bottom: var(--sp-5); }
+.lk-on [data-part~="side"] .cv { outline: 1px solid var(--fg); outline-offset: 4px; }
+
+/* ------------------------------------------------------------ the catalogue: a drawing register */
+.lk-on #music { counter-reset: bp-dwg; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .grid { grid-template-columns: minmax(0, 1fr); gap: 0 var(--sp-6); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .grid > * { counter-increment: bp-dwg; border-bottom: 1px solid var(--line); min-width: 0; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card { display: grid; grid-template-columns: 58px 56px minmax(0, 1fr); column-gap: var(--sp-3); align-items: center; padding: var(--sp-3) 0; min-height: 44px; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card::before { content: "DWG " counter(bp-dwg, decimal-leading-zero); font: var(--bp-lab); letter-spacing: .08em; color: var(--fg); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card .cv { width: 56px; height: 56px; grid-row: 1 / 3; grid-column: 2; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card::before { grid-row: 1 / 3; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card h3 { grid-column: 3; margin: 0; align-self: end; font-size: var(--fs-lead); font-weight: var(--fw-medium); letter-spacing: -.02em; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card .meta { grid-column: 3; align-self: start; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card-w { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card-w .card-buy { margin: 0 0 var(--sp-3) calc(58px + 56px + var(--sp-3) * 2); justify-self: start; }
+@media (min-width: 760px) { .lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ------------------------------------------------------------ dates: a schedule */
+.lk-on .show { border-bottom: 1px solid var(--line); align-items: center; }
+.lk-on .show .d, .lk-on .show time { font-family: var(--mono); }
+.lk-on [data-part~="live"] .list, .lk-on [data-part~="live"] .shows { border-top: 1px solid var(--fg); }
+
+/* ------------------------------------------------------------ the shop: a bill of materials */
+.lk-on [data-part~="merch"] :is(.card, .item, .m-card) { border: 1px solid var(--fg); padding: var(--sp-3); }
+.lk-on [data-part~="merch"] img { border-radius: 0; }
+
+/* ------------------------------------------------------------ boxes and windows: ruled, square */
+.lk-on :is(.panel, .dlg, .order, .fan, .note-box) { border-radius: 0; }
+.lk-on .dlg { border: 1px solid var(--fg); box-shadow: 0 0 0 5px var(--bg), 0 0 0 6px var(--fg); }
+.lk-on :is(input, textarea, select) { border: 1px solid var(--fg); background: transparent; }
+.lk-on [data-part~="locked"] [data-part~="side"] .cv { outline-style: dashed; }
+
+/* ------------------------------------------------------------ the player: a rule along the sheet's foot */
+.lk-on #player { border-top: 1px solid var(--fg); background: var(--bg); z-index: 3; }
+.lk-on #player::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 7px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--fg) 0 1px, transparent 1px 10px), repeating-linear-gradient(90deg, var(--fg) 0 1px, transparent 1px 50px);
+  background-size: auto 4px, auto 7px; background-repeat: repeat-x; opacity: .7; }
+.lk-on #foot { border-top: 1px solid var(--fg); }
+
+/* ------------------------------------------------------------ the accent marks only what plays: the rest is drawn in line */
+.lk-on :is(.panel, .w-mycel-in) { border-top-color: var(--fg); }
+.lk-on :is(.chip, .at.chip, .tag.hot, .tag.vt) { border-color: var(--fg); color: var(--fg); }
+.lk-on :is(.soon-t, .soon-l, .greet, .date-note, .f-ask, .sup-own, .at) { color: var(--fg); }
+.lk-on .soon-t { border-color: var(--fg); }
+.lk-on .pl-ctl .pl-mode.on::after { background: var(--fg); }
+.lk-on .via.all { box-shadow: inset 3px 0 0 var(--fg); }
