@@ -4190,6 +4190,12 @@ const ROUTES = [
    version stays a week, for the day the database refuses (dbDown below). Plays, scans, orders and links are never kept. */
 const PUB_Q = ['g', 'look', 'lkey', 'lmach', 'lpaper', 'lspec', 'lwater', 'lglow', 'peaks'];   // read by apiPlaylist (a promo grant), shell (a look tried out, Blueprint's machine and paper, Abyss's creature, water and glow too) and apiRadio
 const PUB = new Map(), PUB_MAX = 300, PUB_FRESH = 600, PUB_LAST = 7 * 86400;
+/* which code made a kept copy: the version, and the build's time when the site was built on Cloudflare (each update is a
+   new build, also one that keeps the version). It is part of every kept copy's name, so after an update no visitor gets
+   an answer the older code made (the new scripts would meet it), and the week-long copy for a refusing database is
+   always this code's own. Copies under another code's name are never read again and go when their time is up (ten
+   minutes, a week); the first visits after an update make each page once, as after a change in the admin. */
+const PUB_CODE = encodeURIComponent(VERSION.version + (STAMP && STAMP.built ? '@' + STAMP.built : ''));
 /* not kept: /back.jpg?v=<v> is a file of its own for each version (brandFile), sent to be kept a year by the browser */
 const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|back\.jpg$|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
 function pubKey(c, method) {
@@ -4209,7 +4215,7 @@ async function pubGet(c, key) {
   const m = PUB.get(key);
   if (m && m.ver === c._ver && now() - m.at < PUB_FRESH) return pubOut(m);
   try {
-    const r = await caches.default.match(pubReq(key, 'v' + c._ver));
+    const r = await caches.default.match(pubReq(key, 'v' + c._ver + '-' + PUB_CODE));
     if (r) { const e = { ver: c._ver, at: now(), status: r.status, headers: [...r.headers].filter(([k]) => k !== 'cache-control' && k !== 'age'), body: await r.arrayBuffer() }; PUB.set(key, e); return pubOut(e); }
   } catch {}
   return null;
@@ -4220,13 +4226,13 @@ async function pubPut(c, key, res) {
   PUB.delete(key); PUB.set(key, e);
   if (PUB.size > PUB_MAX) PUB.delete(PUB.keys().next().value);
   const put = (tag, age) => caches.default.put(pubReq(key, tag), new Response(e.body, { status: 200, headers: [...e.headers.filter(([k]) => k !== 'cache-control'), ['cache-control', 'public, max-age=' + age]] }));
-  c.ex.waitUntil(Promise.all([put('v' + c._ver, PUB_FRESH), put('last', PUB_LAST)]).catch(() => {}));
+  c.ex.waitUntil(Promise.all([put('v' + c._ver + '-' + PUB_CODE, PUB_FRESH), put('last-' + PUB_CODE, PUB_LAST)]).catch(() => {}));
   return pubOut(e);
 }
 async function pubLast(key) {
   const m = PUB.get(key);
   if (m) return pubOut(m);
-  try { return await caches.default.match(pubReq(key, 'last')) || null; } catch { return null; }
+  try { return await caches.default.match(pubReq(key, 'last-' + PUB_CODE)) || null; } catch { return null; }
 }
 /* the database refused (most likely the free plan's reads for the day): what still works is said in dbDown() */
 const dbErr = e => !(e instanceof Err) && /D1|SQLITE|database|rows|limit/i.test(String(e && e.message || e));
