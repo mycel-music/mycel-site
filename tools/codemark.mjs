@@ -34,14 +34,31 @@ export function markOf(files, read) {
 }
 export const current = (dir = root) => markOf(filesOf(dir), f => readFileSync(join(dir, f)));
 
-const jsonc = t => JSON.parse(t.replace(/^\s*\/\/.*$/gm, ''));
+/* JSON with comments, as wrangler reads it: line comments (two slashes) and block comments (slash-star to star-slash) outside strings, and a comma
+   before a closing bracket. Strings are copied as they are, so an address with // in it stays whole. */
+export function jsonc(t) {
+  /* each pass walks the text, copies strings whole and lets `other` decide about everything else, one character at a time */
+  const pass = (s, other) => { let out = '', i = 0;
+    while (i < s.length) {
+      if (s[i] === '"') { let j = i + 1; while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1; out += s.slice(i, j + 1); i = j + 1; }
+      else { const [add, next] = other(s, i); out += add; i = next; } }
+    return out; };
+  const bare = pass(t, (s, i) => s[i] === '/' && s[i + 1] === '/' ? ['', (s.indexOf('\n', i) + 1 || s.length + 1) - 1]
+    : s[i] === '/' && s[i + 1] === '*' ? [' ', s.indexOf('*/', i + 2) < 0 ? s.length : s.indexOf('*/', i + 2) + 2] : [s[i], i + 1]);
+  return JSON.parse(pass(bare, (s, i) => [s[i] === ',' && /^\s*[}\]]/.test(s.slice(i + 1)) ? '' : s[i], i + 1]));
+}
+/* a site's config, or one plain line on why it cannot be read */
+function config(dir, cfg) {
+  try { return jsonc(readFileSync(join(dir, cfg), 'utf8')); }
+  catch (e) { throw new Error(`${cfg} could not be read (${String(e.message || e).split('\n')[0]}), so what the site ships is not known.`); }
+}
 /* what a build ships, by the site's own config (and the test site's): the assets folder, and the Worker's entry with
    every file it imports, followed from file to file. Anything here outside COVERS is a hole in the mark. */
 export function shipped(dir = root) {
   const paths = new Set(), seen = new Set();
   for (const cfg of ['wrangler.jsonc', 'wrangler.example.jsonc']) {
     if (!existsSync(join(dir, cfg))) continue;
-    const c = jsonc(readFileSync(join(dir, cfg), 'utf8'));
+    const c = config(dir, cfg);
     if (c.assets?.directory) paths.add(normalize(c.assets.directory).replace(/\/?$/, '/'));
     if (c.main) follow(normalize(c.main));
   }
@@ -58,7 +75,9 @@ export function shipped(dir = root) {
 export const holes = (dir = root) => shipped(dir).filter(p => !covered(p) && !COVERS.includes(p));
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const gaps = holes(), now = current();
+  let gaps;
+  try { gaps = holes(); } catch (e) { console.log(String(e.message || e)); process.exit(1); }
+  const now = current();
   let kept = null;
   try { kept = JSON.parse(readFileSync(join(root, MARK_FILE), 'utf8')).mark; } catch {}
   if (gaps.length) { console.log(`The mark leaves out what ships to visitors: ${gaps.join(', ')}. Add it to COVERS in tools/codemark.mjs.`); process.exit(1); }

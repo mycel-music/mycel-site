@@ -4,7 +4,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { current, markOf, holes, shipped, root, MARK_FILE } from '../codemark.mjs';
+import { current, markOf, holes, shipped, root, MARK_FILE, jsonc } from '../codemark.mjs';
 
 let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
@@ -33,6 +33,32 @@ try {
   const h = holes(dir);
   check(h.includes('src/x.js') && h.includes('lib/y.js') && !h.includes('public/') && !h.includes(MARK_FILE), 'a shipped path left out is named, not passed', h.join(', '));
 } finally { rmSync(dir, { recursive: true, force: true }); }
+
+/* a site's config as people write it: comments at the ends of lines and in blocks, commas after the last item, and
+   "//" inside strings (an address) that must stay; and a config that cannot be read, said in one plain line */
+const dir2 = mkdtempSync(join(tmpdir(), 'mycel-mark-'));
+try {
+  mkdirSync(join(dir2, 'worker')); mkdirSync(join(dir2, 'lib'));
+  writeFileSync(join(dir2, 'wrangler.jsonc'), `/* this site's config
+   with a block comment */
+{
+  "name": "my-music-site", // the Worker's name
+  "main": "worker/index.js", /* the entry */
+  "vars": { "SITE_URL": "https://music.example.com/", "NOTE": "a /* not a comment */ and a \\"quote\\" // still text", },
+  "assets": { "directory": "./public", }, // served as they are
+}
+`);
+  writeFileSync(join(dir2, 'worker/index.js'), "import y from '../lib/y.js';\n");
+  writeFileSync(join(dir2, 'lib/y.js'), 'export default 1;\n');
+  let h, err = '';
+  try { h = holes(dir2); } catch (e) { err = String(e.message || e); }
+  check(!err && h.includes('lib/y.js') && !h.includes('worker/index.js'), 'a config with comments at line ends, block comments and trailing commas is read', err || (h || []).join(', '));
+  let v = {}; try { v = jsonc(readFileSync(join(dir2, 'wrangler.jsonc'), 'utf8')).vars || {}; } catch {}
+  check(v.SITE_URL === 'https://music.example.com/' && v.NOTE === 'a /* not a comment */ and a "quote" // still text', 'text inside strings stays as it is, // and /* */ and quotes too', JSON.stringify(v));
+  writeFileSync(join(dir2, 'wrangler.jsonc'), '{ "main": "worker/index.js", oops }\n');
+  err = ''; try { holes(dir2); } catch (e) { err = String(e.message || e); }
+  check(/^wrangler\.jsonc could not be read/.test(err) && !err.includes('\n'), 'a config that cannot be read is said in one plain line', err);
+} finally { rmSync(dir2, { recursive: true, force: true }); }
 
 console.log(`\n${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);
