@@ -26,6 +26,7 @@ import { lookOf, lookCss, themeColors, sectionsOf, checkSetting, DESIGNS, keyOf,
 import { PLACE_FIELDS, countryCode, placeOf } from '../public/static/places.js';   // where a mix was recorded: one file for the Worker and the page
 import SEED from '../seed.json';
 import UPDATES from '../updates.json';
+import CODE_MARK from '../code-mark.json';   // a hash of what the build ships (tools/codemark.mjs), for PUB_CODE
 import { EmailMessage } from 'cloudflare:email';
 
 const enc = new TextEncoder();
@@ -4190,12 +4191,14 @@ const ROUTES = [
    version stays a week, for the day the database refuses (dbDown below). Plays, scans, orders and links are never kept. */
 const PUB_Q = ['g', 'look', 'lkey', 'lmach', 'lpaper', 'lspec', 'lwater', 'lglow', 'peaks'];   // read by apiPlaylist (a promo grant), shell (a look tried out, Blueprint's machine and paper, Abyss's creature, water and glow too) and apiRadio
 const PUB = new Map(), PUB_MAX = 300, PUB_FRESH = 600, PUB_LAST = 7 * 86400;
-/* which code made a kept copy: the version, and the build's time when the site was built on Cloudflare (each update is a
-   new build, also one that keeps the version). It is part of every kept copy's name, so after an update no visitor gets
-   an answer the older code made (the new scripts would meet it), and the week-long copy for a refusing database is
-   always this code's own. Copies under another code's name are never read again and go when their time is up (ten
-   minutes, a week); the first visits after an update make each page once, as after a change in the admin. */
-const PUB_CODE = encodeURIComponent(VERSION.version + (STAMP && STAMP.built ? '@' + STAMP.built : ''));
+/* which code made a kept copy: the version, the code mark (a hash of what the build ships, kept in the repository and
+   renewed with every change, tools/codemark.mjs) and, when the site was built with `npm run deploy`, the build's time.
+   The mark makes the name change with the code on every site, also one that Cloudflare builds with a plain `wrangler
+   deploy`, which has no stamp. It is part of every kept copy's name, so after an update no visitor gets an answer the
+   older code made (the new scripts would meet it), and the week-long copy for a refusing database is always this
+   code's own. Copies under another code's name are never read again and go when their time is up (ten minutes, a
+   week); the first visits after an update make each page once, as after a change in the admin. */
+const PUB_CODE = encodeURIComponent(VERSION.version + '.' + CODE_MARK.mark + (STAMP && STAMP.built ? '@' + STAMP.built : ''));
 /* not kept: /back.jpg?v=<v> is a file of its own for each version (brandFile), sent to be kept a year by the browser */
 const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|back\.jpg$|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
 function pubKey(c, method) {

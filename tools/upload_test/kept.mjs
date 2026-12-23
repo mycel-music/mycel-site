@@ -4,12 +4,15 @@
    database, without moving ver, so an answer A made can be told from one B makes: B must make its own, once, and keep
    that. A site that is not built again (A restarted as A) keeps what it made, as before.
    node tools/upload_test/kept.mjs */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startSite } from './site.mjs';
+import { startSite, root } from './site.mjs';
 
-const dir = mkdtempSync(join(tmpdir(), 'mycel-kept-')), state = join(dir, 'state');
+const dir = mkdtempSync(join(tmpdir(), 'mycel-kept-'));
+let state = join(dir, 'state');
+/* the code mark is put back as it was however the run ends; while it runs, no other test should start a site */
+const markPath = join(root, 'code-mark.json'), markText = readFileSync(markPath, 'utf8');
 let n = 0, bad = 0, site;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
 const A = { built: '2026-12-01T10:00:00.000Z' }, B = { built: '2026-12-02T10:00:00.000Z' };
@@ -48,7 +51,24 @@ try {
   /* and back to A (an update undone): A may find what it kept itself, made on the same data; B's copy never reaches it */
   site = await startSite(dir, { state, stamp: A, fresh: true });
   for (const p of PATHS) { const t = nameIn(p, (await get(site.base, p)).text); check(!t.includes('Name Two'), `A never serves B's answer for ${p}`, t); }
+  await site.stop(); site = null;
+
+  /* a site Cloudflare builds with a plain `wrangler deploy`: no stamp, so the version and the code mark name its kept
+     copies. An update that keeps the version still changes the mark (here written by hand; tools/codemark.mjs writes it) */
+  state = join(dir, 'state2');
+  site = await startSite(dir, { state, fresh: true });
+  rename('Name One');
+  await site.api('POST', '/api/admin/settings', { artist: 'Name One' });
+  for (const p of PATHS) { await get(site.base, p); await get(site.base, p); }
+  rename('Name Two');
+  await site.stop();
+  site = await startSite(dir, { state, fresh: true });
+  for (const p of PATHS) { const t = nameIn(p, (await get(site.base, p)).text); check(t.includes('Name One'), `without a stamp, the same code keeps its answer for ${p}`, t); }
+  await site.stop(); site = null;
+  writeFileSync(markPath, JSON.stringify({ ...JSON.parse(markText), mark: '0000000000000000' }));
+  site = await startSite(dir, { state, fresh: true });
+  for (const p of PATHS) { const r = await get(site.base, p), t = nameIn(p, r.text); check(r.status === 200 && t.includes('Name Two'), `without a stamp, new code with the same version makes its own answer for ${p}`, `${r.status} ${t}`); }
 } catch (e) { bad++; console.log('  FAIL', e.stack || e); }
-finally { if (site) await site.stop(); rmSync(dir, { recursive: true, force: true }); }
+finally { if (site) await site.stop(); writeFileSync(markPath, markText); rmSync(dir, { recursive: true, force: true }); }
 console.log(`\n${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);

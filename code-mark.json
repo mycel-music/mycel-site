@@ -1,0 +1,4 @@
+{
+  "about": "A hash of what a build ships (tools/codemark.mjs). Kept public answers carry it, so an update never meets copies older code made. Written with node tools/codemark.mjs; its --check fails when it is out of date.",
+  "mark": "32384b42ebbd1615"
+}

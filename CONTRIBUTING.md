@@ -19,6 +19,10 @@ in every change.
   gets a line there, in plain words, in the first entry. When `stable` moves, that entry gets its date and a new one
   starts above it for what follows. The version is in the files, never the commit: a site made with the Deploy button
   has a commit of its own.
+- **`code-mark.json` is a hash of what a build ships**: after any change to `worker/`, `templates/`, `public/`,
+  `seed.json` or `updates.json`, run `node tools/codemark.mjs` and commit it with the change; kept public answers carry it,
+  so an update never meets copies older code made. `node tools/upload_test/mark.mjs` (or `node tools/codemark.mjs --check`)
+  fails when it is out of date or leaves out something that ships; it runs before every push to `main` and before `stable` moves.
 - **What the build tells the site** (B2): `npm run deploy` is `tools/update/deploy.mjs`, which runs `wrangler deploy`
   with `--define MYCEL_STAMP:{…}`: the repository (`owner/name` only, never the login in the clone's address), whether
   the updates workflow is there, `mycel-update.json`'s channel and pause, and the last update commit. Admin → Updates
