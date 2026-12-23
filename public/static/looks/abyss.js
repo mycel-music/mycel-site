@@ -444,15 +444,33 @@
     const args = [kind, L.key, lite ? 1 : 1.75, { acc: C.acc, ink: C.ink, light: C.light }], sig = JSON.stringify(args);
     if (sig !== G.args && sig !== G.pending) {
       G.pending = sig;
-      grow(args).then(g => { if (G.pending !== sig) return; G.pending = ''; G.args = sig; G.g = g; G.imgs = g.parts.map(picture); fig.classList.add('ab-ready'); F && (F.onI = -2); sync(); paint(); run(); });
+      grow(args).then(g => { if (G.pending !== sig) return; G.pending = ''; G.args = sig; G.g = g; G.imgs = g.parts.map(picture); fig.classList.add('ab-ready'); if (F) { F.onI = -2; labels(); } sync(); paint(); run(); });
     }
     sea(); sync(); paint(); run();
   }
   /* the titles beside the creature (a short release on a wide figure): pictures of the rows, a click plays the row */
+  /* how far the drawn body reaches at each height (4 px bands), over the ways it moves through a song: titles keep clear of it */
+  const GAP = 18;
+  function reach(g) {
+    const pts = g.parts.map(({ n, buf }) => { const out = [], k = 700 / n, step = max(1, round(n / 150));
+      for (let j = 0; j < n; j += step) for (let i = 0; i < n; i += step) if (buf[(j * n + i) * 4 + 3] > 64) out.push([(i + .5) * k - 350, (j + .5) * k - 350]);
+      return out; });
+    const bands = new Map();
+    for (let q = 0; q < 36; q++) {
+      const st = { t: q * 1.73, p: q / 36, lv: (q % 4) / 3, ls: (floor(q / 4) % 3) / 2, turn: q % 3 - 1, still: false }, M = [matrix(g, st, 0), matrix(g, st, 1)];
+      for (const j of [0, 1]) for (const p of pts[j]) { const [x, y] = ap(M[j], p), b = floor(y / 4), r = bands.get(b);
+        if (!r) bands.set(b, [x, x]); else { if (x < r[0]) r[0] = x; if (x > r[1]) r[1] = x; } }
+    }
+    return bands;
+  }
+  /* the body's outer edge on one side between two heights (none: -1) */
+  function edge(bands, top, bottom, side) { let e = null;
+    for (let b = floor(top / 4); b <= floor(bottom / 4); b++) { const r = bands.get(b); if (r) e = e === null ? r[side > 0 ? 1 : 0] : side > 0 ? max(e, r[1]) : min(e, r[0]); }
+    return e; }
   function labels() {
     const holder = $('.ab-labs', F.stage); holder.replaceChildren(); F.labs = [];
     if (F.mode !== 'plate') return;
-    const dx = DX[F.kind] || DX0;
+    const dx = DX[F.kind] || DX0, bands = G.g && G.g.kind === F.kind ? reach(G.g) : null;
     for (let i = 0; i < F.count; i++) {
       const row = F.byNum.get(i), side = i % 2 ? 1 : -1, fog = row?.classList.contains('fog-row'), title = fog ? '' : (row?.querySelector('.tt b') || row?.querySelector('.tt'))?.textContent || '';
       let x = F.cx + side * dx[i] * F.s; x = side > 0 ? min(x, F.w - 170) : max(x, 170);
@@ -462,7 +480,12 @@
         : L.el('button.ab-lab', { type: 'button', tabindex: '-1', 'data-i': i, 'data-side': side > 0 ? 'r' : 'l', style: `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px`,
         onclick: () => row?.click(), onpointerenter: e => { if (e.pointerType === 'mouse') hover(i); }, onpointerleave: () => hover(-1) },
         L.el('span.ab-n', {}, String(i + 1).padStart(2, '0')), L.el('span.ab-t', {}, title.trim()));
-      holder.append(el); F.labs.push({ el, x, y, side, i });
+      holder.append(el);
+      /* keep a clear gap from the body: the title's own lines, and the gap above and below them */
+      if (bands) { const t = el.firstChild.getBoundingClientRect(), last = el.lastChild.getBoundingClientRect(), h = max(t.bottom, last.bottom) - min(t.top, last.top), wd = el.getBoundingClientRect().width;
+        const e = edge(bands, y - h / 2 - GAP, y + h / 2 + GAP, side);
+        if (e !== null) { x = side > 0 ? max(x, e + GAP) : min(x, e - GAP); const fr = F.stage.getBoundingClientRect(), out = min(40, side > 0 ? innerWidth - fr.right - 12 : fr.left - 12); x = side > 0 ? min(x, F.w + max(0, out) - wd) : max(x, wd - max(0, out)); el.style.left = x.toFixed(1) + 'px'; } }
+      F.labs.push({ el, x, y, side, i });
     }
   }
   function hover(i) {

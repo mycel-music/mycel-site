@@ -374,6 +374,26 @@ async function abyss(page, at) {
   const kind = async k => { await page.goto(`${page.url().split('?')[0]}?look=abyss&lkey=${k}`); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 }); return page.locator('.ab-cap').textContent(); };
   const a = await kind(815), b = await kind(816);
   check(a === 'Medusa' && b === 'Comb jelly', `${at}: the key picks the creature`, `${a} / ${b}`);
+  if (phone) return;
+  /* every species: each title keeps a clear gap from the drawn body (settled, as these pages ask for reduced motion); walking in
+     from the title's edge, the first drawn pixel is at least 12 px away. The title's own leader (its middle row) is left out */
+  const tight = [];
+  for (const sp of ['medusa', 'comb', 'siphonophore', 'seapen', 'radiolarian', 'angler', 'vampire', 'glass', 'dumbo', 'salp', 'tubeworms']) {
+    await page.goto(`${page.url().split('?')[0]}?look=abyss&abs=${sp}`); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 }); await page.waitForTimeout(400);
+    const gaps = await page.evaluate(() => {
+      const fig = document.querySelector('.ab-fig'), cv = fig.querySelector('canvas'), cr = cv.getBoundingClientRect(), k = cv.width / cr.width;
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      const drawn = (x, y) => { x = Math.round(x * k); y = Math.round(y * k); return x >= 0 && y >= 0 && x < cv.width && y < cv.height && d[(y * cv.width + x) * 4 + 3] > 48; };
+      return [...fig.querySelectorAll('.ab-lab')].map(l => {
+        const side = l.dataset.side === 'r' ? 1 : -1, n = l.querySelector('.ab-n').getBoundingClientRect(), t = l.querySelector('.ab-t').getBoundingClientRect(), lr = l.getBoundingClientRect();
+        const top = Math.min(n.top, t.height ? t.top : n.top) - cr.top, bottom = Math.max(n.bottom, t.bottom) - cr.top, edge = (side > 0 ? n.left : Math.max(n.right, t.right)) - cr.left, mid = lr.top + lr.height / 2 - cr.top;
+        for (let dx = 0; dx < 12; dx++) for (let y = top - 4; y <= bottom + 4; y++) if (Math.abs(y - mid) >= 3 && drawn(edge - side * dx, y)) return dx;
+        return 12;
+      });
+    });
+    gaps.forEach((g, i) => { if (g < 12) tight.push(`${sp} ${i + 1}: ${g} px`); });
+  }
+  check(!tight.length, `${at}: every species keeps a clear gap between its body and the titles beside it`, tight.join(', '));
 }
 
 /* the page as it is now against a picture from before: the same size and every pixel the same */

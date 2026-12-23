@@ -57,7 +57,7 @@
 .lk-on .ab-cap { padding-top: var(--sp-1); color: var(--mut); text-align: center; }
 /* a title beside the creature: a picture of its row (the row stays the control), a click plays it */
 .lk-on .ab-labs { position: absolute; inset: 0; }
-.lk-on .ab-lab { position: absolute; display: flex; align-items: baseline; gap: 8px; max-width: 164px; min-height: 44px; padding: 10px 0; border: 0; background: none;
+.lk-on .ab-lab { position: absolute; display: flex; align-items: baseline; gap: 8px; width: max-content; max-width: 164px; min-height: 44px; padding: 10px 0; border: 0; background: none;
   color: var(--fg); font: var(--fw-semi) 15px/1.25 var(--sans); letter-spacing: -.01em; text-align: left; cursor: pointer; transform: translateY(-50%);
   text-shadow: 0 1px 3px var(--bg), 0 0 8px var(--bg), 0 0 12px var(--bg); }
 .lk-on .ab-lab[data-side="l"] { transform: translate(-100%, -50%); flex-direction: row; }
