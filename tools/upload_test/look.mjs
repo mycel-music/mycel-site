@@ -73,6 +73,14 @@ console.log('the rules (static/look.js)');
     const fine = [['look_tex', ''], ['look_tex', 'noise'], ['look_tex', 'grid'], ['look_tex_a', '5'], ['look_tex_a', '80'], ['look_tex_s', '1'], ['look_grid_s', '96'], ['look_blur', '0'], ['look_blur', '24'], ['look_fade', '100']]
       .every(([k, v]) => { try { return L.checkSetting(k, v) === v; } catch { return false; } });
     check(!take.length && fine, 'the texture and picture settings take only whole numbers in their own ranges', JSON.stringify(take)); }
+  { /* Abyss: the creature, the water and the glow take only their own names; the first of water and glow is stored as nothing; the glow's colours come in while the palette is the first */
+    const take = [['look_species', 'kraken'], ['look_species', 'Medusa'], ['look_species', 'toString'], ['look_water', 'murky'], ['look_water', 'constructor'], ['look_glow', 'neon'], ['look_glow', 'red;']]
+      .filter(([k, v]) => { try { L.checkSetting(k, v); return true; } catch { return false; } });
+    const fine = [['look_species', ''], ['look_species', 'medusa'], ['look_species', 'tubeworms'], ['look_water', ''], ['look_water', 'pale'], ['look_glow', ''], ['look_glow', 'coral']].every(([k, v]) => { try { return L.checkSetting(k, v) === v; } catch { return false; } })
+      && L.checkSetting('look_water', 'deep') === '' && L.checkSetting('look_glow', 'spore') === '' && Object.keys(L.SPECIES).length === 11;
+    const ab = st => L.lookOf({ look_design: 'abyss', ...st }), deepL = L.palette(ab({ look_glow: 'lagoon' }), 'light'), paleL = L.palette(ab({ look_water: 'pale', look_glow: 'lagoon' }), 'light'), moss = L.palette(ab({ look_preset: 'moss', look_glow: 'coral' }), 'dark');
+    check(!take.length && fine && deepL.bg === '#050d18' && paleL.bg === '#e9f4f3' && moss.bg === L.palette(L.lookOf({ look_preset: 'moss' }), 'dark').bg && /--ab-species:key/.test(L.lookCss(ab({}))) && /--ab-species:angler/.test(L.lookCss(ab({ look_species: 'angler' }))),
+      'Abyss: eleven creatures, two waters, three glows, each by name only; deep water stays dark in the light version; another palette keeps its own colours', JSON.stringify({ take, deepL: deepL.bg, paleL: paleL.bg, moss: moss.bg })); }
   { /* the code view's values (look_tokens): rewritten from what passes, everything else refused, nothing when empty */
     const css = st => L.lookCss(L.lookOf(st)), good = L.checkSetting('look_tokens', '{"rm":"14","light":{"panel":"#EEEEEE"},"fw":700}');
     const refused = ['{"rm":25}', '{"rm":"1.5"}', '{"rm":true}', '{"fw":450}', '{"ls":0.1}', '{"ls":"0x1"}', '{"light":{"panel":"red"}}', '{"color":"red"}', '{"light":{"bg":"#000000"}}', '{"light":[1]}', '[1]', '{"rm":"14px; } body{display:none"}', 'nope']
@@ -125,7 +133,7 @@ try {
     const badt = [(await post(me, { look_themes: many })).status, (await post(me, { look_themes: '[{"preset":"moss"}]' })).status, (await post(me, { look_themes: '[{"name":"a"},{"name":"A"}]' })).status, (await post(me, { look_custom: '[1]' })).status, (await post({ 'X-Site': '1' }, { look_themes: '[{"name":"x"}]' })).status];
     check(badt.join() === '400,400,400,400,401', 'saved themes: more than twelve, one without a name, two with one name are refused; a visitor cannot save any', badt.join());
     const pub = Object.keys(s1).filter(k => k.startsWith('look_')).sort().join();
-    check(pub === 'look_accent,look_back,look_back_v,look_blur,look_design,look_dim,look_fade,look_grid_s,look_grid_w,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_tex,look_tex_a,look_tex_s,look_tokens,look_type', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
+    check(pub === 'look_accent,look_back,look_back_v,look_blur,look_design,look_dim,look_fade,look_glow,look_grid_s,look_grid_w,look_hidden,look_key,look_machine,look_mine,look_order,look_paper,look_preset,look_species,look_tex,look_tex_a,look_tex_s,look_tokens,look_type,look_water', 'a visitor’s browser gets the look’s settings and nothing more about it (they are what the page shows; the design before the last one, look_design_was, goes to the owner only)', pub);
     { /* the answered Flyer note is the owner's: saved for them, sent to their browser only, never to a visitor or into the page */
       const sv = (await post(me, { look_flyer_note: 'flyer' })).status, bad = (await post(me, { look_flyer_note: 'seen' })).status;
       const vis = (await (await raw('/api/site')).json()).settings, own = (await (await raw('/api/site', { headers: me })).json()).settings;
@@ -266,7 +274,7 @@ try {
         types: document.querySelectorAll('[data-type]').length, hello: document.querySelector('.le-hello')?.textContent || '', scale: document.querySelector('.le-scale')?.textContent, art: document.querySelectorAll('.le-art svg').length === document.querySelectorAll('.le-art').length,
         own: document.querySelectorAll('[data-own]').length, badge: document.querySelector('.adm-item[href="/admin/look"] .tag')?.textContent, rail: document.querySelector('.adm')?.classList.contains('adm-rail'), up: getComputedStyle(document.querySelector('.le-up')).display !== 'none' }));
       const ph = sz === 'phone';
-      check(st0.h1 === 'Look' && st0.designs === 'today,field,signal,tape,blueprint' && st0.presets.startsWith('Original*,Moss,Clay,Slate,Mono') && st0.dots === 6 && st0.backs === 'Plain colour,Picture' && st0.texs === 'None,Grain,Grid,Noise' && st0.art
+      check(st0.h1 === 'Look' && st0.designs === 'today,field,signal,tape,blueprint,abyss' && st0.presets.startsWith('Original*,Moss,Clay,Slate,Mono') && st0.dots === 6 && st0.backs === 'Plain colour,Picture' && st0.texs === 'None,Grain,Grid,Noise' && st0.art
         && st0.secs === (ph ? 'design,palette,accent,back' : 'design,palette,accent,back,type') && st0.types === (ph ? 0 : 3) && st0.own === (ph ? 0 : 3) && /visitors see nothing of it until you press Make it live/.test(st0.hello),
         `${sz}: one panel: Design (five designs, Flyer not offered), Palette (Original first and chosen), six accents, Background${ph ? '; the phone leaves out own colours and type and says where they are' : ', Type and own colours'}; the first-run line`, JSON.stringify(st0));
       check(ph ? /^Phone, 390 px wide, shown at \d+ %$/.test(st0.scale) && st0.up : /^Laptop, 1,280 px wide, shown at \d+ %$/.test(st0.scale) && st0.rail && !st0.up, `${sz}: the preview says what it shows (${st0.scale})${ph ? ', and a way back to all pages' : '; at 1,280 px the menu starts as a rail'}`);
@@ -411,7 +419,7 @@ try {
       await page.evaluate(() => [...document.querySelectorAll('.le-warn .btn')].find(b => /^Keep/.test(b.textContent)).click()); s = await saved();
       await page.reload(); await ready();
       const fly2 = await page.evaluate(() => !!document.querySelector('[data-sec=design] .le-warn') || /retired/.test(document.querySelector('.le-body').textContent));
-      check(fly.designs === 'today,field,signal,flyer,tape,blueprint' && /Flyer is retired/.test(fly.warn) && s.look_flyer_note === 'flyer' && s.look_design === 'flyer' && !fly2 && /Everything here is live/.test((await state()).n),
+      check(fly.designs === 'today,field,signal,flyer,tape,blueprint,abyss' && /Flyer is retired/.test(fly.warn) && s.look_flyer_note === 'flyer' && s.look_design === 'flyer' && !fly2 && /Everything here is live/.test((await state()).n),
         `${sz}: Flyer stays on a page that has it; Keep Flyer answers the note for good and changes nothing else`, JSON.stringify([fly, s.look_flyer_note, fly2]));
       // leaving without them
       await tap('[data-preset=slate]'); await page.waitForTimeout(300);

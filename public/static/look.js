@@ -74,7 +74,16 @@ export const DESIGNS = {
      film in the light version, the blue sheet in the dark one) */
   blueprint: { name: 'Blueprint', about: 'A drawing sheet: a sound machine of your own, drawn in as a song plays, the songs its parts list.', key: true,
     tones: ['#123f96', '#eef4ff', '#ffd84a'], paper: { cyanotype: ['Cyanotype', ['#123f96', '#eef4ff', '#ffd84a']], film: ['Drafting film', ['#f2f1ea', '#163f86', '#8a5c00']] } },
+  /* the water and the glow decide the tones: dark water (the dark colours in both versions) or pale water (an engraving in ink
+     on pale paper in the light version, the dark water in the dark one); each glow has its own colours for both */
+  abyss: { name: 'Abyss', about: 'Deep water: a creature of light of your own carries the songs and moves with the music.', key: true,
+    tones: ['#080b09', '#f8f6e9', '#d7ff64'], water: { deep: 'Dark water', pale: 'Pale water' },
+    glow: { spore: ['Spore', ['#080b09', '#f8f6e9', '#d7ff64'], ['#f5f1df', '#172c22', '#346c34']], lagoon: ['Lagoon', ['#050d18', '#eef7ff', '#63e9ff'], ['#e9f4f3', '#13293e', '#006482']],
+      coral: ['Coral', ['#130915', '#fff1e9', '#ff967e'], ['#fff0e5', '#391f31', '#a13343']] } },
 };
+/* Abyss's creature: drawn from the key (all eleven), or one the artist picked */
+export const SPECIES = { medusa: 'Medusa', comb: 'Comb jelly', siphonophore: 'Siphonophore', seapen: 'Sea pen', radiolarian: 'Radiolarian', angler: 'Anglerfish',
+  vampire: 'Vampire squid', glass: 'Glass squid', dumbo: 'Dumbo octopus', salp: 'Salp chain', tubeworms: 'Tube worms' };
 /* Blueprint's machine: drawn from the key (one of the first six), or one the artist picked; the projector is only ever picked */
 export const MACHINES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic projector' };
 /* the designs one may choose now: a retired one only while it is the site's own */
@@ -121,6 +130,8 @@ export function lookOf(st = {}) {
     back: BACKS.includes(st.look_back) ? st.look_back : 'none', backV: /^\d{1,16}$/.test(st.look_back_v || '') ? st.look_back_v : '',
     type: TYPES[st.look_type] ? st.look_type : 'swiss', design: DESIGNS[st.look_design] ? st.look_design : 'today',
     machine: Object.hasOwn(MACHINES, st.look_machine || '') ? st.look_machine : '', paper: Object.hasOwn(DESIGNS.blueprint.paper, st.look_paper || '') ? st.look_paper : 'cyanotype',
+    species: Object.hasOwn(SPECIES, st.look_species || '') ? st.look_species : '', water: Object.hasOwn(DESIGNS.abyss.water, st.look_water || '') ? st.look_water : 'deep',
+    glow: Object.hasOwn(DESIGNS.abyss.glow, st.look_glow || '') ? st.look_glow : 'spore',
     dim: Math.min(DIM[1], Math.max(DIM[0], Math.round(+st.look_dim) || DIM[2])),   // how much of the picture shows, in percent
     tex: Object.hasOwn(TEXTURES, st.look_tex || '') ? st.look_tex : st.look_back === 'grain' ? 'grain' : 'none',
     texA: texNum(st, 'look_tex_a'), texS: texNum(st, 'look_tex_s'), gridW: texNum(st, 'look_grid_w'), gridS: texNum(st, 'look_grid_s'), blur: texNum(st, 'look_blur'), fade: texNum(st, 'look_fade'),
@@ -139,8 +150,10 @@ export function basics(look, mode) {
   return { bg: m.bg || (t ? t[0] : p[0]), fg: m.fg || (t ? t[1] : p[2]), acc: m.acc || (ta ? t[2] : ACCENTS[look.accent][mode === 'dark' ? 2 : 1]), ownBase: !!(m.bg || m.fg || t), ownAcc: !!m.acc };
 }
 /* the look's own colours, while the artist keeps Original */
-const tonesOf = look => { const D = DESIGNS[look.design]; return D?.paper ? (D.paper[look.paper] || D.paper.cyanotype)[1] : D?.tones; };
-const toneSet = (look, mode) => look.preset === 'original' && tonesOf(look) ? toneOf(tonesOf(look), mode) : null;
+const tonesOf = look => { const D = DESIGNS[look.design]; return D?.paper ? (D.paper[look.paper] || D.paper.cyanotype)[1] : D?.glow ? D.glow[look.glow || 'spore'][1] : D?.tones; };
+/* Abyss gives both versions itself: its dark water stays dark in the light version */
+const toneSet = (look, mode) => { if (look.preset !== 'original' || !tonesOf(look)) return null;
+  const g = DESIGNS[look.design].glow?.[look.glow || 'spore']; return g ? g[mode === 'light' && look.water === 'pale' ? 2 : 1] : toneOf(tonesOf(look), mode); };
 /* Every colour token of one mode. Whatever was saved, the text and the accent come out readable.
    asIs: for the editor's preview, which shows colours as they were picked, readable or not. */
 export function palette(look, mode, asIs) {
@@ -198,6 +211,8 @@ export function lookCss(look) {
   if (nums.length) out.push(`:root{${nums.join(';')}}`);
   /* Blueprint's own settings, for its script (static/looks/blueprint.js): a name from a fixed list, never the saved text */
   if (look.design === 'blueprint') out.push(`:root{--bp-machine:${look.machine || 'key'};--bp-paper:${look.paper}}`);
+  /* Abyss's, for static/looks/abyss.js: names from fixed lists */
+  if (look.design === 'abyss') out.push(`:root{--ab-species:${look.species || 'key'};--ab-water:${look.water};--ab-glow:${look.glow}}`);
   /* the texture: on the page's background, or over the picture */
   const layer = look.tex === 'grid' ? grid(look) : look.tex !== 'none' ? 'background-image:var(--grain)' : '';
   if (layer && look.back !== 'picture') out.push(`body{${layer}}`);
@@ -263,6 +278,9 @@ export function checkSetting(key, value) {
   if (key === 'look_key') return /^\d{0,9}$/.test(v) ? v : bad('The key of a picture is a whole number.');
   if (key === 'look_machine') return !v || Object.hasOwn(MACHINES, v) ? v : bad('Unknown machine.');
   if (key === 'look_paper') return !v || Object.hasOwn(DESIGNS.blueprint.paper, v) ? (v === 'cyanotype' ? '' : v) : bad('Unknown paper.');
+  if (key === 'look_species') return !v || Object.hasOwn(SPECIES, v) ? v : bad('Unknown creature.');
+  if (key === 'look_water') return !v || Object.hasOwn(DESIGNS.abyss.water, v) ? (v === 'deep' ? '' : v) : bad('Unknown water.');
+  if (key === 'look_glow') return !v || Object.hasOwn(DESIGNS.abyss.glow, v) ? (v === 'spore' ? '' : v) : bad('Unknown glow.');
   if (key === 'look_flyer_note') return !v || DESIGNS[v]?.retired && Object.hasOwn(DESIGNS, v) ? v : bad('Unknown design.');   // the retired design whose note was answered
   if (key === 'look_back') return BACKS.includes(v) ? v : bad('Unknown background.');
   if (key === 'look_back_v') return /^\d{0,16}$/.test(v) ? v : bad('Bad picture version.');

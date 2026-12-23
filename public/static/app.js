@@ -5145,7 +5145,7 @@ document.addEventListener('click', e => {
    tab (sessionStorage), so a reload keeps it; leaving with changes asks once (S.hold: go(), Back, beforeunload).
    The preview is the artist's own home page in one frame (/?look=…, which only previews), drawn at a real width and
    made small; the editor writes the draft's look into its <style id="look">. */
-const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_tex', 'look_tex_a', 'look_tex_s', 'look_grid_w', 'look_grid_s', 'look_blur', 'look_fade', 'look_type', 'look_tokens'];
+const LOOK_EDIT = ['look_design', 'look_key', 'look_machine', 'look_paper', 'look_species', 'look_water', 'look_glow', 'look_preset', 'look_accent', 'look_mine', 'look_back', 'look_back_v', 'look_dim', 'look_tex', 'look_tex_a', 'look_tex_s', 'look_grid_w', 'look_grid_s', 'look_blur', 'look_fade', 'look_type', 'look_tokens'];
 /* small pictures for the cards of the Design row, in the colours each design would have */
 function lookThumb(L, d, l, mode) {
   const p = L.palette({ ...l, design: d }, mode), fg = p.fg, ac = p.acc, ln = p.line, bg = p.bg;
@@ -5156,6 +5156,7 @@ function lookThumb(L, d, l, mode) {
     flyer: `<rect y="6" width="70" height="2.5" fill="${fg}"/><g transform="rotate(-4 30 28)"><rect x="7" y="15" width="40" height="11" fill="${fg}"/><rect x="7" y="29" width="30" height="11" fill="${fg}"/></g><rect x="50" y="34" width="14" height="7" fill="${ac}" transform="rotate(-4 57 37)"/>`,
     tape: `<rect x="10" y="8" width="50" height="34" rx="4" fill="${p.panel}" stroke="${fg}" stroke-width="1.4"/><rect x="15" y="13" width="40" height="11" fill="${bg}"/><rect x="15" y="15" width="40" height="2" fill="${ac}"/><circle cx="25" cy="33" r="4" fill="${fg}"/><circle cx="45" cy="33" r="4" fill="${fg}"/>`,
     blueprint: `<rect x="3" y="3" width="64" height="44" fill="none" stroke="${fg}" stroke-width=".8"/><path d="M14 38H56M20 38V22H42L50 14V38" fill="none" stroke="${fg}" stroke-width="1.2"/><circle cx="31" cy="30" r="6" fill="none" stroke="${fg}" stroke-width="1.2"/><circle cx="31" cy="30" r="1.6" fill="${ac}"/><path d="M14 43H56" stroke="${fg}" stroke-width=".6" stroke-dasharray="2 2"/>`,
+    abyss: `<path d="M27 25C27 15 33 10 41 10S55 15 55 25C51 23 47 26 41 24S31 23 27 25Z" fill="${ac}" opacity=".35" stroke="${ac}" stroke-width="1"/>` + [30, 35, 41, 47, 52].map((x, i) => `<path d="M${x} 25Q${x + (i % 2 ? 3 : -3)} 33 ${x} 42" fill="none" stroke="${fg}" stroke-width=".7" opacity=".7"/>`).join('') + `<circle cx="36" cy="18" r="1.8" fill="${fg}"/><path d="M36 18L14 14H8" fill="none" stroke="${fg}" stroke-width=".6"/>`,
   }[d] || '';
   return `<svg viewBox="0 0 70 50" aria-hidden="true"><rect width="70" height="50" fill="${bg}"/>${art}</svg>`;
 }
@@ -5193,6 +5194,8 @@ async function lookPage(st) {
   const texWord = k => [L.TEX[k][3], v => (v || L.TEX[k][2]) + (k === 'look_tex_a' || k === 'look_fade' ? ' %' : k === 'look_tex_s' ? '' : ' px')];
   const WORDS = { look_design: ['Design', dzName], look_key: ['Picture of the design', (v, s) => 'No. ' + L.keyOf(s)],
     look_machine: ['Machine', v => v ? L.MACHINES[v] : 'from your key'], look_paper: ['Paper', v => (L.DESIGNS.blueprint.paper[v] || L.DESIGNS.blueprint.paper.cyanotype)[0]],
+    look_species: ['Creature', v => v ? L.SPECIES[v] : 'from your key'], look_water: ['Water', v => L.DESIGNS.abyss.water[v] || L.DESIGNS.abyss.water.deep],
+    look_glow: ['Glow', v => (L.DESIGNS.abyss.glow[v] || L.DESIGNS.abyss.glow.spore)[0]],
     look_preset: ['Palette', v => L.PRESETS[v]?.name || 'Original'], look_accent: ['Accent', v => L.ACCENTS[v]?.[0] || 'Ember'],
     look_back: ['Background', backName], look_dim: ['Picture strength', v => (v || L.DIM[2]) + ' %'], look_type: ['Type', v => L.TYPES[v]?.[0] || 'Swiss'],
     look_tex: ['Texture', (v, s) => texName(s)], ...Object.fromEntries(Object.keys(L.TEX).map(k => [k, texWord(k)])) };
@@ -5212,7 +5215,7 @@ async function lookPage(st) {
 
   /* the preview: the home page in one frame, dressed in the draft */
   const frame = h('iframe.le-frame', { title: 'Preview of your page', tabIndex: -1 }), view = h('div.le-view', frame), cap = h('p.le-scale');
-  const src = () => { const l = look(); return `/?look=${l.design}&lkey=${L.keyOf(all())}` + (l.design === 'blueprint' ? `&lmach=${l.machine}&lpaper=${l.paper}` : ''); };
+  const src = () => { const l = look(); return `/?look=${l.design}&lkey=${L.keyOf(all())}` + (l.design === 'blueprint' ? `&lmach=${l.machine}&lpaper=${l.paper}` : l.design === 'abyss' ? `&lspec=${l.species}&lwater=${l.water}&lglow=${l.glow}` : ''); };
   const dress = () => { let doc = null; try { doc = frame.contentDocument; } catch {} const s = doc?.getElementById('look'); if (!s) return;
     s.textContent = L.lookCss(look()); doc.documentElement.setAttribute('data-theme', V.mode); };   // the design hears data-theme and draws again
   /* the preview is for looking, scrolling and playing: its links lead nowhere, so it stays the page being edited */
@@ -5279,16 +5282,20 @@ async function lookPage(st) {
     const keyRow = D0.key && sub(`Picture of ${D0.name}`, h('div.le-row', h('span.le-mono', 'No. ' + L.keyOf(all())),
         h('button.btn.sm', { type: 'button', 'data-key': '', onclick: () => set({ look_key: String(Math.floor(Math.random() * 1e9)) }) }, 'Another one'),
         h('button.btn.sm.le-quiet', { type: 'button', disabled: !ch('look_key'), onclick: () => set({ look_key: norm('look_key', st.look_key) }) }, 'The live one')),
-      note(`Every number draws another ${cur === 'field' ? 'landscape' : cur === 'blueprint' ? 'machine' : 'figure'}; the same number always draws the same.`));
+      note(`Every number draws another ${cur === 'field' ? 'landscape' : cur === 'blueprint' ? 'machine' : cur === 'abyss' ? 'creature' : 'figure'}; the same number always draws the same.`));
     const bp = D0.paper && [sub('Machine', machineSel(l.machine)),
       sub('Paper', seg('Paper', Object.entries(D0.paper).map(([v, [t]]) => [v, t]), () => look().paper, v => set({ look_paper: v === 'cyanotype' ? '' : v })))];
-    kids.push(sec('design', 'Design', D0.name, ch('look_design', 'look_key', 'look_machine', 'look_paper'),
+    const ab = D0.glow && [sub('Creature', speciesSel(l.species)),
+      sub('Water', seg('Water', Object.entries(D0.water), () => look().water, v => set({ look_water: v === 'deep' ? '' : v }))),
+      sub('Glow', seg('Glow', Object.entries(D0.glow).map(([v, [t]]) => [v, t]), () => look().glow, v => set({ look_glow: v === 'spore' ? '' : v }))),
+      note('Dark water stays dark in the light version too; pale water is ink on pale paper there. The glow brings its own colours while the palette is the first one and the accent is Ember.')];
+    kids.push(sec('design', 'Design', D0.name, ch('look_design', 'look_key', 'look_machine', 'look_paper', 'look_species', 'look_water', 'look_glow'),
       R && h('div.le-warn', h('p', h('b', `${R.name} is retired. `), `Your page keeps it for as long as you like. ${L.DESIGNS[R.retired].name} takes its place: ${L.DESIGNS[R.retired].about.replace(/^./, x => x.toLowerCase())}`),
         h('div.le-row', h('button.btn.sm.solid', { type: 'button', onclick: () => set({ look_design: R.retired }) }, `Try ${L.DESIGNS[R.retired].name}`),
           h('button.btn.sm', { type: 'button', onclick: async () => { try { await api('admin/settings', { look_flyer_note: cur }); } catch (e) { return toast(`Not saved: ${e.message}`); }
             st.look_flyer_note = S.site.settings.look_flyer_note = cur; draw(); } }, `Keep ${R.name}`))),
       h('div.le-picks.le-n' + L.offered(L.lookOf(st).design).length, { role: 'group', 'aria-label': 'Design' }, L.offered(L.lookOf(st).design).map(d => pick(d === cur, lookThumb(L, d, l, mode), L.DESIGNS[d].name, { 'data-design': d, onclick: () => set({ look_design: d === 'today' ? '' : d }) }))),
-      h('p.le-lead', D0.about), keyRow, bp,
+      h('p.le-lead', D0.about), keyRow, bp, ab,
       cur === 'tape' && note('Releases are split into Side A and Side B by themselves. Nothing to set.'),
       cur === 'today' && note('Today has no settings of its own.'),
       was !== cur && L.DESIGNS[was] && h('div.le-row', h('button.btn.sm', { type: 'button', onclick: () => set({ look_design: was === 'today' ? '' : was }) }, `Back to ${L.DESIGNS[was].name}`), h('span.le-note', `Your page had ${L.DESIGNS[was].name} before.`))));
@@ -5379,6 +5386,7 @@ async function lookPage(st) {
     return kids;
   }
   /* Blueprint's machine, in the site's own list */
+  const speciesSel = v => select({ name: 'look_species', value: v, 'aria-label': 'Creature', onchange: e => set({ look_species: e.target.value }) }, [['', 'From your key'], ...Object.entries(L.SPECIES)]);
   const machineSel = v => select({ name: 'look_machine', value: v, 'aria-label': 'Machine', onchange: e => set({ look_machine: e.target.value }) }, [['', 'From your key'], ...Object.entries(L.MACHINES)]);
   /* the save bar: the state in words, what is live, and one primary button */
   function drawSave() {

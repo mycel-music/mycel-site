@@ -1,0 +1,100 @@
+/* Abyss (static/look.js, DESIGNS.abyss; abyss.js grows the creature and draws the water). Deep water: the page's own
+   background, a soft light in the deep and drifting specks behind everything, a large serif for names and titles, thin
+   rules in the text's colour, and the accent only for what glows: the playing song, the main button, the creature's light.
+   Pale water (look_water) is the same page as an engraving: ink on pale paper in the light version.
+   Colours are the page's tokens; nothing here writes a colour of its own over text. */
+
+.lk-on { --f-head: var(--serif); --ab-lab: var(--fw-semi) var(--fs-cap)/1.4 var(--mono); --ab-gap: var(--sp-6); }
+.lk-on body { background: var(--bg); }
+.lk-on .ab-sea { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+.lk-on .ab-sea canvas { width: 100%; height: 100%; }
+.lk-on :is(.btn, .chip) { border-radius: 999px; }
+
+/* ------------------------------------------------------------ the header: quiet, on the water */
+.lk-on #top { border-bottom: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: none; }
+.lk-on .brand b { font-family: var(--f-head); font-weight: 400; letter-spacing: -.03em; }
+.lk-on .brand small { flex-shrink: 8; }   /* the tagline gives way first, so the name breaks inside a word only when nothing else is left */
+.lk-on .pill { border: 0; background: none; }
+.lk-on .pill a { border-radius: 999px; }
+.lk-on .pill a.on { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--fg); box-shadow: none; }
+
+/* names and titles: the large serif, tight */
+.lk-on :is(.feat h2, .side h1, .sec-h b, [data-part~="hero"] h1, .dlg > h2) { font-family: var(--f-head); font-weight: 400; letter-spacing: -.035em; }
+.lk-on :is(.crumb, .feat .eyebrow, .ab-cap, .meta) { font: var(--ab-lab); letter-spacing: .1em; text-transform: uppercase; }
+.lk-on .sec-h { border-bottom: 1px solid color-mix(in srgb, var(--fg) 18%, transparent); }
+
+/* buttons: rounded; the main one glows */
+.lk-on .btn { border: 1px solid color-mix(in srgb, var(--fg) 34%, transparent); background: transparent; color: var(--fg); }
+.lk-on .btn:hover { border-color: var(--fg); }
+.lk-on .btn.solid { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.lk-on #pl-play { background: var(--fg); color: var(--bg); border-radius: 50%; }
+.lk-on[data-look-playing] #pl-play { background: var(--acc); color: var(--on-acc); box-shadow: 0 0 0 6px color-mix(in srgb, var(--acc) 16%, transparent); }
+
+/* ------------------------------------------------------------ the opening */
+.lk-on [data-part~="hero"] h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.02; max-width: 20ch; }
+/* the opening stays short, so the creature is on a laptop's first screen */
+@media (min-width: 1000px) { .lk-on [data-part~="hero"] { padding-bottom: var(--sp-3); } .lk-on [data-part~="hero"] h1 { font-size: clamp(30px, 3.4vw, 46px); max-width: 24ch; } }
+.lk-on [data-part~="hero"] .next { border: 1px solid color-mix(in srgb, var(--fg) 26%, transparent); background: none; border-radius: var(--r-m); }
+
+/* ------------------------------------------------------------ the release that leads: the creature, its list beside it */
+.lk-on .feat { grid-template-columns: 84px minmax(0, 1fr); grid-template-areas: "fig fig" "cv hd" "act act" "list list"; }
+.lk-on .feat > .ab-fig { grid-area: fig; margin-bottom: var(--sp-4); }
+@media (min-width: 1000px) {
+  .lk-on .feat { grid-template-columns: minmax(0, 2.2fr) 84px minmax(280px, 1fr); grid-template-areas: "fig cv hd" "fig act act" "fig list list"; grid-template-rows: auto auto 1fr;
+    column-gap: var(--ab-gap); align-items: start; }
+  .lk-on .feat .f-list { margin-top: var(--sp-5); }
+  .lk-on .feat > .ab-fig { position: sticky; top: var(--sp-4); align-self: start; }   /* beside a long list, the creature stays in view */
+  .lk-on .feat h2 { font-size: clamp(34px, 3.6vw, 56px); line-height: 1; }
+}
+.lk-on .feat .f-cv :is(img, .cv) { border-radius: var(--r-m); }
+
+/* the figure: the creature on its stage, the titles beside it, its name under it */
+.lk-on .ab-fig { margin: 0; min-width: 0; color: var(--fg); position: relative; }
+.lk-on .ab-stage { position: relative; min-height: 300px; }
+.lk-on .ab-stage canvas { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .9s ease;
+  -webkit-mask-image: linear-gradient(transparent, #000 4%, #000 92%, transparent); mask-image: linear-gradient(transparent, #000 4%, #000 92%, transparent); }
+.lk-on .ab-fig.ab-ready .ab-stage canvas { opacity: 1; }
+.lk-on .ab-cap { padding-top: var(--sp-1); color: var(--mut); text-align: center; }
+/* a title beside the creature: a picture of its row (the row stays the control), a click plays it */
+.lk-on .ab-labs { position: absolute; inset: 0; }
+.lk-on .ab-lab { position: absolute; display: flex; align-items: baseline; gap: 8px; max-width: 164px; min-height: 44px; padding: 10px 0; border: 0; background: none;
+  color: var(--fg); font: var(--fw-semi) 15px/1.25 var(--sans); letter-spacing: -.01em; text-align: left; cursor: pointer; transform: translateY(-50%);
+  text-shadow: 0 1px 3px var(--bg), 0 0 8px var(--bg), 0 0 12px var(--bg); }
+.lk-on .ab-lab[data-side="l"] { transform: translate(-100%, -50%); flex-direction: row; }
+.lk-on .ab-lab .ab-n { font: 400 12px var(--mono); color: var(--mut); letter-spacing: .04em; flex: none; }
+.lk-on .ab-lab .ab-t { min-width: 0; overflow-wrap: anywhere; }
+.lk-on .ab-lab:is(.on, .ab-hover, :hover) { color: var(--acc); }
+.lk-on .ab-lab:is(.on, .ab-hover, :hover) .ab-n { color: var(--acc); }
+
+/* the tracks: the list the creature points at; the playing one glows */
+.lk-on :is(.feat, [data-part~="release"]) .tracks { border-top: 1px solid color-mix(in srgb, var(--fg) 22%, transparent); }
+.lk-on .tracks .row { border-bottom: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); }
+.lk-on .tracks .row.on :is(.tt b, .n), .lk-on .tracks .row.ab-hover .n { color: var(--acc); }
+.lk-on .tracks .row.on { box-shadow: inset 2px 0 0 var(--acc); }
+
+/* ------------------------------------------------------------ a release page: the creature above its list (numbered pins: the column beside
+   it needs the room of the home page's feature) */
+.lk-on [data-part~="main"] > .ab-fig { margin-bottom: var(--sp-4); }
+.lk-on [data-part~="side"] .cv { border-radius: var(--r-m); }
+
+/* ------------------------------------------------------------ the catalogue: glowing covers on the water */
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card .cv { border-radius: var(--r-m); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card:hover .cv { box-shadow: 0 0 0 1px var(--acc), 0 0 24px color-mix(in srgb, var(--acc) 22%, transparent); }
+.lk-on :is([data-part~="releases"], [data-part~="playlists"], [data-part~="shared"]) .card h3 { font-family: var(--f-head); font-weight: 400; letter-spacing: -.02em; }
+
+/* ------------------------------------------------------------ dates */
+.lk-on .show { border-bottom: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); }
+.lk-on .show :is(.d, time) { font-family: var(--mono); }
+
+/* ------------------------------------------------------------ the shop and the boxes: panels of darker water */
+.lk-on [data-part~="merch"] img { border-radius: var(--r-m); }
+.lk-on :is(.panel, .order, .fan, .note-box) { background: color-mix(in srgb, var(--panel) 72%, transparent); border-radius: var(--r-l); }
+.lk-on #modal .sheet { border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent); box-shadow: 0 24px 80px rgb(0 0 0 / .45); }
+.lk-on :is(input, textarea, select) { border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.lk-on [data-part~="locked"] [data-part~="side"] .cv { filter: saturate(.4); outline: 1px dashed color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: 4px; }
+
+/* ------------------------------------------------------------ the player: a band of deeper water at the foot */
+.lk-on #player { border-top: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); z-index: 3; }
+.lk-on #foot { border-top: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); }
+
+.lk-on .ab-lab.ab-fog { pointer-events: none; }

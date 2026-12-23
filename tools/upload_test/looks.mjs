@@ -22,7 +22,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok ? '' : more); };
 
-const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape', 'blueprint'].filter(l => !process.env.ONLY || process.env.ONLY.split(',').includes(l));
+const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape', 'blueprint', 'abyss'].filter(l => !process.env.ONLY || process.env.ONLY.split(',').includes(l));
 /* what the cart holds on every page: the whole first release and one track of the second */
 const CART = [{ id: 'pl-under-the-orchard', track: null, tier: 'mp3', cents: 800, name: 'Under the Orchard', rel: 'Under the Orchard' },
   { id: 'pl-damp-light', track: 'demo0006', tier: 'mp3', cents: 150, name: 'Damp Light', rel: 'Damp Light' }];
@@ -127,7 +127,7 @@ async function admin(browser, engine) {
     const live = async () => { await page.locator('#le-live').click(); await page.waitForTimeout(800); return (await site.api('GET', '/api/site')).settings; };
     await page.goto(site.front + '/admin/look'); await page.waitForSelector('.le-pan'); await ready();
     const cards = await page.locator('[data-design]').evaluateAll(cs => cs.map(c => [c.dataset.design, c.getAttribute('aria-pressed'), !!c.querySelector('svg')]));
-    check(cards.map(c => c[0]).join() === 'today,field,signal,tape,blueprint' && cards[0][1] === 'true' && cards.every(c => c[2]) && (await pv()).look === 'today', `${at}: five designs, each a drawing, Today on, Flyer retired; the preview is the artist's own page`, JSON.stringify(cards));
+    check(cards.map(c => c[0]).join() === 'today,field,signal,tape,blueprint,abyss' && cards[0][1] === 'true' && cards.every(c => c[2]) && (await pv()).look === 'today', `${at}: six designs, each a drawing, Today on, Flyer retired; the preview is the artist's own page`, JSON.stringify(cards));
     if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-look.png`) });
     const st0 = (await site.api('GET', '/api/site')).settings;
     await page.locator('[data-design="field"]').click(); await ready();
@@ -157,11 +157,24 @@ async function admin(browser, engine) {
     st = await live();
     const bpHtml = await (await fetch(site.front + '/')).text();
     check(st.look_design === 'blueprint' && st.look_machine === 'fork' && st.look_paper === 'film' && bpHtml.includes('--bp-machine:fork') && bpHtml.includes('#f2f1ea'), `${at}: made live, the page has the film and the fork array`, JSON.stringify([st.look_design, st.look_machine, st.look_paper]));
+    /* Abyss: the creature, the water and the glow are tried in the preview and made live with it */
+    await page.locator('[data-design="abyss"]').click(); await ready();
+    await page.locator('.le-sub [name="look_species"]').click(); await page.locator('.dd-l [role="option"]', { hasText: 'Anglerfish' }).click(); await ready();
+    await page.locator('.le-sub .seg button', { hasText: 'Pale water' }).click(); await ready();
+    await page.locator('.le-sub .seg button', { hasText: 'Coral' }).click(); await ready();
+    const asrc = (await pv()).src;
+    check(/lspec=angler&lwater=pale&lglow=coral/.test(asrc) && (await site.api('GET', '/api/site')).settings.look_design === 'blueprint', `${at}: Abyss's creature, water and glow show in the preview and save nothing`, asrc);
+    if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-try-abyss.png`) });
+    st = await live();
+    const abHtml = await (await fetch(site.front + '/')).text();
+    check(st.look_design === 'abyss' && st.look_species === 'angler' && st.look_water === 'pale' && st.look_glow === 'coral' && abHtml.includes('--ab-species:angler') && abHtml.includes('#fff0e5'),
+      `${at}: made live, the page has the anglerfish in pale water with the coral glow`, JSON.stringify([st.look_design, st.look_species, st.look_water, st.look_glow]));
+    await site.api('POST', '/api/admin/settings', { look_species: '', look_water: '', look_glow: '' });
     /* a site on Flyer keeps it: Flyer stays in its row, and the page says once that Blueprint takes its place */
     await site.api('POST', '/api/admin/settings', { look_design: 'flyer', look_design_was: '', look_machine: '', look_paper: '', look_flyer_note: '' });
     await page.reload(); await page.waitForSelector('.le-pan'); await ready();
     const fl = await page.locator('[data-design]').evaluateAll(cs => cs.map(c => c.dataset.design).join());
-    check(fl === 'today,field,signal,flyer,tape,blueprint' && await page.locator('[data-sec=design] .le-warn').isVisible(), `${at}: a Flyer page keeps Flyer in its row and is told it is retired`, fl);
+    check(fl === 'today,field,signal,flyer,tape,blueprint,abyss' && await page.locator('[data-sec=design] .le-warn').isVisible(), `${at}: a Flyer page keeps Flyer in its row and is told it is retired`, fl);
     if (shots) await page.screenshot({ path: join(shots, `${engine}-admin-${sz}-flyer-note.png`) });
     /* Keep Flyer saves the answer and nothing else, and the note stays answered on every device */
     const before = (await site.api('GET', '/api/site')).settings;
@@ -281,6 +294,7 @@ async function design(page, at, look, name, was, sz) {
     /* the drawing itself: a canvas where the design has one (Signal's play box beside it holds an SVG icon, not a drawing) */
     const withCanvas = page.locator('[data-look-own]').filter({ has: page.locator('canvas') });
     const own = (await withCanvas.count() ? withCanvas : page.locator('[data-look-own]').filter({ has: page.locator('svg') })).first();
+    if (look === 'abyss') await abyss(page, at);
     if (['field', 'signal', 'tape', 'blueprint'].includes(look) && await own.count()) {
       await page.locator('.feat .btn.solid').first().click(); await page.waitForTimeout(1000);
       const at1 = async p => { await page.evaluate(p => { const a = document.querySelector('body > audio'); a.pause(); a.currentTime = a.duration * p; }, p); await page.waitForTimeout(500); await own.scrollIntoViewIfNeeded(); return own.screenshot(); };
@@ -323,7 +337,43 @@ async function design(page, at, look, name, was, sz) {
       }
     }
   }
+  if (name === 'home' && look === 'abyss' && sz !== 'phone') await abyss(page, at);
+  if (name === 'locked' && look === 'abyss') check(await page.evaluate(() => [...document.querySelectorAll('.ab-lab .ab-t')].every(t => !t.textContent)), `${at}: the creature shows a locked song's number, never a title`);
   if (name === 'locked') check(await page.getByRole('button', { name: /superfan/i }).first().isVisible().catch(() => false), `${at}: a locked release says how to open it`);
+}
+
+/* Abyss: the creature carries the release's songs (titles on leader lines beside it, numbered pins on a phone), the playing song is marked on it,
+   a label plays its song, the creature moves with the song, and another key is another creature */
+async function abyss(page, at) {
+  const fig = page.locator('[data-look-own="ab-figure"]');
+  await fig.waitFor({ state: 'attached' }); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 }).catch(() => {});
+  const f = await page.evaluate(() => { const f = document.querySelector('.ab-fig'), c = f.querySelector('canvas');
+    return { mode: f.dataset.mode, cap: f.querySelector('.ab-cap')?.textContent, labs: f.querySelectorAll('.ab-lab').length, rows: document.querySelectorAll('.feat .tracks .row:not(.gap)').length,
+      hidden: c.getAttribute('aria-hidden'), cw: c.width, wide: document.documentElement.scrollWidth > innerWidth + 1, sea: !!document.querySelector('[data-look-own="ab-sea"] canvas, canvas[data-look-own="ab-sea"]') }; });
+  const phone = await page.evaluate(() => innerWidth < 560);
+  check(f.cap && f.cw > 0 && f.hidden === 'true' && f.sea && !f.wide, `${at}: Abyss draws a creature in the water, named under it, with nothing wider than the screen`, JSON.stringify(f));
+  check(phone ? f.mode === 'pins' && f.labs === 0 : f.mode === 'plate' && f.labs === Math.min(f.rows, 5), `${at}: the songs are on the creature (titles beside it on a laptop, numbered pins on a phone)`, JSON.stringify(f));
+  if (!phone) {
+    await page.locator('.ab-lab').nth(1).click(); await page.waitForTimeout(900);
+    const on = await page.evaluate(() => ({ row: document.querySelector('.feat .tracks .row.on .n')?.textContent.trim(), lab: document.querySelector('.ab-lab.on .ab-n')?.textContent.trim() || document.querySelector('.ab-lab.on')?.textContent.trim().slice(0, 2) }));
+    check(/^0?2$/.test(on.row || '') && (on.lab || '').startsWith('02'), `${at}: a title on the creature plays its song, and that title is lit`, JSON.stringify(on));
+  } else { await page.locator('.feat .tracks .row .tt').nth(1).dispatchEvent('click'); await page.waitForTimeout(900); }
+  /* in view first: off screen the creature is not drawn at all. These pages ask for reduced motion: the creature stays settled while the song goes on, and shows only which song plays */
+  const shot = async p => { await fig.scrollIntoViewIfNeeded(); await page.evaluate(p => { const a = document.querySelector('body > audio'); a.pause(); if (p != null) a.currentTime = a.duration * p; }, p); await page.waitForTimeout(700); return fig.screenshot(); };
+  const s1 = await shot(), s2 = await shot();
+  check(Buffer.compare(s1, s2) === 0, `${at}: with reduced motion the creature is settled`);
+  /* the row's own click (the player can cover the row on a phone; what is checked here is the creature, not the tap) */
+  const play = async i => { await page.locator('.feat .tracks .row .tt').nth(i).dispatchEvent('click'); await page.waitForTimeout(900); };
+  await play(phone ? 3 : 2);
+  check(Buffer.compare(s2, await shot()) !== 0, `${at}: with reduced motion it still shows which song plays`);
+  /* motion allowed: it moves with the song */
+  await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.reload(); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 });
+  await play(1);
+  check(Buffer.compare(await shot(.15), await shot(.8)) !== 0, `${at}: the creature moves with the song`);
+  await page.evaluate(() => document.querySelector('body > audio').pause()); await page.emulateMedia({ reducedMotion: 'reduce' });
+  const kind = async k => { await page.goto(`${page.url().split('?')[0]}?look=abyss&lkey=${k}`); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 }); return page.locator('.ab-cap').textContent(); };
+  const a = await kind(815), b = await kind(816);
+  check(a === 'Medusa' && b === 'Comb jelly', `${at}: the key picks the creature`, `${a} / ${b}`);
 }
 
 /* the page as it is now against a picture from before: the same size and every pixel the same */

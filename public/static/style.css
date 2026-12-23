@@ -694,7 +694,7 @@ body:has(.adm-lk) { --max: 1760px; }
 .le-tback:hover:not(:disabled) { border-color: var(--line); color: var(--fg); } .le-tback:disabled { opacity: .3; } .le-tback svg { display: block; width: 16px; height: 16px; }
 .le-css { max-height: 320px; margin: 0; overflow: auto; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--sunk); color: var(--body); font: var(--fs-meta)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 759px) { .le-pan-top .seg { display: none; } }
-.le-n2 { --n: 4; } .le-n3 { --n: 3; } .le-n4 { --n: 4; } .le-n5 { --n: 5; } .le-n6 { --n: 3; }
+.le-n2 { --n: 4; } .le-n3 { --n: 3; } .le-n4 { --n: 4; } .le-n5 { --n: 5; } .le-n6 { --n: 3; } .le-n7 { --n: 4; }
 .le-pick { display: grid; gap: var(--sp-1); min-width: 0; padding: 0; text-align: center; color: var(--body); font-size: var(--fs-meta); }
 .le-art { display: block; aspect-ratio: 7 / 5; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--sunk); color: var(--fg); }
 .le-art svg { display: block; width: 100%; height: 100%; }

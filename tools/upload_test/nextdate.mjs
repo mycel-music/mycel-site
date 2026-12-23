@@ -14,7 +14,7 @@ const dir = mkdtempSync(join(tmpdir(), 'mycel-next-')), shots = process.env.SHOT
 if (shots) mkdirSync(shots, { recursive: true });
 let n = 0, bad = 0, site, browser;
 const check = (ok, what, more = '') => { n++; if (!ok) bad++; console.log(ok ? '  ok  ' : '  FAIL', what, ok || !more ? '' : `(${more})`); return !!ok; };
-const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape', 'blueprint'];
+const LOOKS = ['today', 'field', 'signal', 'flyer', 'tape', 'blueprint', 'abyss'];
 
 try {
   site = await startSite(dir);

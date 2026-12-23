@@ -48,7 +48,7 @@ const DEFAULTS = { artist: 'My music', tagline: '', aliases: '', genres: '', cre
   legal_name: '', legal_address: '', legal_email: '', analytics_token: '', contact_name: '', turnstile_site_key: '',
   shop: 'off', shop_env: 'sandbox', shop_track_price: '', shop_tax_note: '', shop_home_buy: 'off', shop_lossless: 'extra', shop_cart: 'on', tip_after: '5', tip_title: '', tip_text: '', tip_amounts: '',   // the tip card's own words and amounts (in cents, '300,500,1000'); empty: the standard ones (TIP in app.js)
   fan_price: '', fan_text: '',
-  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_tex: '', look_tokens: '', look_tex_a: '35', look_tex_s: '3', look_grid_w: '1', look_grid_s: '32', look_blur: '0', look_fade: '100', look_custom: '', look_themes: '', look_design: '', look_key: '', look_design_was: '', look_machine: '', look_paper: '', look_flyer_note: '',   // Admin → Your page → Look (static/look.js)
+  look_preset: 'original', look_accent: 'ember', look_mine: '', look_back: 'none', look_back_v: '', look_type: 'swiss', look_order: '', look_hidden: '', look_dim: '14', look_tex: '', look_tokens: '', look_tex_a: '35', look_tex_s: '3', look_grid_w: '1', look_grid_s: '32', look_blur: '0', look_fade: '100', look_custom: '', look_themes: '', look_design: '', look_key: '', look_design_was: '', look_machine: '', look_paper: '', look_species: '', look_water: '', look_glow: '', look_flyer_note: '',   // Admin → Your page → Look (static/look.js)
   home_pick: '',   // “Picked for you” at the top of the home page (Admin → Sections): '' a different release on each visit, 'off' none, or one playlist's id
   keep_originals: 'off',   // Admin → Storage: what a browser upload keeps of a WAV or AIFF (on: the file itself too); the popup starts from it
   site_url: '',   // the main address (Admin → Set-up → Domain); fills itself, see ownAddress()
@@ -3707,8 +3707,9 @@ async function shell(c) {
   /* the look: its colours are in the page itself, after the stylesheet, so no visitor sees the standard colours first */
   /* ?look= (with ?lkey=, a key not drawn yet): the owner's previews in Admin → Look show the page in another design */
   const tryLook = DESIGNS[c.q.get('look')] ? c.q.get('look') : null, tryKey = /^\d{1,9}$/.test(c.q.get('lkey') || '') ? c.q.get('lkey') : null;
-  /* trying a design (Admin → Look) may also try Blueprint's machine and paper: lookOf keeps only values it knows */
-  const look = lookOf(tryLook ? { ...s, look_design: tryLook, look_machine: c.q.get('lmach') ?? s.look_machine, look_paper: c.q.get('lpaper') ?? s.look_paper } : s), css = lookCss(look), [tl, td] = themeColors(look);
+  /* trying a design (Admin → Look) may also try Blueprint's machine and paper, Abyss's creature, water and glow: lookOf keeps only values it knows */
+  const look = lookOf(tryLook ? { ...s, look_design: tryLook, look_machine: c.q.get('lmach') ?? s.look_machine, look_paper: c.q.get('lpaper') ?? s.look_paper,
+    look_species: c.q.get('lspec') ?? s.look_species, look_water: c.q.get('lwater') ?? s.look_water, look_glow: c.q.get('lglow') ?? s.look_glow } : s), css = lookCss(look), [tl, td] = themeColors(look);
   return new Response(designed(TEMPLATE, look.design, tryKey || keyOf(s)).replace("'#e9e8e0':'#121311'", () => `'${tl}':'${td}'`).replace('</head>', () => `<style id="look">${css}</style>\n</head>`).replace('<!--og-->', () => head).replace('<main id="app"></main>', () => `<main id="app">${view ? view.html : ''}</main>`).replace('<title>Mycel</title>', () => `<title>${esc(title)}</title>`).replace('content="Mycel"', () => `content="${esc(s.artist)}"`).replace('</body>', () => beacon + '</body>'),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
 }
@@ -4187,7 +4188,7 @@ const ROUTES = [
    the page this Worker or this data centre already made. In this Worker's memory first, then in Cloudflare's cache
    (which does nothing on a *.workers.dev address, only on the artist's own domain). A copy of each page's last good
    version stays a week, for the day the database refuses (dbDown below). Plays, scans, orders and links are never kept. */
-const PUB_Q = ['g', 'look', 'lkey', 'lmach', 'lpaper', 'peaks'];   // read by apiPlaylist (a promo grant), shell (a look tried out, Blueprint's machine and paper too) and apiRadio
+const PUB_Q = ['g', 'look', 'lkey', 'lmach', 'lpaper', 'lspec', 'lwater', 'lglow', 'peaks'];   // read by apiPlaylist (a promo grant), shell (a look tried out, Blueprint's machine and paper, Abyss's creature, water and glow too) and apiRadio
 const PUB = new Map(), PUB_MAX = 300, PUB_FRESH = 600, PUB_LAST = 7 * 86400;
 /* not kept: /back.jpg?v=<v> is a file of its own for each version (brandFile), sent to be kept a year by the browser */
 const pubPaths = /^\/(?:api\/(?:site|radio|p\/[^/]+)|(?!api\/|media\/|dl\/|static\/|mcp\/|back\.jpg$|[qQ](?:\/|$)|shop\/|admin(?:\/|$)).*)$/;
