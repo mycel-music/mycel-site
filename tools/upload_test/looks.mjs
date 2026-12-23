@@ -169,6 +169,17 @@ async function admin(browser, engine) {
     const abHtml = await (await fetch(site.front + '/')).text();
     check(st.look_design === 'abyss' && st.look_species === 'angler' && st.look_water === 'pale' && st.look_glow === 'coral' && abHtml.includes('--ab-species:angler') && abHtml.includes('#fff0e5'),
       `${at}: made live, the page has the anglerfish in pale water with the coral glow`, JSON.stringify([st.look_design, st.look_species, st.look_water, st.look_glow]));
+    /* with Abyss live, the admin keeps its own look: no water in its flow (once it sat above the header and pushed the admin down),
+       at the width it was seen at and on a phone; the page's own water stays fixed behind the page */
+    await page.setViewportSize({ width: sz === 'phone' ? 390 : 1290, height: vp.height });
+    await page.goto(site.front + '/admin'); await page.waitForSelector('#app *'); await page.waitForTimeout(600);
+    const sea = async () => page.evaluate(() => { const s = document.querySelector('[data-look-own="ab-sea"]');
+      return { sea: s ? getComputedStyle(s).position : 'none', top: Math.round(document.querySelector('#top').getBoundingClientRect().top + scrollY) }; });
+    const inAdmin = await sea();
+    await page.goto(site.front + '/'); await page.waitForSelector('[data-look-own="ab-sea"]', { state: 'attached', timeout: 10000 }).catch(() => {});
+    const onPage = await sea();
+    check(inAdmin.sea === 'none' && inAdmin.top === 0 && onPage.sea === 'fixed' && onPage.top === 0, `${at}: with Abyss live the admin has no water in its flow, and the page's water stays behind the page`, JSON.stringify([inAdmin, onPage]));
+    await page.setViewportSize(vp); await page.goto(site.front + '/admin/look'); await page.waitForSelector('.le-pan');
     await site.api('POST', '/api/admin/settings', { look_species: '', look_water: '', look_glow: '' });
     /* a site on Flyer keeps it: Flyer stays in its row, and the page says once that Blueprint takes its place */
     await site.api('POST', '/api/admin/settings', { look_design: 'flyer', look_design_was: '', look_machine: '', look_paper: '', look_flyer_note: '' });
@@ -340,6 +351,9 @@ async function design(page, at, look, name, was, sz) {
   if (name === 'home' && look === 'abyss' && sz !== 'phone') await abyss(page, at);
   if (name === 'locked' && look === 'abyss') check(await page.evaluate(() => [...document.querySelectorAll('.ab-lab .ab-t')].every(t => !t.textContent)), `${at}: the creature shows a locked song's number, never a title`);
   if (name === 'locked') check(await page.getByRole('button', { name: /superfan/i }).first().isVisible().catch(() => false), `${at}: a locked release says how to open it`);
+  if (look === 'abyss') { const w = await page.evaluate(() => { const s = document.querySelector('[data-look-own="ab-sea"]'), t = document.querySelector('#top');
+    return { sea: s ? getComputedStyle(s).position : 'none', top: t ? Math.round(t.getBoundingClientRect().top + scrollY) : 0 }; });
+    check(w.sea === 'fixed' && w.top === 0, `${at}: the water stays behind the page, out of its flow`, JSON.stringify(w)); }
 }
 
 /* Abyss: the creature carries the release's songs (titles on leader lines beside it, numbered pins on a phone), the playing song is marked on it,
@@ -394,6 +408,29 @@ async function abyss(page, at) {
     gaps.forEach((g, i) => { if (g < 12) tight.push(`${sp} ${i + 1}: ${g} px`); });
   }
   check(!tight.length, `${at}: every species keeps a clear gap between its body and the titles beside it`, tight.join(', '));
+  /* a long title and long song names on a wide window (made up): the title takes at most two lines, as do the names beside the creature */
+  const rel = await site.api('GET', '/api/p/under-the-orchard'), was = { title: rel.title, tracks: rel.tracks.map(t => [t.id, t.title]) };
+  const vp = page.viewportSize();
+  try {
+    await site.api('POST', '/api/admin/playlist/pl-under-the-orchard', { title: 'Quiet Engines Of Forgetting Reworked' });
+    const long = ['Lanternfish (Harbour Night Choir Remix)', 'Salt Hours (Low Meridian Remix)', 'Brine Window (Pale Coast Version)', 'Undertow Lullaby (Northern Ferry Dub)', 'Kelp (Slow Tide Extended Remix)'];
+    for (const [i, [id]] of was.tracks.entries()) await site.api('POST', `/api/admin/track/${id}`, { title: long[i % long.length] });
+    await page.setViewportSize({ width: 1670, height: 1000 });
+    await page.goto(`${page.url().split('?')[0]}?look=abyss&abs=medusa`); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 }); await page.waitForTimeout(600);
+    const lines = await page.evaluate(() => {
+      /* lines from heights: the title's block over its line height; a name's button less its padding over the names' line height */
+      const lh = el => { const cs = getComputedStyle(el); return parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2; };
+      const count = el => Math.round(el.getBoundingClientRect().height / lh(el)), name = b => Math.round((b.getBoundingClientRect().height - 20) / lh(b));
+      const h = document.querySelector('.feat h2');
+      return { title: h.textContent, lines: count(h), size: parseFloat(getComputedStyle(h).fontSize), labs: [...document.querySelectorAll('.ab-lab')].map(name) };
+    });
+    check(lines.title.startsWith('Quiet Engines') && lines.lines <= 2 && lines.size >= 30, `${at}: on a wide window a long title takes at most two lines, still large`, JSON.stringify(lines));
+    check(lines.labs.length === 5 && lines.labs.every(n => n <= 2), `${at}: on a wide window long song names beside the creature take at most two lines`, JSON.stringify(lines.labs));
+  } finally {
+    await site.api('POST', '/api/admin/playlist/pl-under-the-orchard', { title: was.title });
+    for (const [id, title] of was.tracks) await site.api('POST', `/api/admin/track/${id}`, { title });
+    await page.setViewportSize(vp);
+  }
 }
 
 /* the page as it is now against a picture from before: the same size and every pixel the same */

@@ -6,8 +6,9 @@
 
 .lk-on { --f-head: var(--serif); --ab-lab: var(--fw-semi) var(--fs-cap)/1.4 var(--mono); --ab-gap: var(--sp-6); }
 .lk-on body { background: var(--bg); }
-.lk-on .ab-sea { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
-.lk-on .ab-sea canvas { width: 100%; height: 100%; }
+/* the water: behind the page, never in its flow (not even for a moment where the design's look is off) */
+.ab-sea { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+.ab-sea canvas { display: block; width: 100%; height: 100%; }
 .lk-on :is(.btn, .chip) { border-radius: 999px; }
 
 /* ------------------------------------------------------------ the header: quiet, on the water */
@@ -45,6 +46,18 @@
   .lk-on .feat .f-list { margin-top: var(--sp-5); }
   .lk-on .feat > .ab-fig { position: sticky; top: var(--sp-4); align-self: start; }   /* beside a long list, the creature stays in view */
   .lk-on .feat h2 { font-size: clamp(34px, 3.6vw, 56px); line-height: 1; }
+  /* the title takes the whole column, under the cover and its eyebrow, and its lines are balanced (the script steps its size
+     down until it takes at most two lines) */
+  .lk-on .feat { grid-template-rows: auto auto auto auto auto 1fr; }
+  .lk-on .feat > .ab-fig { grid-row: 1 / -1; }
+  .lk-on .feat .f-hd { display: contents; }
+  .lk-on .feat .f-cv { grid-row: 1; grid-column: 2; }
+  .lk-on .feat .f-hd > .eyebrow { grid-row: 1; grid-column: 3; align-self: end; margin: 0; }
+  .lk-on .feat .f-hd > h2 { grid-row: 2; grid-column: 2 / 4; margin: var(--sp-4) 0 var(--sp-2); text-wrap: balance; }
+  .lk-on .feat .f-hd > .meta { grid-row: 3; grid-column: 2 / 4; }
+  .lk-on .feat .f-hd > .meta + .meta { grid-row: 4; }
+  .lk-on .feat .f-act { grid-row: 5; grid-column: 2 / 4; }
+  .lk-on .feat .f-list { grid-row: 6; grid-column: 2 / 4; }
 }
 .lk-on .feat .f-cv :is(img, .cv) { border-radius: var(--r-m); }
 

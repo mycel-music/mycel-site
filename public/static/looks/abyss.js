@@ -422,7 +422,28 @@
   }
   let F = null;   // what the figure holds now
   const G = { args: '', g: null, imgs: null, pending: '' };   // the grown creature
+  /* the leading release's title takes at most two lines where it can: its size steps down (to 60 % at the least, 80 % on a
+     narrow screen) until its longest word fits and the whole title fills two lines at most, and the lines are balanced (CSS).
+     Measured once, on a hidden copy of the text in the title's own type (a size just set is not always read back at once) */
+  let fitted = null;
+  function fitTitle() {
+    const h = $('.feat .f-hd > h2'); fitted = h; if (!h) return;
+    h.style.fontSize = '';
+    const cs = getComputedStyle(h), full = parseFloat(cs.fontSize), col = h.clientWidth, text = h.textContent.trim(); if (!col || !text) return;
+    const probe = document.createElement('span');
+    Object.assign(probe.style, { position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', whiteSpace: 'nowrap', fontFamily: cs.fontFamily, fontSize: full + 'px',
+      fontWeight: cs.fontWeight, fontStyle: cs.fontStyle, letterSpacing: cs.letterSpacing, fontFeatureSettings: cs.fontFeatureSettings });
+    document.body.append(probe);
+    probe.textContent = text; const all = probe.getBoundingClientRect().width; let word = 0;
+    for (const w of text.split(/\s+/)) { probe.textContent = w; word = max(word, probe.getBoundingClientRect().width); }
+    probe.remove();
+    const k = min(1, (col - 2) / word, all <= col ? 1 : col * 2 * .9 / all), least = innerWidth >= 1000 ? .6 : .8;
+    if (k < 1) h.style.fontSize = (full * max(least, k)).toFixed(1) + 'px';
+  }
+  /* the page drew the release again (same layout, new title): fit the new one */
+  new MutationObserver(() => { const h = $('.feat .f-hd > h2'); if (h && h !== fitted) fitTitle(); }).observe(document.body, { childList: true, subtree: true });
   function layout() {
+    fitTitle();
     const fig = $('[data-look-own="ab-figure"]'); if (!fig) { F = null; return; }
     const stage = $('.ab-stage', fig), cv = $('canvas', stage), w = Math.round(stage.clientWidth); if (!w) return;
     const rs = rowsOf(), byNum = new Map(rs.map((x, i) => [numOf(x, i), x])), count = rs.length ? max(...byNum.keys()) + 1 : 0;
@@ -437,7 +458,9 @@
     if (cv.width !== Math.ceil(CW * ratio) || cv.height !== Math.ceil(H * ratio)) { cv.width = Math.ceil(CW * ratio); cv.height = Math.ceil(H * ratio); }
     cv.style.width = CW + 'px'; cv.style.height = H + 'px';
     const s = min(w / (mode === 'plate' ? 1000 : 640), H / 690) * FIT[kind] * (w < 560 ? 1.05 : 1);   // titles beside it need room on both sides
-    F = { fig, stage, cv, ctx: cv.getContext('2d'), w, H, CW, ratio, lite, kind, C, count, byNum, mode, s, cx: w / 2, cy: H / 2, labs: [], onI: -1, hover: -1, aim: F?.aim || 0, turn: F?.turn || 0, t: F?.t || 0, last: 0 };
+    /* titles beside it: where one side has more room past the figure than the other, the creature stands a little towards it */
+    const out = mode === 'plate' ? outside(fig, stage) : { l: 0, r: 0 }, cx = w / 2 - clamp((out.l - out.r) / 2, -48, 48);
+    F = { fig, stage, cv, ctx: cv.getContext('2d'), w, H, CW, ratio, lite, kind, C, count, byNum, mode, s, cx, out, cy: H / 2, labs: [], onI: -1, hover: -1, aim: F?.aim || 0, turn: F?.turn || 0, t: F?.t || 0, last: 0 };
     $('.ab-cap', fig).textContent = NAMES[kind];
     fig.dataset.mode = mode;
     labels();
@@ -467,10 +490,19 @@
   function edge(bands, top, bottom, side) { let e = null;
     for (let b = floor(top / 4); b <= floor(bottom / 4); b++) { const r = bands.get(b); if (r) e = e === null ? r[side > 0 ? 1 : 0] : side > 0 ? max(e, r[1]) : min(e, r[0]); }
     return e; }
+  /* how far titles may reach past the figure on each side: into the page's margin where it is wide (up to 120 px, 24 px
+     at most half the margin), never into what stands beside the figure (the release's cover and list) */
+  function outside(fig, stage) {
+    const fr = stage.getBoundingClientRect(); let r = (innerWidth - fr.right - 24) / 2, l = (fr.left - 24) / 2;   // half the margin: they stay near the page's own edge
+    for (const k of fig.parentElement.children) { if (k === fig) continue; const b = k.getBoundingClientRect();
+      if (!b.width || b.bottom <= fr.top || b.top >= fr.bottom) continue;
+      if (b.left >= fr.right - 1) r = min(r, b.left - fr.right - 16); else if (b.right <= fr.left + 1) l = min(l, fr.left - b.right - 16); }
+    return { r: clamp(r, 0, 120), l: clamp(l, 0, 120) };
+  }
   function labels() {
     const holder = $('.ab-labs', F.stage); holder.replaceChildren(); F.labs = [];
     if (F.mode !== 'plate') return;
-    const dx = DX[F.kind] || DX0, bands = G.g && G.g.kind === F.kind ? reach(G.g) : null;
+    const dx = DX[F.kind] || DX0, bands = G.g && G.g.kind === F.kind ? reach(G.g) : null, out = F.out;
     for (let i = 0; i < F.count; i++) {
       const row = F.byNum.get(i), side = i % 2 ? 1 : -1, fog = row?.classList.contains('fog-row'), title = fog ? '' : (row?.querySelector('.tt b') || row?.querySelector('.tt'))?.textContent || '';
       let x = F.cx + side * dx[i] * F.s; x = side > 0 ? min(x, F.w - 170) : max(x, 170);
@@ -481,10 +513,14 @@
         onclick: () => row?.click(), onpointerenter: e => { if (e.pointerType === 'mouse') hover(i); }, onpointerleave: () => hover(-1) },
         L.el('span.ab-n', {}, String(i + 1).padStart(2, '0')), L.el('span.ab-t', {}, title.trim()));
       holder.append(el);
-      /* keep a clear gap from the body: the title's own lines, and the gap above and below them */
-      if (bands) { const t = el.firstChild.getBoundingClientRect(), last = el.lastChild.getBoundingClientRect(), h = max(t.bottom, last.bottom) - min(t.top, last.top), wd = el.getBoundingClientRect().width;
+      /* as wide as the room on its side allows (a long name then takes two lines where there is room), and clear of the body:
+         the title's own lines, and the gap above and below them; with little room it wraps narrower, never onto the body */
+      const room = side > 0 ? F.w + out.r : out.l, fit = () => { el.style.maxWidth = clamp(side > 0 ? room - x : x + room, 96, 236).toFixed(0) + 'px'; };
+      fit();
+      if (bands) { const t = el.firstChild.getBoundingClientRect(), last = el.lastChild.getBoundingClientRect(), h = max(t.bottom, last.bottom) - min(t.top, last.top);
         const e = edge(bands, y - h / 2 - GAP, y + h / 2 + GAP, side);
-        if (e !== null) { x = side > 0 ? max(x, e + GAP) : min(x, e - GAP); const fr = F.stage.getBoundingClientRect(), out = min(40, side > 0 ? innerWidth - fr.right - 12 : fr.left - 12); x = side > 0 ? min(x, F.w + max(0, out) - wd) : max(x, wd - max(0, out)); el.style.left = x.toFixed(1) + 'px'; } }
+        if (e !== null) { x = side > 0 ? max(x, e + GAP) : min(x, e - GAP); fit(); const wd = min(el.getBoundingClientRect().width, parseFloat(el.style.maxWidth));   // the width just set (a reading may still be the last one)
+          x = side > 0 ? min(x, room - wd) : max(x, wd - room); el.style.left = x.toFixed(1) + 'px'; } }
       F.labs.push({ el, x, y, side, i });
     }
   }
@@ -650,6 +686,7 @@
   let resized = 0, watched = null;
   const relayout = () => { cancelAnimationFrame(resized); resized = requestAnimationFrame(layout); };
   addEventListener('resize', relayout);
+  document.fonts?.ready.then(relayout);   // the title's lines and the titles' widths are measured in the page's own type
   const ro = 'ResizeObserver' in window ? new ResizeObserver(() => { const w = F && Math.round(F.stage.clientWidth); if (!F || (w && w !== F.w)) relayout(); }) : null;
   /* a row under the pointer or the keyboard's focus: its point lights (and in a column, a second leader) */
   const near = e => { if (!F) return; const r = e.target.closest?.('.tracks .row'); let i = -1;
@@ -659,8 +696,9 @@
   document.addEventListener('focusin', near);
   L.use({
     view(where) {
+      /* the admin keeps its own look, as with every design: no water and no creature there (a page left for the admin takes them away) */
+      if (where === 'admin') { $('[data-look-own="ab-sea"]')?.remove(); $('[data-look-own="ab-figure"]')?.remove(); F = null; return; }
       sea();
-      if (where === 'admin') return;
       let place = null;
       if (where === 'home') { const feat = $('.feat'); place = feat ? [feat, 'prepend'] : $('[data-part~="hero"]') ? [$('[data-part~="hero"]'), 'append'] : null; }
       else if (where === 'release') { const main = $('[data-part~="main"]'); if (main && $('.tracks', main)) place = [main, 'prepend']; }
