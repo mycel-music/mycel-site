@@ -422,23 +422,47 @@
   }
   let F = null;   // what the figure holds now
   const G = { args: '', g: null, imgs: null, pending: '' };   // the grown creature
-  /* the leading release's title takes at most two lines where it can: its size steps down (to 60 % at the least, 80 % on a
-     narrow screen) until its longest word fits and the whole title fills two lines at most, and the lines are balanced (CSS).
-     Measured once, on a hidden copy of the text in the title's own type (a size just set is not always read back at once) */
-  let fitted = null;
+  /* the leading release's title takes at most two lines where it can. Its size comes from where its words can break: of
+     every way to cut it into two lines between words, the one whose longer line is shortest, and that line fits the column
+     (so the longest word fits too). The size steps down to 60 % at the least; where even that gives three lines, the title
+     takes room in the figure beside it where the creature leaves some (widenTitle). The lines are balanced (CSS). Measured
+     on a hidden copy of the text in the title's own type (a size just set is not always read back at once); a width at one
+     size is that width in proportion at another. Below the figure (a narrow screen) it is as it was */
+  let fitted = null, short = 0;   // short: what two lines would need more than the column, at the least size
   function fitTitle() {
     const h = $('.feat .f-hd > h2'); fitted = h; if (!h) return;
-    h.style.fontSize = '';
-    const cs = getComputedStyle(h), full = parseFloat(cs.fontSize), col = h.clientWidth, text = h.textContent.trim(); if (!col || !text) return;
+    /* the design's own size, from a fresh hidden copy in the title's place: the title itself may still report the size it had */
+    const twin = h.cloneNode(false); Object.assign(twin.style, { position: 'absolute', visibility: 'hidden', transition: 'none', fontSize: '', marginLeft: '' }); h.parentElement.append(twin);
+    const c = getComputedStyle(twin), full = parseFloat(c.fontSize), cs = { fontFamily: c.fontFamily, fontWeight: c.fontWeight, fontStyle: c.fontStyle, letterSpacing: c.letterSpacing,
+      fontFeatureSettings: c.fontFeatureSettings, fontKerning: c.fontKerning }; twin.remove();
+    h.style.marginLeft = ''; short = 0;
+    const col = h.clientWidth, words = h.textContent.trim().split(/\s+/).filter(Boolean); if (!col || !words.length) { h.style.fontSize = ''; return; }
     const probe = document.createElement('span');
     Object.assign(probe.style, { position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', whiteSpace: 'nowrap', fontFamily: cs.fontFamily, fontSize: full + 'px',
-      fontWeight: cs.fontWeight, fontStyle: cs.fontStyle, letterSpacing: cs.letterSpacing, fontFeatureSettings: cs.fontFeatureSettings });
+      fontWeight: cs.fontWeight, fontStyle: cs.fontStyle, letterSpacing: cs.letterSpacing, fontFeatureSettings: cs.fontFeatureSettings, fontKerning: cs.fontKerning });
     document.body.append(probe);
-    probe.textContent = text; const all = probe.getBoundingClientRect().width; let word = 0;
-    for (const w of text.split(/\s+/)) { probe.textContent = w; word = max(word, probe.getBoundingClientRect().width); }
+    const wide = t => { probe.textContent = t; return probe.getBoundingClientRect().width; };
+    const all = wide(words.join(' ')), word = max(...words.map(wide));
+    let need = all;   // one line, where it fits
+    for (let j = 1; j < words.length; j++) need = min(need, max(wide(words.slice(0, j).join(' ')), wide(words.slice(j).join(' '))));
     probe.remove();
-    const k = min(1, (col - 2) / word, all <= col ? 1 : col * 2 * .9 / all), least = innerWidth >= 1000 ? .6 : .8;
-    if (k < 1) h.style.fontSize = (full * max(least, k)).toFixed(1) + 'px';
+    /* below the figure (a narrow screen), as before: the longest word fits, and the whole title in about two lines */
+    if (innerWidth < 1000) { const k = min(1, (col - 2) / word, all <= col ? 1 : col * 2 * .9 / all); h.style.fontSize = k < 1 ? (full * max(.8, k)).toFixed(1) + 'px' : ''; return; }
+    const least = .6, k = min(1, (col - 3) / need);
+    h.style.fontSize = k < 1 ? floor(full * max(least, k) * 10) / 10 + 'px' : '';
+    short = k < least ? Math.ceil(need * least - (col - 3)) : 0;
+  }
+  /* a title still short of two lines takes room in the figure beside it, at its own height: up to the creature (in every way
+     it moves) and the titles on it, with the gap the titles keep; once the figure is laid out */
+  function widenTitle(bands) {
+    const h = fitted; if (!h || !short || !F || !bands) return;
+    h.style.marginLeft = '';
+    const sr = F.stage.getBoundingClientRect(), hr = h.getBoundingClientRect(), top = hr.top - sr.top - GAP, bottom = hr.bottom - sr.top + GAP;
+    if (hr.left < sr.right || bottom < 0 || top > F.H) return;   // the title is not beside the figure
+    let e = edge(bands, top, bottom, 1) ?? 0;
+    for (const l of F.labs) { const r = l.el.getBoundingClientRect(); if (r.bottom > hr.top - GAP && r.top < hr.bottom + GAP) e = max(e, r.right - sr.left); }
+    const more = min(short, hr.left - sr.left - e - GAP);
+    if (more > 0) h.style.marginLeft = -Math.ceil(more) + 'px';
   }
   /* the page drew the release again (same layout, new title): fit the new one */
   new MutationObserver(() => { const h = $('.feat .f-hd > h2'); if (h && h !== fitted) fitTitle(); }).observe(document.body, { childList: true, subtree: true });
@@ -523,6 +547,7 @@
           x = side > 0 ? min(x, room - wd) : max(x, wd - room); el.style.left = x.toFixed(1) + 'px'; } }
       F.labs.push({ el, x, y, side, i });
     }
+    widenTitle(bands);
   }
   function hover(i) {
     if (!F || F.hover === i) return; F.hover = i;

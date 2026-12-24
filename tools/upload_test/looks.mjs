@@ -177,7 +177,7 @@ async function admin(browser, engine) {
       return { sea: s ? getComputedStyle(s).position : 'none', top: Math.round(document.querySelector('#top').getBoundingClientRect().top + scrollY) }; });
     const inAdmin = await sea();
     await page.goto(site.front + '/'); await page.waitForSelector('[data-look-own="ab-sea"]', { state: 'attached', timeout: 10000 }).catch(() => {});
-    const onPage = await sea();
+    const onPage = await sea(); await page.waitForLoadState('networkidle').catch(() => {});   // leaving mid-fetch, WebKit reports the cut fetches as errors
     check(inAdmin.sea === 'none' && inAdmin.top === 0 && onPage.sea === 'fixed' && onPage.top === 0, `${at}: with Abyss live the admin has no water in its flow, and the page's water stays behind the page`, JSON.stringify([inAdmin, onPage]));
     await page.setViewportSize(vp); await page.goto(site.front + '/admin/look'); await page.waitForSelector('.le-pan');
     await site.api('POST', '/api/admin/settings', { look_species: '', look_water: '', look_glow: '' });
@@ -426,6 +426,16 @@ async function abyss(page, at) {
     });
     check(lines.title.startsWith('Quiet Engines') && lines.lines <= 2 && lines.size >= 30, `${at}: on a wide window a long title takes at most two lines, still large`, JSON.stringify(lines));
     check(lines.labs.length === 5 && lines.labs.every(n => n <= 2), `${at}: on a wide window long song names beside the creature take at most two lines`, JSON.stringify(lines.labs));
+    /* titles of four words, 9, 2, 11 and 7 letters (made up), whose last two words together are wider than half the title: two lines at
+       most at 1280, 1440 and 1670 (once a summing of the whole title's width let them take three) */
+    if (/ laptop dark /.test(at + ' ')) { const three = [];
+      for (const t of ['Saltmarsh Of Thornhollow Ashglen', 'Driftwood Of Lanternmoth Kelpies']) {
+        await site.api('POST', '/api/admin/playlist/pl-under-the-orchard', { title: t });
+        for (const [w, h] of [[1280, 800], [1440, 900], [1670, 1000]]) { await page.setViewportSize({ width: w, height: h });
+          await page.goto(`${page.url().split('?')[0]}?look=abyss&abs=medusa`); await page.waitForSelector('.ab-fig.ab-ready', { timeout: 15000 }); await page.waitForTimeout(400);
+          const r = await page.evaluate(() => { const h = document.querySelector('.feat h2'), cs = getComputedStyle(h); return { t: h.textContent.trim(), lines: Math.round(h.getBoundingClientRect().height / (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize))), size: parseFloat(cs.fontSize) }; });
+          if (r.t !== t || r.lines > 2 || r.size < 30) three.push(`${t} at ${w}: ${r.lines} lines, ${r.size} px`); } }
+      check(!three.length, `${at}: four-word titles whose last two words are long take two lines at most at 1280, 1440 and 1670, still large`, three.join(' | ')); }
   } finally {
     await site.api('POST', '/api/admin/playlist/pl-under-the-orchard', { title: was.title });
     for (const [id, title] of was.tracks) await site.api('POST', `/api/admin/track/${id}`, { title });
