@@ -1,7 +1,7 @@
 /* Blueprint (static/look.js, DESIGNS.blueprint; blueprint.css arranges the page). The page is a drawing sheet: solid paper
    (cyanotype, or drafting film in the light version), a border with grid references, and one sound machine of the artist's
    own, drawn in elevation (Plan and Section on two tabs). The key deals one of six types and builds an individual of it,
-   the same on every visit; a seventh, the Subsonic projector, is only ever picked (Admin → Look, look_machine).
+   the same on every visit; a seventh, the Subsonic pulse machine, is only ever picked (Admin → Look, look_machine).
    The machine is five stations on a frame, and the release that leads builds it: its tracks are the parts list, each
    track one station (past five tracks the stations are assemblies A–E). Before anything has played the machine is a faint
    construction drawing, its stations pulled apart along the centre line; while a track plays its station travels into
@@ -20,7 +20,7 @@
 (() => {
   const L = window.mycelLook, $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const TYPES = ['horn', 'loop', 'fork', 'bellows', 'valve', 'pin', 'subsonic'];
-  const NAMES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic projector' };
+  const NAMES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic pulse machine' };
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const r = v => Math.round(v * 100) / 100;
   const W = 1000, H = 540, OY = 292;   // the sheet's units; the machine's centre line lies OY below its top
@@ -511,7 +511,7 @@
     end();
   }
 
-  /* 6 · subsonic projector, on its carriage */
+  /* 6 · subsonic pulse machine, on its carriage */
   function carriage(v) {
     const wheels = [[[224, 66], [604, 52]], [[167, 42], [356, 42], [592, 42]], [[222, 45], [544, 74]]][fitting()];
     if (v === 1) {

@@ -100,6 +100,9 @@ console.log('the rules (static/look.js)');
     const good = ok('look_machine', 'subsonic') === 'subsonic' && ok('look_machine', '') === '' && ok('look_paper', 'film') === 'film' && ok('look_paper', 'cyanotype') === '' && ok('look_flyer_note', 'flyer') === 'flyer' && ok('look_flyer_note', '') === '';
     const refused = [['look_machine', 'toString'], ['look_machine', 'kazoo'], ['look_paper', 'constructor'], ['look_paper', 'vellum'], ['look_flyer_note', 'field'], ['look_flyer_note', 'seen'], ['look_flyer_note', '__proto__']].every(([k, v]) => ok(k, v) === null);
     check(good && refused, 'the machine, the paper and the answered Flyer note take only their own values'); }
+  { /* the machines' shown names: the editor's list (look.js) and the sheet's title block (looks/blueprint.js) say the same */
+    const names = Function(`return ${readFileSync(new URL('../../public/static/looks/blueprint.js', import.meta.url), 'utf8').match(/const NAMES = (\{[^}]*\})/)[1]}`)();
+    check(L.MACHINES.subsonic === 'Subsonic pulse machine' && JSON.stringify(names) === JSON.stringify(L.MACHINES), 'the seventh machine is shown as the Subsonic pulse machine, with the same names in the editor and on the sheet', L.MACHINES.subsonic); }
   check(!no.length && L.checkSetting('look_order', 'bio,music') === 'bio,music' && L.checkSetting('look_mine', '{"dark":{"bg":"#ABCDEF"}}') === '{"dark":{"bg":"#abcdef"}}', 'values a setting cannot have are refused', no.join());
 }
 

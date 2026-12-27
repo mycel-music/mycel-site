@@ -85,7 +85,7 @@ export const DESIGNS = {
 export const SPECIES = { medusa: 'Medusa', comb: 'Comb jelly', siphonophore: 'Siphonophore', seapen: 'Sea pen', radiolarian: 'Radiolarian', angler: 'Anglerfish',
   vampire: 'Vampire squid', glass: 'Glass squid', dumbo: 'Dumbo octopus', salp: 'Salp chain', tubeworms: 'Tube worms' };
 /* Blueprint's machine: drawn from the key (one of the first six), or one the artist picked; the projector is only ever picked */
-export const MACHINES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic projector' };
+export const MACHINES = { horn: 'Horn resonator', loop: 'Loop transport', fork: 'Fork array', bellows: 'Bellows organ', valve: 'Valve bridge', pin: 'Pin sequencer', subsonic: 'Subsonic pulse machine' };
 /* the designs one may choose now: a retired one only while it is the site's own */
 export const offered = cur => Object.keys(DESIGNS).filter(d => !DESIGNS[d].retired || d === cur);
 /* a look's own colours for the dark version, made from its light ones: the text colour deepened to the background, the
