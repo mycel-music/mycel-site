@@ -2,6 +2,34 @@
   "about": "What each version of Mycel brings, newest first. The first entry is the version of this code. Each site shows its own entry in Admin → Set-up → Updates, and compares it with the newest one on the stable branch. Lines are for artists: plain words, three to six per version. 'see' is a page on the artist's own site where visitors notice the change; 'security' marks a fix that protects the site.",
   "versions": [
     {
+      "version": "2026-12-24.2",
+      "lines": [
+        "Admin → Your page → Look is now one editor beside a live preview of your own home page. Everything you change there is a draft: visitors see nothing of it until you press Make it live, which puts every change live at once.",
+        "The editor lists in words what you changed. Back to live drops it all, with Undo; a reload keeps your draft, and leaving the page with changes asks you once.",
+        "The background is a base with a texture over it. The base is your colour or a picture, and a picture can now be blurred and fade into the colour as far down the page as you choose. The texture is none, grain, grid or noise, each with its own amount and size or spacing.",
+        "Save what you mix as a preset: only the colours (palette, accent and your own colours, light and dark), or the whole look with its background and type. Up to twelve of each, seen only by you. Presets you saved before are carried over.",
+        "On a laptop, Code shows the values your page is built from: your three colours, panels, lines and quiet text, the corners, the heading type, its spacing and how bold it is. Change any of them there or set it back to the design’s own; the CSS your page gets is underneath, to read. On a phone the editor has the design, palette, accent and background; own colours, type and presets need a wider screen.",
+        "New design: Blueprint, a drawing sheet with a sound machine of your own, in elevation, plan and section. Your page has a seed of its own, and its machine is drawn from it: one of six kinds (horn resonator, loop transport, fork array, bellows organ, valve bridge, pin sequencer). The same seed always draws the same machine. Or you pick the kind yourself, also a seventh, the Subsonic pulse machine. Your songs are its parts list: while one plays, its part moves into place and is inked in, and by the end of the release the whole machine stands. The paper is cyanotype or drafting film.",
+        "Blueprint takes Flyer’s place, so Flyer is no longer offered. A page that has Flyer keeps it for as long as you like; the editor asks you once, with Try Blueprint and Keep Flyer.",
+        "New design: Abyss, deep water and a creature of light of your own that carries your songs. Your page has a seed of its own, and its creature is grown from it: one of eleven kinds (medusa, comb jelly, siphonophore, sea pen, radiolarian, anglerfish, vampire squid, glass squid, dumbo octopus, salp chain, tube worms). The same seed always grows the same creature. Or you pick the kind yourself. The water is dark or pale, the glow Spore, Lagoon or Coral. Each song has its place on the creature, and the one playing is always marked.",
+        "Designs now move with how loud the music is, read from the waveform your page already has: Signal’s figure breathes, Blueprint’s gauges and horn answer the song, and Abyss’s creature pulses and glows with it. The music itself never passes through a design, so playing never depends on one. For visitors whose device asks for less motion, the pictures stay still.",
+        "If this reminds you of the good old MySpace days: that is intentional."
+      ]
+    },
+    {
+      "version": "2026-12-24.1",
+      "lines": [
+        "People you know write as themselves. A team member or superfan who is signed in gets only the text and Send for feedback and timed notes, with one line saying who it goes out as. Who wrote it comes from their sign-in, never from what is typed, and your own notes go out under your artist name.",
+        "Admin → Activity → Feedback marks each note as from you, your team, a superfan or a private link, instead of “outsider”. Older notes are marked too, from how they were written; a superfan’s note from before can’t be told apart from a visitor’s.",
+        "A team member whose role has no chat writes to you alone, so their note stays out of the team chat.",
+        "The next live date under your intro now says “Next live date” and leads to the Live section of your page, where its tickets are. If you hide Live in Sections, the line stays as plain text.",
+        "Track notes stay a teaser under the hidden titles of a locked superfan playlist, and nothing else of a locked track gets out. The Notes field in the admin now says that everyone sees them, also there.",
+        "After an update your page never shows a copy the older version made: each page is made fresh on its first visit, as after a change in the admin.",
+        "A new site now starts simple: Superfan pass, Team, Promo pool, Chat and notes and QR stickers start switched off and come on one at a time in Admin → Set-up → Features. Your site keeps every feature as you have it. Switching the Superfan pass off or on there now takes Superfans and Superfan pass out of the admin menu or brings them back at once.",
+        "Smaller things: your name at the top of the admin leads to your page. Sections have a handle to drag them by. Adding a team member asks for their releases in the same step as their role, and without email set up a window shows their sign-in link to copy. On a computer, the upload area now says you can drop as many files as you like at once, or a whole folder. After Turn on updates, the window says what to press next and that the build takes about three minutes."
+      ]
+    },
+    {
       "version": "2026-12-22.1",
       "security": true,
       "lines": [
