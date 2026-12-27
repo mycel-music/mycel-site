@@ -307,6 +307,10 @@ try {
       // a design: the frame loads it
       await tap('[data-design=blueprint]'); await ready(); p0 = await pv();
       check(p0.look === 'blueprint' && /look=blueprint/.test(p0.src) && /lpaper=cyanotype/.test(p0.src) && await page.locator('.le-sub .dd[name=look_machine]').count() === 1, `${sz}: Blueprint in the preview, with its machine and paper to try`, p0.src);
+      { const w = await page.evaluate(() => { const s = document.querySelector('.le-sub .dd[name=look_machine]'); let b = s; while (b && !b.querySelector('.le-mono')) b = b.parentElement;
+          return { first: s.textContent, seed: b?.querySelector('.le-mono').textContent, text: b?.innerText || '' }; });
+        check(w.first === 'From your seed' && /^Seed \d{1,9}$/.test(w.seed) && w.text.includes('Every seed draws another machine; the same seed always draws the same.') && !/\b(key|number)\b/i.test(w.text),
+          `${sz}: Blueprint's picture is named by its seed, and the machine comes "From your seed"; no key and no number is said`, JSON.stringify([w.first, w.seed])); }
       await page.evaluate(() => [...document.querySelectorAll('.le-sub .seg button')].find(b => b.dataset.v === 'film').click()); await ready(); p0 = await pv();
       check(/lpaper=film/.test(p0.src) && (await saved()).look_paper === '', `${sz}: the paper is tried in the preview, not saved`, p0.src);
       // the preview's own light and dark

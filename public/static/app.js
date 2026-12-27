@@ -5192,9 +5192,9 @@ async function lookPage(st) {
   const backName = v => v === 'picture' ? 'Picture' : 'Plain colour';   // 'grain' is from before textures: a plain colour with Grain over it
   const texName = s => L.TEXTURES[L.lookOf(s).tex];
   const texWord = k => [L.TEX[k][3], v => (v || L.TEX[k][2]) + (k === 'look_tex_a' || k === 'look_fade' ? ' %' : k === 'look_tex_s' ? '' : ' px')];
-  const WORDS = { look_design: ['Design', dzName], look_key: ['Picture of the design', (v, s) => 'No. ' + L.keyOf(s)],
-    look_machine: ['Machine', v => v ? L.MACHINES[v] : 'from your key'], look_paper: ['Paper', v => (L.DESIGNS.blueprint.paper[v] || L.DESIGNS.blueprint.paper.cyanotype)[0]],
-    look_species: ['Creature', v => v ? L.SPECIES[v] : 'from your key'], look_water: ['Water', v => L.DESIGNS.abyss.water[v] || L.DESIGNS.abyss.water.deep],
+  const WORDS = { look_design: ['Design', dzName], look_key: ['Picture of the design', (v, s) => 'Seed ' + L.keyOf(s)],
+    look_machine: ['Machine', v => v ? L.MACHINES[v] : 'from your seed'], look_paper: ['Paper', v => (L.DESIGNS.blueprint.paper[v] || L.DESIGNS.blueprint.paper.cyanotype)[0]],
+    look_species: ['Creature', v => v ? L.SPECIES[v] : 'from your seed'], look_water: ['Water', v => L.DESIGNS.abyss.water[v] || L.DESIGNS.abyss.water.deep],
     look_glow: ['Glow', v => (L.DESIGNS.abyss.glow[v] || L.DESIGNS.abyss.glow.spore)[0]],
     look_preset: ['Palette', v => L.PRESETS[v]?.name || 'Original'], look_accent: ['Accent', v => L.ACCENTS[v]?.[0] || 'Ember'],
     look_back: ['Background', backName], look_dim: ['Picture strength', v => (v || L.DIM[2]) + ' %'], look_type: ['Type', v => L.TYPES[v]?.[0] || 'Swiss'],
@@ -5279,10 +5279,10 @@ async function lookPage(st) {
       h('div.le-chips', looks.map(t => chip(t, false)))));
     /* 1. the design, and its own settings */
     const cur = l.design, R = D0.retired && st.look_flyer_note !== cur && cur === L.lookOf(st).design ? D0 : null, was = st.look_design_was || 'today';
-    const keyRow = D0.key && sub(`Picture of ${D0.name}`, h('div.le-row', h('span.le-mono', 'No. ' + L.keyOf(all())),
+    const keyRow = D0.key && sub(`Picture of ${D0.name}`, h('div.le-row', h('span.le-mono', 'Seed ' + L.keyOf(all())),
         h('button.btn.sm', { type: 'button', 'data-key': '', onclick: () => set({ look_key: String(Math.floor(Math.random() * 1e9)) }) }, 'Another one'),
         h('button.btn.sm.le-quiet', { type: 'button', disabled: !ch('look_key'), onclick: () => set({ look_key: norm('look_key', st.look_key) }) }, 'The live one')),
-      note(`Every number draws another ${cur === 'field' ? 'landscape' : cur === 'blueprint' ? 'machine' : cur === 'abyss' ? 'creature' : 'figure'}; the same number always draws the same.`));
+      note(`Every seed draws another ${cur === 'field' ? 'landscape' : cur === 'blueprint' ? 'machine' : cur === 'abyss' ? 'creature' : 'figure'}; the same seed always draws the same.`));
     const bp = D0.paper && [sub('Machine', machineSel(l.machine)),
       sub('Paper', seg('Paper', Object.entries(D0.paper).map(([v, [t]]) => [v, t]), () => look().paper, v => set({ look_paper: v === 'cyanotype' ? '' : v })))];
     const ab = D0.glow && [sub('Creature', speciesSel(l.species)),
@@ -5386,8 +5386,8 @@ async function lookPage(st) {
     return kids;
   }
   /* Blueprint's machine, in the site's own list */
-  const speciesSel = v => select({ name: 'look_species', value: v, 'aria-label': 'Creature', onchange: e => set({ look_species: e.target.value }) }, [['', 'From your key'], ...Object.entries(L.SPECIES)]);
-  const machineSel = v => select({ name: 'look_machine', value: v, 'aria-label': 'Machine', onchange: e => set({ look_machine: e.target.value }) }, [['', 'From your key'], ...Object.entries(L.MACHINES)]);
+  const speciesSel = v => select({ name: 'look_species', value: v, 'aria-label': 'Creature', onchange: e => set({ look_species: e.target.value }) }, [['', 'From your seed'], ...Object.entries(L.SPECIES)]);
+  const machineSel = v => select({ name: 'look_machine', value: v, 'aria-label': 'Machine', onchange: e => set({ look_machine: e.target.value }) }, [['', 'From your seed'], ...Object.entries(L.MACHINES)]);
   /* the save bar: the state in words, what is live, and one primary button */
   function drawSave() {
     const w = words(), n = changed().length && w.length;

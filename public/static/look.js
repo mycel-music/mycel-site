@@ -275,7 +275,7 @@ export function checkSetting(key, value) {
   if (key === 'look_accent') return ACCENTS[v] ? v : bad('Unknown accent.');
   if (key === 'look_type') return TYPES[v] ? v : bad('Unknown type.');
   if (key === 'look_design' || key === 'look_design_was') return !v || DESIGNS[v] ? (v === 'today' ? '' : v) : bad('Unknown look.');
-  if (key === 'look_key') return /^\d{0,9}$/.test(v) ? v : bad('The key of a picture is a whole number.');
+  if (key === 'look_key') return /^\d{0,9}$/.test(v) ? v : bad('The seed of a picture is a whole number.');
   if (key === 'look_machine') return !v || Object.hasOwn(MACHINES, v) ? v : bad('Unknown machine.');
   if (key === 'look_paper') return !v || Object.hasOwn(DESIGNS.blueprint.paper, v) ? (v === 'cyanotype' ? '' : v) : bad('Unknown paper.');
   if (key === 'look_species') return !v || Object.hasOwn(SPECIES, v) ? v : bad('Unknown creature.');
