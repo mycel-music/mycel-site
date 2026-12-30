@@ -1,6 +1,7 @@
 /* What every design except Today shares (static/look.js, DESIGNS; the parts are named in static/looks/base.js).
    Loaded after style.css and before the design's own stylesheet. Everything here is under .lk-on, which base.js puts
-   on <html> for the public pages only: the admin keeps its own look in every design.
+   on <html> for the public pages only: the admin keeps its own look in every design (and the one rule outside it, at
+   the end, keeps a design's own pieces out of the admin).
    Values are style.css's tokens; a design changes tokens and arranges the named parts, it never writes colours of its
    own over text (the artist's colours, made readable by look.js, are the only ones). */
 
@@ -51,7 +52,12 @@
   .lk-on #pl-cover { grid-area: cover; }
 }
 
-/* a design's own pieces (data-look-own): drawings never take a tap or a reader's attention */
+/* a design's own pieces (data-look-own) belong to the public pages. The player stays on screen when the admin is
+   opened from the page, and a design's pieces in it (Signal's dial, Tape's counter and list, Flyer's scissors) would be
+   drawn there without their stylesheet, which is under .lk-on: Signal's dial became a disc as wide as the screen and
+   the player covered the whole admin. So outside .lk-on they are not shown at all, whatever a design's script does */
+html:not(.lk-on) [data-look-own] { display: none !important; }
+/* drawings never take a tap or a reader's attention */
 .lk-on [data-look-own] canvas, .lk-on [data-look-own] svg.lk-art { display: block; pointer-events: none; }
 .lk-on .lk-vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

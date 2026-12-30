@@ -18,7 +18,8 @@
    A part may have two names (a locked release is release and locked): select them with [data-part~="name"].
 
    A design's script:  mycelLook.use({ view(where), tick(now), theme() })
-     view(where)  the page was drawn (where: 'home', 'release', 'signin', 'other'); add your own pieces here
+     view(where)  the page was drawn (where: 'home', 'release', 'signin', 'admin', 'other'); add your own pieces here.
+                  In the admin (no lk-on) base.css hides every piece marked data-look-own, the player's too
      tick(now)    the music moved: { t, dur, p (0–1), playing, title, release, n (a number for this track),
                   level (0–1, how loud it is now), level_slow (0–1, the same over about 2 s) }
      theme()      light and dark were switched

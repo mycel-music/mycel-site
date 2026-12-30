@@ -33,6 +33,7 @@ const PAGES = [['home', '/'], ['cart', '/cart'], ['order', '/order/'], ['release
   ['locked', '/p/spore-prints'], ['private', `/p/greenhouse-demos?k=${SHARE}`], ['signin', '/signin'],
   ...Object.keys(UNPAID).map(k => ['unpaid-' + k, '/order/'])];
 const SIZES = [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]];
+const todayPlayer = {};   // the player's height in the admin under Today, per engine and size (intoAdmin)
 /* the designs are also looked at on the smallest phone, a phone held sideways and a tablet (home and a release) */
 const MORE = [['small', { width: 320, height: 568 }], ['sideways', { width: 844, height: 390 }], ['tablet', { width: 960, height: 720 }]];
 
@@ -102,6 +103,7 @@ try {
               check(d === true || /^0 pixels/.test(d), `${at} ${name}: today's look is the same as before, pixel for pixel`, d === true ? '' : d); }
           }
         }
+        await intoAdmin(page, at, engine + ' ' + sz);
         check(!errs.length, `${at}: no errors`, errs.join(' | '));
         check(!outside.length, `${at}: nothing asked from another website`, outside.join(' '));
         await ctx.close();
@@ -113,6 +115,33 @@ try {
 } finally { if (!process.env.SERVE) { await site.stop(); rmSync(dir, { recursive: true, force: true }); } }
 console.log(`\n${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);
+
+/* signed in, a song in the player, the admin opened from the page by its link (as the owner does): the player stays on
+   screen, and in every design the admin is the admin. Once, with Signal live, the dial it puts in the player was drawn
+   there without its stylesheet, as a disc as wide as the screen, and the player covered the whole admin (29 Dec 2026).
+   The admin's own layout is there and in front, nothing of a design shows in it, and the player is no taller than in
+   Today (measured in the same run; a run without Today allows 160 px, Today's phone player is 143) */
+async function intoAdmin(page, at, where) {
+  await page.context().addCookies([{ name: 'site_s', value: site.session, url: site.front, httpOnly: true, sameSite: 'Lax' }]);   // the last thing on this page: signed in from here
+  await page.goto(site.front + '/'); await page.waitForSelector('.feat .tracks .row .tt');
+  await page.locator('.feat .tracks .row .tt').first().click();
+  await page.waitForFunction(() => { const p = document.querySelector('#player'); return p && !p.hidden && p.offsetHeight; }, null, { timeout: 10000 });
+  await page.evaluate(() => document.querySelector('body > audio')?.pause());
+  await page.locator('a[href="/admin"]').first().click(); await page.waitForSelector('.adm-nav'); await page.waitForTimeout(600);
+  const o = await page.evaluate(() => {
+    const app = document.getElementById('app'), top = document.getElementById('top'), pl = document.getElementById('player');
+    const nav = document.querySelector('.adm-nav')?.getBoundingClientRect();
+    /* what is in front at the middle of the screen, at the middle of the sidebar and of the overview */
+    const pts = [[innerWidth / 2, innerHeight / 3], nav && [nav.left + nav.width / 2, Math.min(nav.bottom, innerHeight) / 2 + 60], [innerWidth * .75, innerHeight / 3]].filter(Boolean);
+    const front = pts.map(([x, y]) => document.elementFromPoint(x, y)).filter(e => !e || !(app.contains(e) || top.contains(e))).map(e => e ? (e.closest('[data-look-own]')?.dataset.lookOwn || e.closest('[id]')?.id || e.tagName) : 'nothing');
+    const own = [...document.querySelectorAll('[data-look-own]')].filter(e => { const r = e.getBoundingClientRect(); return r.width * r.height > 0; }).map(e => e.dataset.lookOwn || e.className);
+    return { lk: document.documentElement.classList.contains('lk-on'), nav: !!nav && nav.width > 100, front, own, player: pl && !pl.hidden ? Math.round(pl.getBoundingClientRect().height) : -1 };
+  });
+  if (/ today /.test(at + ' ')) todayPlayer[where] = o.player;
+  const most = todayPlayer[where] ?? 160;
+  check(!o.lk && o.nav && !o.front.length && !o.own.length && o.player > 0 && o.player <= most + 2,
+    `${at}: opened from the page with a song in the player, the admin is in front and has nothing of the design`, JSON.stringify({ ...o, most }));
+}
 
 /* Admin → Look: the designs in the editor's row, tried in its one preview, made live with the rest; Blueprint's machine and
    paper; going back to the design before; the retired Flyer's note */
